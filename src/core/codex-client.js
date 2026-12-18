@@ -1,0 +1,94 @@
+/**
+ * 浏览器端 Codex 客户端：
+ * 通过 WebSocket 连接本地 Vite 插件，再由插件转发到 codex app-server。
+ * 消息分三类：req/res（请求响应）、notify（事件流）、ask/answer（服务端审批请求）。
+ */
+export class CodexClient {
+  constructor(token) {
+    this.pending = new Map()
+    this.notifyHandlers = new Set()
+    this.askHandlers = new Set()
+    this.profileHandlers = new Set()
+    this.nextId = 1
+
+    const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
+    this.ws = new WebSocket(`${protocol}://${location.host}/codex-ws?token=${token}`)
+
+    // 连接就绪前禁止发送，避免 "Still in CONNECTING state" 错误
+    this.opened = new Promise((resolve, reject) => {
+      if (this.ws.readyState === WebSocket.OPEN) {
+        resolve()
+        return
+      }
+      const fail = () =>
+        reject(new Error('无法连接本地 Codex 服务，请确认 npm run dev 正在运行'))
+      this.ws.addEventListener('open', () => resolve(), { once: true })
+      this.ws.addEventListener('error', fail, { once: true })
+      this.ws.addEventListener('close', fail, { once: true })
+    })
+
+    this.ws.onmessage = (event) => {
+      let message
+      try {
+        message = JSON.parse(event.data)
+      } catch {
+        return
+      }
+
+      if (message.t === 'res') {
+        const pending = this.pending.get(message.id)
+        if (!pending) return
+        this.pending.delete(message.id)
+        if (message.error) {
+          const error = new Error(message.error.message || 'codex 请求失败')
+          error.code = message.error.code
+          pending.reject(error)
+        } else {
+          pending.resolve(message.result)
+        }
+      }
+
+      if (message.t === 'notify') {
+        for (const fn of this.notifyHandlers) fn(message.method, message.params)
+      }
+
+      if (message.t === 'ask') {
+        for (const fn of this.askHandlers) fn({ id: message.id, method: message.method, params: message.params })
+      }
+
+      if (message.t === 'profile-changed') {
+        for (const fn of this.profileHandlers) fn({ hash: message.hash })
+      }
+    }
+  }
+
+  async request(method, params) {
+    // 等待握手完成；页面刚打开或服务重连时请求会先排队
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error('与本地 Codex 服务的连接已断开，请刷新页面重试')
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ t: 'req', id, method, params }))
+    })
+  }
+
+  // 回复服务端发起的审批 / 用户输入请求
+  answer(id, result) {
+    this.ws.send(JSON.stringify({ t: 'answer', id, result }))
+  }
+
+  onNotify(fn) {
+    this.notifyHandlers.add(fn)
+  }
+
+  onAsk(fn) {
+    this.askHandlers.add(fn)
+  }
+
+  onProfileChange(fn) {
+    this.profileHandlers.add(fn)
+  }
+}

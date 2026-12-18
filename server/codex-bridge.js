@@ -1,0 +1,241 @@
+/**
+ * Codex app-server 桥接器：
+ * 1. 以 stdio JSON-RPC 启动 `codex app-server --stdio`
+ * 2. 提供 request/respond 通道，并把服务端通知与审批请求转发给订阅方
+ * 3. 监听 ~/.codex 下 auth.json / config.toml 变化，profile 切换后自动重启子进程
+ */
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync, realpathSync, watch } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+// codex 配置目录：优先 CODEX_HOME，否则 ~/.codex
+const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex')
+
+// 当前 profile 指纹：auth.json 软链指向 + auth.json/config.toml 内容
+// cx -s 会同时改软链和 config.toml，用内容哈希能覆盖两种切换方式
+export function codexProfileHash() {
+  const dir = codexHome()
+  const hash = createHash('sha1')
+  try {
+    hash.update(realpathSync(join(dir, 'auth.json')))
+  } catch {
+    // auth.json 不存在时仍用剩余内容计算
+  }
+  for (const name of ['auth.json', 'config.toml']) {
+    try {
+      hash.update(readFileSync(join(dir, name)))
+    } catch {
+      // 文件缺失或不可读时忽略
+    }
+  }
+  return hash.digest('hex')
+}
+
+export class CodexBridge {
+  constructor() {
+    this.pending = new Map()
+    this.notifyListeners = new Set()
+    this.requestListeners = new Set()
+    this.exitListeners = new Set()
+    this.profileListeners = new Set()
+    this.nextId = 1
+    this.child = null
+    this.ready = null
+    this.profileHash = null
+    this.profileWatcher = null
+    this.profileTimer = null
+  }
+
+  start() {
+    if (this.child) return this.ready
+
+    this.profileHash = codexProfileHash()
+    const child = spawn('codex', ['app-server', '--stdio'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    this.child = child
+
+    child.stderr.on('data', (d) => {
+      console.error('[codex app-server]', String(d).trim())
+    })
+
+    // stdout 按行切分 JSON-RPC 消息
+    let buffer = ''
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk
+      let index
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).trim()
+        buffer = buffer.slice(index + 1)
+        if (!line) continue
+        let message
+        try {
+          message = JSON.parse(line)
+        } catch {
+          continue
+        }
+        this.#handleMessage(message)
+      }
+    })
+
+    child.on('exit', (code) => {
+      // 主动重启时旧进程的 exit 晚于新进程创建，不能误清掉新 child
+      if (this.child !== child) return
+      const error = new Error(`codex app-server exited with code ${code}`)
+      for (const { reject } of this.pending.values()) reject(error)
+      this.pending.clear()
+      this.child = null
+      this.ready = null
+      for (const fn of this.exitListeners) fn(code)
+    })
+
+    this.#watchProfile()
+    this.ready = this.#initialize()
+    return this.ready
+  }
+
+  // 监听 ~/.codex 目录，仅关心 auth.json / config.toml；防抖合并 cx -s 的连续改动
+  #watchProfile() {
+    if (this.profileWatcher) return
+    try {
+      this.profileWatcher = watch(codexHome(), { persistent: false }, (_event, filename) => {
+        if (filename && filename !== 'auth.json' && filename !== 'config.toml') return
+        clearTimeout(this.profileTimer)
+        this.profileTimer = setTimeout(() => {
+          this.ensureFresh().catch((error) => console.error('[codex] profile 刷新失败', error))
+        }, 300)
+      })
+      this.profileWatcher.on('error', () => {})
+    } catch {
+      // 目录不存在或平台不支持 watch 时退化为每次 call 前校验
+    }
+  }
+
+  // 校验 profile 指纹，变化则重启 app-server 并通知订阅方
+  async ensureFresh() {
+    if (!this.child) return
+    const current = codexProfileHash()
+    if (current === this.profileHash) return
+    this.profileHash = current
+    await this.restart()
+    for (const fn of this.profileListeners) fn(this.profileHash)
+  }
+
+  // 杀掉旧子进程并启动新进程，让新的 config.toml / auth.json 生效
+  restart() {
+    const old = this.child
+    this.child = null
+    this.ready = null
+    const error = new Error('Codex profile 已切换，app-server 正在重启')
+    for (const { reject, timer } of this.pending.values()) {
+      clearTimeout(timer)
+      reject(error)
+    }
+    this.pending.clear()
+    old?.kill()
+    return this.start()
+  }
+
+  async #initialize() {
+    await this.request('initialize', {
+      clientInfo: { name: 'codex-web', title: 'Codex Web', version: '0.1.0' },
+      capabilities: null,
+    })
+    this.notify('initialized', {})
+  }
+
+  #handleMessage(message) {
+    // 客户端请求的响应：id + result/error
+    if (message.id !== undefined && (message.result !== undefined || message.error !== undefined)) {
+      const pending = this.pending.get(message.id)
+      if (!pending) return
+      this.pending.delete(message.id)
+      clearTimeout(pending.timer)
+      if (message.error) {
+        const error = new Error(message.error.message || 'codex app-server error')
+        error.code = message.error.code
+        pending.reject(error)
+      } else {
+        pending.resolve(message.result)
+      }
+      return
+    }
+
+    // 服务端发起的请求（审批、用户输入等）：需要客户端回包
+    if (message.id !== undefined && message.method) {
+      for (const fn of this.requestListeners) {
+        fn({ id: message.id, method: message.method, params: message.params })
+      }
+      return
+    }
+
+    // 普通通知：事件流
+    if (message.method) {
+      for (const fn of this.notifyListeners) {
+        fn({ method: message.method, params: message.params })
+      }
+    }
+  }
+
+  // 发送请求并等待响应，带超时避免界面永久挂起
+  request(method, params) {
+    if (!this.child?.stdin.writable) {
+      return Promise.reject(new Error('codex app-server 未运行'))
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`请求超时: ${method}`))
+      }, 180_000)
+      this.pending.set(id, { resolve, reject, timer })
+      this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+    })
+  }
+
+  // 对外调用入口：确保 initialize 握手完成后再发业务请求
+  async call(method, params) {
+    // 每次请求前校验一次 profile，保证重启页面/应用后也能用上新配置
+    await this.ensureFresh()
+    await this.start()
+    return this.request(method, params)
+  }
+
+  // 回应服务端发起的审批/输入请求
+  respond(id, result) {
+    this.child?.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`)
+  }
+
+  notify(method, params) {
+    this.child?.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`)
+  }
+
+  onNotification(fn) {
+    this.notifyListeners.add(fn)
+    return () => this.notifyListeners.delete(fn)
+  }
+
+  onServerRequest(fn) {
+    this.requestListeners.add(fn)
+    return () => this.requestListeners.delete(fn)
+  }
+
+  onExit(fn) {
+    this.exitListeners.add(fn)
+    return () => this.exitListeners.delete(fn)
+  }
+
+  onProfileChange(fn) {
+    this.profileListeners.add(fn)
+    return () => this.profileListeners.delete(fn)
+  }
+
+  stop() {
+    clearTimeout(this.profileTimer)
+    this.profileWatcher?.close()
+    this.profileWatcher = null
+    this.child?.kill()
+  }
+}

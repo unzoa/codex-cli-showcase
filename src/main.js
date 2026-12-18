@@ -1,0 +1,1223 @@
+/**
+ * 应用入口：通过 codex app-server 协议完整接管 Codex CLI。
+ * 职责：会话管理、消息发送/中断、事件流渲染、权限审批、模型切换。
+ */
+import './styles/base.css'
+import './styles/chat.css'
+import './styles/markdown.css'
+import { renderMarkdown } from './core/markdown'
+import { CodexClient } from './core/codex-client'
+
+// ---------- 基础工具 ----------
+const escapeHtml = (str) =>
+  String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+
+const el = (html) => {
+  const node = document.createElement('div')
+  node.innerHTML = html.trim()
+  return node.firstElementChild
+}
+
+// ---------- 骨架 ----------
+document.querySelector('#app').innerHTML = `
+  <div class="app">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span class="brand">codex</span>
+        <span class="conn-state" id="conn-state">connecting…</span>
+      </div>
+
+      <button class="cwd-picker" id="btn-cwd" type="button" title="选择工作目录">
+        <span class="cwd-label">工作目录</span>
+        <span class="cwd-value" id="cwd">—</span>
+      </button>
+
+      <button class="btn-new-thread" id="btn-new-thread" type="button">＋ 新对话</button>
+
+      <div class="thread-list" id="thread-list"></div>
+    </aside>
+
+    <main class="chat">
+      <div class="chat-titlebar">
+        <span class="chat-title" id="chat-title">新对话</span>
+      </div>
+      <div class="conversation" id="conversation"></div>
+
+      <div class="composer">
+        <div class="composer-box">
+          <span class="prompt-mark">›</span>
+          <textarea id="input" rows="1" placeholder="给 Codex 下达任务，Enter 发送"></textarea>
+          <button class="composer-action" id="composer-action" type="button" title="发送" aria-label="发送">
+            <svg class="icon-send" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+        <div class="composer-hint">
+          <span class="composer-left">
+            <span class="composer-state">
+              <span class="work-state" id="work-state">ready</span>
+            </span>
+            <select id="model-select" class="status-select" title="模型"></select>
+            <select id="effort-select" class="status-select" title="推理强度"></select>
+            <span class="status-item" id="token-usage">↑ 0 · ↓ 0 tokens</span>
+          </span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="modal-root"></div>
+    </div>
+  </div>
+`
+
+const conversation = document.querySelector('#conversation')
+const input = document.querySelector('#input')
+const btnAction = document.querySelector('#composer-action')
+const tokenUsage = document.querySelector('#token-usage')
+const workState = document.querySelector('#work-state')
+const modelSelect = document.querySelector('#model-select')
+const effortSelect = document.querySelector('#effort-select')
+const threadList = document.querySelector('#thread-list')
+const modalRoot = document.querySelector('#modal-root')
+
+const token = document.querySelector('meta[name="codex-token"]')?.content
+const profileHash = document.querySelector('meta[name="codex-profile"]')?.content || null
+const client = new CodexClient(token)
+
+// ---------- 会话级模型/强度偏好 ----------
+const THREAD_PREFS_KEY = 'codex-thread-prefs'
+
+function loadThreadPrefs(profile) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(THREAD_PREFS_KEY) || '{}')
+    // 只保留当前 profile 下的会话偏好，profile 切换后旧偏好自动失效
+    return new Map(
+      Object.entries(raw).filter(([, pref]) => pref?.profile && pref.profile === profile),
+    )
+  } catch {
+    return new Map()
+  }
+}
+
+function persistThreadPrefs() {
+  try {
+    localStorage.setItem(THREAD_PREFS_KEY, JSON.stringify(Object.fromEntries(state.threadPrefs)))
+  } catch {
+    // 存储不可用（隐私模式等）时仅保留内存中的选择
+  }
+}
+
+// 把当前模型/强度选择保存到当前会话
+function saveCurrentThreadPref() {
+  if (!state.threadId) return
+  state.threadPrefs.set(state.threadId, {
+    model: state.model,
+    effort: state.effort,
+    profile: state.profileHash,
+  })
+  persistThreadPrefs()
+}
+
+const state = {
+  // 当前 codex profile 指纹（cx -s 切换后变化）
+  profileHash,
+  threads: [],
+  threadId: null,
+  turnId: null,
+  turnActive: false,
+  // 新对话使用的工作目录，thread/start 时传给 app-server
+  cwd: null,
+  model: null,
+  // 当前推理强度（reasoning effort），由 model/list 的 supportedReasoningEfforts 决定可选值
+  effort: null,
+  models: [],
+  approvalPolicy: 'on-request',
+  items: new Map(),
+  // 每个会话（threadId）的模型/强度选择，切换会话时恢复，刷新后仍保留
+  threadPrefs: loadThreadPrefs(profileHash),
+}
+
+// ---------- 滚动 ----------
+// 自动跟随开关：流式输出时贴底滚动；用户向上翻阅后暂停，滚回底部自动恢复
+const autoFollow = { on: true }
+
+function nearBottom() {
+  return conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 120
+}
+
+function maybeScroll(force = false) {
+  if (force || autoFollow.on) conversation.scrollTop = conversation.scrollHeight
+}
+
+// 滚动时同步跟随状态：回到底部附近恢复跟随，向上离开底部则暂停
+conversation.addEventListener(
+  'scroll',
+  () => {
+    autoFollow.on = nearBottom()
+  },
+  { passive: true },
+)
+
+// ---------- 请求封装 ----------
+async function request(method, params) {
+  try {
+    return await client.request(method, params)
+  } catch (error) {
+    appendError(`${method} 失败：${error.message}`)
+    throw error
+  }
+}
+
+// ---------- 欢迎屏 ----------
+function renderWelcome() {
+  conversation.innerHTML = `
+    <div class="welcome">
+      <div class="ascii">╭──────────────────────────────╮
+    │  Codex CLI · app-server    │
+    ╰──────────────────────────────╯</div>
+      <h1>已接管 Codex CLI</h1>
+      <p>当前页面通过 <code>codex app-server</code> 协议驱动本机 Codex，终端 TUI 的能力在这里都可用：</p>
+      <ul>
+        <li>新建 / 续聊 / 切换历史会话</li>
+        <li>实时查看思考过程、命令执行、文件变更、MCP 调用</li>
+        <li>命令与补丁的审批弹窗（允许 / 拒绝 / 本会话允许）</li>
+        <li>运行中发送消息即追加指令，随时可中断</li>
+      </ul>
+      <p>当前工作目录：<code>${escapeHtml(state.cwd || '未选择')}</code></p>
+      <p>在下方输入任务开始。</p>
+    </div>
+  `
+}
+
+// ---------- item 渲染 ----------
+function renderItem(item) {
+  // 思考过程不在对话流中展示，直接忽略 reasoning 条目及其后续增量
+  if (item.type === 'reasoning') return null
+  if (state.items.has(item.id)) return updateItem(item)
+  const entry = { item, el: null, text: '', parts: [], output: '', raf: 0 }
+  state.items.set(item.id, entry)
+
+  switch (item.type) {
+    case 'userMessage':
+      entry.el = renderUserItem(item)
+      break
+    case 'agentMessage':
+      entry.el = renderAgentItem(item)
+      break
+    case 'commandExecution':
+      entry.el = renderCommandItem(item)
+      break
+    case 'fileChange':
+      entry.el = renderFileChangeItem(item)
+      break
+    case 'mcpToolCall':
+      entry.el = renderMcpItem(item)
+      break
+    case 'webSearch':
+      entry.el = el(`<div class="msg-system">🔎 执行网页搜索</div>`)
+      break
+    case 'plan':
+      entry.el = renderPlanItem(item)
+      break
+    case 'contextCompaction':
+      entry.el = el(`<div class="msg-system">上下文已压缩（compaction）</div>`)
+      break
+    default:
+      entry.el = el(`<div class="msg-system">事件：${escapeHtml(item.type)}</div>`)
+  }
+
+  if (entry.el) {
+    conversation.appendChild(entry.el)
+    maybeScroll()
+  }
+  return entry
+}
+
+function renderUserItem(item) {
+  const text = (item.content || [])
+    .filter((c) => c.type === 'text')
+    .map((c) => c.text)
+    .join('\n')
+  const node = el(`<div class="msg-user"><span class="prompt-mark">›</span><span class="msg-text"></span></div>`)
+  node.querySelector('.msg-text').textContent = text
+  return node
+}
+
+function renderAgentItem(item) {
+  const node = el(`
+    <div class="msg-final">
+      <span class="final-label">${item.phase === 'commentary' ? 'commentary' : 'final'}</span>
+      <div class="markdown"></div>
+    </div>`)
+  const entry = state.items.get(item.id)
+  entry.text = item.text || ''
+  entry.md = node.querySelector('.markdown')
+  // 历史回放时不显示流式光标
+  if (state.turnActive) entry.md.classList.add('streaming')
+  scheduleMarkdown(entry)
+  return node
+}
+
+function renderCommandItem(item) {
+  const node = el(`
+    <div class="tool-card">
+      <div class="tool-head">
+        <span class="tool-icon exec">$</span>
+        <span class="tool-name"></span>
+        <span class="tool-status"></span>
+      </div>
+      <pre class="tool-output"></pre>
+    </div>`)
+  const entry = state.items.get(item.id)
+  node.querySelector('.tool-name').textContent = item.command
+  entry.outputEl = node.querySelector('.tool-output')
+  entry.output = item.aggregatedOutput || ''
+  entry.outputEl.textContent = entry.output
+  node.querySelector('.tool-head').addEventListener('click', () => node.classList.toggle('open'))
+  updateCommandStatus(entry)
+  return node
+}
+
+function renderFileChangeItem(item) {
+  const node = el(`
+    <div class="tool-card">
+      <div class="tool-head">
+        <span class="tool-icon patch">±</span>
+        <span class="tool-name">文件变更</span>
+        <span class="tool-status"></span>
+      </div>
+      <div class="file-list"></div>
+      <pre class="tool-output"></pre>
+    </div>`)
+  const entry = state.items.get(item.id)
+  entry.fileList = node.querySelector('.file-list')
+  entry.outputEl = node.querySelector('.tool-output')
+  node.querySelector('.tool-head').addEventListener('click', () => node.classList.toggle('open'))
+  renderFileList(entry)
+  return node
+}
+
+function renderMcpItem(item) {
+  const node = el(`
+    <div class="tool-card">
+      <div class="tool-head">
+        <span class="tool-icon read">⚙</span>
+        <span class="tool-name"></span>
+        <span class="tool-status"></span>
+      </div>
+      <pre class="tool-output"></pre>
+    </div>`)
+  const entry = state.items.get(item.id)
+  node.querySelector('.tool-name').textContent = `${item.server} · ${item.tool}`
+  entry.outputEl = node.querySelector('.tool-output')
+  entry.output = item.result?.content?.map((c) => c.text ?? '').join('\n') ?? ''
+  entry.outputEl.textContent = entry.output
+  updateMcpStatus(entry)
+  return node
+}
+
+function renderPlanItem(item) {
+  const node = el(`
+    <details class="thinking plan" open>
+      <summary><span class="chevron">▸</span>Plan</summary>
+      <div class="thinking-body markdown"></div>
+    </details>`)
+  const entry = state.items.get(item.id)
+  entry.text = item.text || ''
+  entry.md = node.querySelector('.markdown')
+  scheduleMarkdown(entry)
+  return node
+}
+
+// ---------- 增量更新 ----------
+function scheduleMarkdown(entry) {
+  if (entry.raf) return
+  entry.raf = requestAnimationFrame(() => {
+    entry.raf = 0
+    if (!entry.md) return
+    entry.md.innerHTML = renderMarkdown(entry.text)
+    maybeScroll()
+  })
+}
+
+function appendDelta(entry, delta, { markdown = false } = {}) {
+  if (!entry) return
+  entry.text += delta
+  if (markdown) scheduleMarkdown(entry)
+  else if (entry.body) entry.body.textContent = entry.text
+  maybeScroll()
+}
+
+function appendOutput(entry, delta) {
+  if (!entry?.outputEl) return
+  // 有实时输出时自动展开卡片，模拟终端里可见的执行过程
+  entry.el?.classList.add('open')
+  entry.output += delta
+  entry.outputEl.textContent = entry.output
+  entry.outputEl.scrollTop = entry.outputEl.scrollHeight
+  maybeScroll()
+}
+
+function updateItem(item) {
+  const entry = state.items.get(item.id)
+  if (!entry) return renderItem(item)
+  entry.item = item
+
+  switch (item.type) {
+    case 'agentMessage':
+      entry.text = item.text || entry.text
+      entry.md?.classList.remove('streaming')
+      scheduleMarkdown(entry)
+      break
+    case 'commandExecution':
+      entry.output = item.aggregatedOutput || entry.output
+      if (entry.outputEl) entry.outputEl.textContent = entry.output
+      updateCommandStatus(entry)
+      break
+    case 'fileChange':
+      renderFileList(entry)
+      updateFileStatus(entry)
+      break
+    case 'mcpToolCall':
+      updateMcpStatus(entry)
+      break
+    case 'plan':
+      entry.text = item.text || entry.text
+      scheduleMarkdown(entry)
+      break
+  }
+}
+
+// ---------- 状态展示 ----------
+function setToolStatus(entry, cls, text) {
+  const statusEl = entry.el?.querySelector('.tool-status')
+  if (!statusEl) return
+  statusEl.className = `tool-status ${cls}`
+  statusEl.innerHTML = text
+}
+
+function updateCommandStatus(entry) {
+  const { status, exitCode, durationMs } = entry.item
+  const duration = durationMs ? ` · ${(durationMs / 1000).toFixed(1)}s` : ''
+  if (status === 'inProgress') {
+    setToolStatus(entry, 'running', '<span class="spinner"></span>running')
+  } else if (status === 'completed') {
+    setToolStatus(entry, 'done', `✓ exit ${exitCode ?? 0}${duration}`)
+  } else if (status === 'failed') {
+    setToolStatus(entry, 'err', `✗ exit ${exitCode}${duration}`)
+  } else {
+    setToolStatus(entry, 'err', `已拒绝${duration}`)
+  }
+}
+
+function updateFileStatus(entry) {
+  const map = {
+    inProgress: ['running', '<span class="spinner"></span>applying'],
+    completed: ['done', '✓ applied'],
+    failed: ['err', '✗ failed'],
+    declined: ['err', '已拒绝'],
+  }
+  const [cls, text] = map[entry.item.status] || ['done', '']
+  setToolStatus(entry, cls, text)
+}
+
+function updateMcpStatus(entry) {
+  const map = {
+    inProgress: ['running', '<span class="spinner"></span>running'],
+    completed: ['done', '✓ done'],
+    failed: ['err', '✗ failed'],
+  }
+  const [cls, text] = map[entry.item.status] || ['done', '']
+  setToolStatus(entry, cls, text)
+}
+
+function renderFileList(entry) {
+  if (!entry.fileList) return
+  // 记录每个文件行的展开状态，patchUpdated 重建列表后仍能保留已展开的文件
+  if (!entry.expanded) entry.expanded = new Set()
+  const changes = entry.item.changes || []
+  entry.fileList.innerHTML = changes
+    .map((change) => {
+      const kind = change.kind?.type ?? 'update'
+      const label = { add: 'A', delete: 'D', update: 'M' }[kind] || 'M'
+      const open = entry.expanded.has(change.path) ? ' open' : ''
+      return `
+        <div class="file-row${open}" data-path="${escapeHtml(change.path)}">
+          <span class="file-kind ${label.toLowerCase()}">${label}</span>
+          <span class="file-path">${escapeHtml(change.path)}</span>
+          <span class="file-chevron">▸</span>
+        </div>
+        <div class="file-diff${open}"></div>`
+    })
+    .join('')
+  // 点击文件行展开/收起该文件的 diff
+  entry.fileList.querySelectorAll('.file-row').forEach((row) => {
+    row.addEventListener('click', () => {
+      const path = row.getAttribute('data-path')
+      const diffEl = row.nextElementSibling
+      const isOpen = row.classList.contains('open')
+      row.classList.toggle('open', !isOpen)
+      if (diffEl) diffEl.classList.toggle('open', !isOpen)
+      if (isOpen) entry.expanded.delete(path)
+      else entry.expanded.add(path)
+    })
+  })
+  // 填充每个文件的 diff 内容
+  entry.fileList.querySelectorAll('.file-diff').forEach((diffEl, i) => {
+    renderDiffInto(diffEl, changes[i]?.diff)
+  })
+}
+
+// 把 unified diff 文本渲染成带高亮的行（+ 新增 / - 删除 / @@ 块头）
+function renderDiffInto(el, diff) {
+  if (!diff) {
+    el.innerHTML = '<div class="dl dim">（diff 尚未到达）</div>'
+    return
+  }
+  el.innerHTML = diff
+    .replace(/\n+$/, '')
+    .split('\n')
+    .map((line) => {
+      let cls = ''
+      if (line.startsWith('+++') || line.startsWith('---')) cls = 'head'
+      else if (line.startsWith('@@')) cls = 'hunk'
+      else if (line.startsWith('+')) cls = 'add'
+      else if (line.startsWith('-')) cls = 'del'
+      return `<div class="dl ${cls}">${escapeHtml(line || ' ')}</div>`
+    })
+    .join('')
+}
+
+// ---------- 通知分发 ----------
+function handleNotify(method, params) {
+  const isCurrent = !params?.threadId || params.threadId === state.threadId
+
+  switch (method) {
+    case 'item/started':
+      if (isCurrent) renderItem(params.item)
+      break
+    case 'item/completed':
+      if (isCurrent) updateItem(params.item)
+      break
+    case 'item/agentMessage/delta':
+      if (isCurrent) appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
+      break
+    case 'item/commandExecution/outputDelta':
+      if (isCurrent) appendOutput(state.items.get(params.itemId), params.delta)
+      break
+    case 'item/fileChange/outputDelta':
+      if (isCurrent) appendOutput(state.items.get(params.itemId), params.delta)
+      break
+    case 'item/fileChange/patchUpdated':
+      if (isCurrent) {
+        const entry = state.items.get(params.itemId)
+        if (entry) {
+          entry.item.changes = params.changes
+          renderFileList(entry)
+        }
+      }
+      break
+    case 'item/plan/delta':
+      if (isCurrent) appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
+      break
+    case 'item/mcpToolCall/progress':
+      if (isCurrent) appendOutput(state.items.get(params.itemId), `${params.message}\n`)
+      break
+    case 'turn/started':
+      // 状态通知可能稍后才到，先就地标记会话为运行中，列表立即反馈
+      setThreadListStatus(params.threadId, { type: 'active' })
+      if (isCurrent) setTurnActive(true, params.turn.id)
+      break
+    case 'thread/status/changed':
+      // 以服务端线程状态为准，覆盖外部发起或刷新后接管的运行中对话
+      if (params.threadId === state.threadId) {
+        if (params.status?.type === 'active') setTurnActive(true)
+        else setTurnActive(false)
+      }
+      setThreadListStatus(params.threadId, params.status)
+      break
+    case 'thread/started':
+      if (params.thread?.id === state.threadId) syncThreadStatus(params.thread)
+      break
+    case 'turn/completed':
+      if (isCurrent) {
+        setTurnActive(false)
+        for (const item of params.turn.items ?? []) updateItem(item)
+      }
+      refreshThreads()
+      break
+    case 'thread/tokenUsage/updated':
+      updateUsage(params.tokenUsage?.total)
+      break
+    case 'error':
+      if (isCurrent) {
+        appendError(params.error?.message || 'Codex 发生错误')
+        if (!params.willRetry) setTurnActive(false)
+      }
+      break
+    case 'thread/closed':
+      if (params.threadId === state.threadId) appendSystem('会话已被关闭')
+      break
+    case 'model/rerouted':
+      appendSystem(`模型已切换为 ${params.model ?? ''}`)
+      break
+  }
+}
+
+function setTurnActive(active, turnId = null) {
+  state.turnActive = active
+  state.turnId = active ? turnId ?? state.turnId : null
+  renderComposerAction(active)
+  // 对话流工作状态显示在输入框下方：working 表示 turn 进行中，ready 表示可接收新任务
+  workState.textContent = active ? 'working' : 'ready'
+  workState.parentElement.classList.toggle('working', active)
+}
+
+// 输入框右侧图标按钮：ready 显示向上箭头（发送），working 显示圆圈内闪烁圆点（停止）
+function renderComposerAction(active) {
+  btnAction.classList.toggle('working', active)
+  btnAction.title = active ? '停止' : '发送'
+  btnAction.setAttribute('aria-label', active ? '停止' : '发送')
+}
+
+// 用服务端线程状态校准工作状态：
+// 终端里发起的对话或页面刷新后接管时，不会再收到 turn/started，只能靠 status 与历史 turn 判断
+function syncThreadStatus(thread) {
+  const running = thread?.turns?.find((turn) => turn.status === 'inProgress')
+  if (running) {
+    setTurnActive(true, running.id)
+  } else if (thread?.status?.type === 'active') {
+    setTurnActive(true)
+  } else {
+    setTurnActive(false)
+  }
+}
+
+function updateUsage(total) {
+  if (!total) return
+  tokenUsage.textContent = `↑ ${total.inputTokens} · ↓ ${total.outputTokens} / ${total.totalTokens} tokens`
+}
+
+function appendError(message) {
+  conversation.appendChild(el(`<div class="msg-error">${escapeHtml(message)}</div>`))
+  maybeScroll(true)
+}
+
+function appendSystem(message) {
+  conversation.appendChild(el(`<div class="msg-system">${escapeHtml(message)}</div>`))
+  maybeScroll()
+}
+
+// ---------- 服务端请求：审批与用户输入 ----------
+function handleAsk({ id, method, params }) {
+  switch (method) {
+    case 'item/commandExecution/requestApproval':
+      askCommandApproval(id, params)
+      break
+    case 'execCommandApproval':
+      // 旧版审批方法，decision 取值与新版不同
+      askLegacyCommandApproval(id, params)
+      break
+    case 'item/fileChange/requestApproval':
+      askFileChangeApproval(id, params)
+      break
+    case 'applyPatchApproval':
+      askPatchApproval(id, params)
+      break
+    case 'item/permissions/requestApproval':
+      askPermissionApproval(id, params)
+      break
+    case 'item/tool/requestUserInput':
+      askUserInput(id, params)
+      break
+    default:
+      // 未知请求回空对象，避免 app-server 一直等待
+      client.answer(id, {})
+  }
+}
+
+function openModal(inner) {
+  modalRoot.innerHTML = `<div class="modal-mask"><div class="modal">${inner}</div></div>`
+  return modalRoot.querySelector('.modal')
+}
+
+function closeModal() {
+  modalRoot.innerHTML = ''
+}
+
+function bindDecision(modal, id) {
+  modal.querySelectorAll('[data-decision]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      client.answer(id, { decision: btn.dataset.decision })
+      closeModal()
+    })
+  })
+}
+
+function askCommandApproval(id, params) {
+  const modal = openModal(`
+    <div class="modal-title">Codex 请求执行命令</div>
+    <pre class="modal-code"></pre>
+    <div class="modal-meta"></div>
+    <div class="modal-actions">
+      <button class="btn-modal" data-decision="decline">拒绝</button>
+      <button class="btn-modal" data-decision="acceptForSession">本会话允许</button>
+      <button class="btn-modal primary" data-decision="accept">允许</button>
+    </div>`)
+  modal.querySelector('.modal-code').textContent = params.command || '（无命令内容）'
+  modal.querySelector('.modal-meta').textContent =
+    `cwd: ${params.cwd || ''}${params.reason ? ` · ${params.reason}` : ''}`
+  bindDecision(modal, id)
+}
+
+// 兼容旧版 execCommandApproval：approved / approved_for_session / denied
+function askLegacyCommandApproval(id, params) {
+  const modal = openModal(`
+    <div class="modal-title">Codex 请求执行命令</div>
+    <pre class="modal-code"></pre>
+    <div class="modal-meta"></div>
+    <div class="modal-actions">
+      <button class="btn-modal" data-decision="denied">拒绝</button>
+      <button class="btn-modal" data-decision="approved_for_session">本会话允许</button>
+      <button class="btn-modal primary" data-decision="approved">允许</button>
+    </div>`)
+  modal.querySelector('.modal-code').textContent = params.command || '（无命令内容）'
+  modal.querySelector('.modal-meta').textContent = `cwd: ${params.cwd || ''}`
+  bindDecision(modal, id)
+}
+
+function askPatchApproval(id, params) {
+  const changes = Object.entries(params.fileChanges || {})
+  const rows = changes
+    .map(([path, change]) => {
+      const kind = { add: 'A', delete: 'D', update: 'M' }[change.type] ?? 'M'
+      return `<div class="file-row"><span class="file-kind ${kind.toLowerCase()}">${kind}</span><span class="file-path">${escapeHtml(path)}</span></div>`
+    })
+    .join('')
+  const modal = openModal(`
+    <div class="modal-title">Codex 请求修改文件</div>
+    <div class="modal-files">${rows || '<div class="file-row">（无文件）</div>'}</div>
+    ${params.reason ? `<div class="modal-meta">${escapeHtml(params.reason)}</div>` : ''}
+    <div class="modal-actions">
+      <button class="btn-modal" data-decision="denied">拒绝</button>
+      <button class="btn-modal" data-decision="approved_for_session">本会话允许</button>
+      <button class="btn-modal primary" data-decision="approved">允许</button>
+    </div>`)
+  bindDecision(modal, id)
+}
+
+// 新版文件变更审批：decision 取值为 accept / acceptForSession / decline
+function askFileChangeApproval(id, params) {
+  const entry = state.items.get(params.itemId)
+  const changes = entry?.item?.changes || []
+  const rows = changes
+    .map((change) => {
+      const kind = change.kind?.type ?? 'update'
+      const label = { add: 'A', delete: 'D', update: 'M' }[kind] || 'M'
+      return `<div class="file-row"><span class="file-kind ${label.toLowerCase()}">${label}</span><span class="file-path">${escapeHtml(change.path)}</span></div>`
+    })
+    .join('')
+  const modal = openModal(`
+    <div class="modal-title">Codex 请求写入文件</div>
+    <div class="modal-files">${rows || '<div class="file-row">（变更详情尚未到达）</div>'}</div>
+    ${params.reason ? `<div class="modal-meta">${escapeHtml(params.reason)}</div>` : ''}
+    <div class="modal-actions">
+      <button class="btn-modal" data-decision="decline">拒绝</button>
+      <button class="btn-modal" data-decision="acceptForSession">本会话允许</button>
+      <button class="btn-modal primary" data-decision="accept">允许</button>
+    </div>`)
+  bindDecision(modal, id)
+}
+
+function askPermissionApproval(id, params) {
+  const modal = openModal(`
+    <div class="modal-title">Codex 请求额外权限</div>
+    <div class="modal-meta">${escapeHtml(params.reason || '请求网络或文件系统权限')}</div>
+    <div class="modal-code">${escapeHtml(JSON.stringify(params.permissions ?? {}, null, 2))}</div>
+    <div class="modal-actions">
+      <button class="btn-modal" data-permission="deny">拒绝</button>
+      <button class="btn-modal primary" data-permission="allow">本次允许</button>
+    </div>`)
+  modal.querySelector('[data-permission="allow"]').addEventListener('click', () => {
+    client.answer(id, { permissions: params.permissions, scope: 'turn' })
+    closeModal()
+  })
+  modal.querySelector('[data-permission="deny"]').addEventListener('click', () => {
+    client.answer(id, { permissions: {}, scope: 'turn' })
+    closeModal()
+  })
+}
+
+function askUserInput(id, params) {
+  const questions = (params.questions || [])
+    .map((q) => {
+      const options = (q.options || [])
+        .map((o) => `<option value="${escapeHtml(o.label)}">${escapeHtml(o.label)}</option>`)
+        .join('')
+      return `
+        <div class="ask-question">
+          <div class="ask-header">${escapeHtml(q.header)}</div>
+          <div class="ask-text">${escapeHtml(q.question)}</div>
+          ${options ? `<select class="ask-select" data-q="${escapeHtml(q.id)}">${options}</select>` : ''}
+          <input class="ask-input" data-q-text="${escapeHtml(q.id)}" type="${q.isSecret ? 'password' : 'text'}"
+            placeholder="${options ? '其他（可选）' : '请输入'}" />
+        </div>`
+    })
+    .join('')
+
+  const modal = openModal(`
+    <div class="modal-title">Codex 需要你的输入</div>
+    ${questions}
+    <div class="modal-actions">
+      <button class="btn-modal primary" data-submit>提交</button>
+    </div>`)
+
+  modal.querySelector('[data-submit]').addEventListener('click', () => {
+    const answers = {}
+    for (const q of params.questions || []) {
+      const text = modal.querySelector(`[data-q-text="${CSS.escape(q.id)}"]`)?.value.trim()
+      const select = modal.querySelector(`[data-q="${CSS.escape(q.id)}"]`)?.value
+      answers[q.id] = { answers: [text || select || ''] }
+    }
+    client.answer(id, { answers })
+    closeModal()
+  })
+}
+
+// ---------- 工作目录 ----------
+function setCwd(path) {
+  state.cwd = path || null
+  const cwdEl = document.querySelector('#cwd')
+  cwdEl.textContent = state.cwd || '—'
+  cwdEl.title = state.cwd || ''
+  // 欢迎屏上的目录同步刷新，避免切换后仍显示旧路径
+  const welcomeCwd = conversation.querySelector('.welcome code')
+  if (welcomeCwd) welcomeCwd.textContent = state.cwd || '未选择'
+}
+
+function parentDir(path) {
+  if (!path || path === '/') return '/'
+  const parts = path.split('/').filter(Boolean)
+  parts.pop()
+  return `/${parts.join('/')}`
+}
+
+const joinPath = (base, name) => `${base === '/' ? '' : base.replace(/\/$/, '')}/${name}`
+
+// 目录浏览弹窗：fs/readDirectory 列出子目录，逐级进入或手动输入路径
+async function openCwdPicker() {
+  let current = state.cwd || '/'
+  const modal = openModal(`
+    <div class="modal-title">选择工作目录</div>
+    <div class="dir-nav">
+      <button class="btn-modal" data-up type="button">上一级</button>
+      <input class="ask-input dir-path" type="text" spellcheck="false" />
+    </div>
+    <div class="dir-list"></div>
+    <div class="modal-actions">
+      <button class="btn-modal" data-cancel type="button">取消</button>
+      <button class="btn-modal primary" data-confirm type="button">选择此目录</button>
+    </div>`)
+
+  const listEl = modal.querySelector('.dir-list')
+  const pathInput = modal.querySelector('.dir-path')
+
+  const load = async (path) => {
+    current = path
+    pathInput.value = path
+    listEl.innerHTML = '<div class="dir-empty">加载中…</div>'
+    try {
+      // 直接用 client.request，读取失败只提示在弹窗内，不污染对话流
+      const res = await client.request('fs/readDirectory', { path })
+      const dirs = (res.entries || [])
+        .filter((entry) => entry.isDirectory && !entry.fileName.startsWith('.'))
+        .sort((a, b) => a.fileName.localeCompare(b.fileName))
+      listEl.innerHTML = dirs.length
+        ? dirs
+            .map(
+              (dir) =>
+                `<div class="dir-row" data-path="${escapeHtml(joinPath(path, dir.fileName))}">📁 ${escapeHtml(dir.fileName)}</div>`,
+            )
+            .join('')
+        : '<div class="dir-empty">没有子目录</div>'
+    } catch (error) {
+      listEl.innerHTML = `<div class="dir-empty">读取失败：${escapeHtml(error.message)}</div>`
+    }
+  }
+
+  listEl.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-path]')
+    if (row) load(row.dataset.path)
+  })
+  modal.querySelector('[data-up]').addEventListener('click', () => load(parentDir(current)))
+  pathInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      load(pathInput.value.trim() || '/')
+    }
+  })
+  modal.querySelector('[data-cancel]').addEventListener('click', closeModal)
+  modal.querySelector('[data-confirm]').addEventListener('click', () => {
+    setCwd(current)
+    closeModal()
+  })
+
+  await load(current)
+}
+
+// ---------- 会话管理 ----------
+async function refreshThreads() {
+  try {
+    const res = await client.request('thread/list', {
+      limit: 30,
+      sortKey: 'updated_at',
+      sortDirection: 'desc',
+    })
+    state.threads = res.data || []
+    renderThreadList()
+  } catch {
+    // 会话列表失败不阻塞主流程
+  }
+  return state.threads
+}
+
+// 更新某个会话在列表中的状态并重绘；未在列表中的会话忽略（下次 thread/list 会补全）
+function setThreadListStatus(threadId, status) {
+  const thread = state.threads.find((t) => t.id === threadId)
+  if (!thread || !status) return
+  thread.status = status
+  renderThreadList()
+}
+
+function renderThreadList() {
+  // 顶部标题跟随当前会话：切换会话、新建会话、状态变化都会经过这里
+  const current = state.threads.find((t) => t.id === state.threadId)
+  setChatTitle(current)
+  threadList.innerHTML = state.threads
+    .map((thread) => {
+      const active = thread.id === state.threadId ? ' active' : ''
+      const time = new Date(thread.updatedAt * 1000).toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+      // 目录名跟随会话显示，便于区分不同项目的对话
+      const dirName = thread.cwd?.split('/').filter(Boolean).pop() || thread.cwd || ''
+      const working = thread.status?.type === 'active'
+      return `
+        <div class="thread-item${active}" data-thread="${thread.id}">
+          <div class="thread-preview">${escapeHtml(thread.name || thread.preview || '新对话')}</div>
+          <div class="thread-time">
+            <span>${time}${dirName ? ` · ${escapeHtml(dirName)}` : ''}</span>
+            ${working ? '<span class="thread-state working">working</span>' : ''}
+          </div>
+        </div>`
+    })
+    .join('')
+}
+
+// 顶部标题栏：显示当前会话标题，没有会话时显示"新对话"
+function setChatTitle(thread) {
+  const titleEl = document.querySelector('#chat-title')
+  if (!titleEl) return
+  titleEl.textContent = thread?.name || thread?.preview || '新对话'
+}
+
+async function openThread(threadId) {
+  // 切换前先保存当前会话的选择，避免未触发 change 时丢失
+  saveCurrentThreadPref()
+  const res = await request('thread/read', { threadId, includeTurns: true })
+  state.threadId = threadId
+  state.items.clear()
+  state.turnActive = false
+  state.turnId = null
+  renderComposerAction(false)
+  conversation.innerHTML = ''
+
+  setCwd(res.thread.cwd)
+  for (const turn of res.thread.turns || []) {
+    for (const item of turn.items || []) renderItem(item)
+  }
+  syncThreadStatus(res.thread)
+  if (!conversation.children.length) renderWelcome()
+  renderThreadList()
+  // 历史渲染完贴到底部，并恢复自动跟随
+  autoFollow.on = true
+  conversation.scrollTop = conversation.scrollHeight
+
+  // 重新加入该 thread，后续事件才会继续推送
+  const resumed = await request('thread/resume', { threadId })
+  // resume 返回的线程状态比 read 更新，再校准一次
+  syncThreadStatus(resumed.thread)
+  // 只恢复当前 profile 下保存的选择；跨 profile 的旧会话沿用当前 profile 的默认模型与强度
+  const pref = state.threadPrefs.get(threadId)
+  if (pref?.model && [...modelSelect.options].some((o) => o.value === pref.model)) {
+    modelSelect.value = pref.model
+    state.model = pref.model
+  }
+  if (pref?.effort) state.effort = pref.effort
+  renderEffortOptions()
+}
+
+async function newThread() {
+  // 切换前先保存当前会话的选择
+  saveCurrentThreadPref()
+  autoFollow.on = true
+  state.threadId = null
+  state.turnId = null
+  state.turnActive = false
+  state.items.clear()
+  renderComposerAction(false)
+  renderWelcome()
+  renderThreadList()
+  input.focus()
+}
+
+// ---------- 发送与中断 ----------
+async function ensureThread() {
+  if (state.threadId) return
+  const res = await request('thread/start', {
+    model: state.model,
+    approvalPolicy: state.approvalPolicy,
+    cwd: state.cwd,
+  })
+  state.threadId = res.thread.id
+  // 新会话创建后立即记住当前模型/强度选择
+  saveCurrentThreadPref()
+  setCwd(res.cwd || state.cwd)
+  refreshThreads()
+}
+
+async function send() {
+  const text = input.value.trim()
+  if (!text) return
+
+  input.value = ''
+  input.style.height = 'auto'
+  conversation.querySelector('.welcome')?.remove()
+
+  const userInput = [{ type: 'text', text, text_elements: [] }]
+
+  try {
+    await ensureThread()
+    // 接管外部发起的对话时可能只知道线程在运行、不知道 turnId，
+    // 先从历史里找到进行中的 turn，才能正确走追加指令（steer）分支
+    if (state.turnActive && !state.turnId) {
+      const res = await request('thread/read', { threadId: state.threadId, includeTurns: true })
+      const running = res.thread?.turns?.find((turn) => turn.status === 'inProgress')
+      if (running) state.turnId = running.id
+      else setTurnActive(false)
+    }
+    if (state.turnActive && state.turnId) {
+      // 运行中发送：作为追加指令注入当前 turn
+      await request('turn/steer', {
+        threadId: state.threadId,
+        expectedTurnId: state.turnId,
+        input: userInput,
+      })
+      appendLocalUser(text)
+    } else {
+      setTurnActive(true)
+      await request('turn/start', {
+        threadId: state.threadId,
+        input: userInput,
+        model: state.model,
+        effort: state.effort,
+        approvalPolicy: state.approvalPolicy,
+      })
+    }
+  } catch {
+    setTurnActive(false)
+  }
+}
+
+function appendLocalUser(text) {
+  const node = el(`<div class="msg-user"><span class="prompt-mark">›</span><span class="msg-text"></span></div>`)
+  node.querySelector('.msg-text').textContent = text
+  conversation.appendChild(node)
+  maybeScroll(true)
+}
+
+async function stop() {
+  if (!state.threadId || !state.turnId) return
+  try {
+    await request('turn/interrupt', { threadId: state.threadId, turnId: state.turnId })
+  } catch {
+    setTurnActive(false)
+  }
+}
+
+// ---------- 事件绑定 ----------
+client.onNotify(handleNotify)
+client.onAsk(handleAsk)
+
+// 终端 cx -s 切换 profile 后，桥接器会重启 app-server 并广播新 profile 指纹
+client.onProfileChange(async ({ hash } = {}) => {
+  const changed = Boolean(hash && hash !== state.profileHash)
+  if (hash) state.profileHash = hash
+  // 页面刚加载时 meta 里的指纹已是最新，init() 会自行刷新模型，无需重复处理
+  if (!changed) return
+  // 旧 profile 下的会话模型偏好失效，清空后统一跟随新 profile
+  state.threadPrefs.clear()
+  persistThreadPrefs()
+  setTurnActive(false)
+  await refreshModels()
+  if (state.threadId) {
+    try {
+      // app-server 已重启，当前会话需要重新 resume 才能继续发送
+      await client.request('thread/resume', { threadId: state.threadId })
+    } catch {
+      state.threadId = null
+    }
+  }
+  refreshThreads()
+  appendSystem('已切换 Codex profile，后续对话将使用新配置')
+})
+
+client.ws.addEventListener('open', () => {
+  document.querySelector('#conn-state').textContent = 'connected'
+  document.querySelector('#conn-state').classList.add('ok')
+})
+
+client.ws.addEventListener('close', () => {
+  document.querySelector('#conn-state').textContent = 'disconnected'
+  document.querySelector('#conn-state').classList.remove('ok')
+  appendError('与本地 Codex 服务的连接已断开，请确认 npm run dev 正在运行后刷新页面')
+})
+
+// ready 点击发送；working 点击停止。working 时按 Enter 追加指令不会改变图标
+btnAction.addEventListener('click', () => {
+  if (state.turnActive) stop()
+  else send()
+})
+
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault()
+    send()
+  }
+})
+
+input.addEventListener('input', () => {
+  input.style.height = 'auto'
+  input.style.height = `${Math.min(input.scrollHeight, 140)}px`
+})
+
+document.querySelector('#btn-cwd').addEventListener('click', openCwdPicker)
+document.querySelector('#btn-new-thread').addEventListener('click', newThread)
+
+threadList.addEventListener('click', (e) => {
+  const item = e.target.closest('[data-thread]')
+  if (item) openThread(item.dataset.thread)
+})
+
+modelSelect.addEventListener('change', () => {
+  state.model = modelSelect.value || null
+  renderEffortOptions()
+  saveCurrentThreadPref()
+})
+
+effortSelect.addEventListener('change', () => {
+  state.effort = effortSelect.value || null
+  saveCurrentThreadPref()
+})
+
+// 根据当前模型支持的推理强度刷新强度下拉，尽量保留用户已选值
+function renderEffortOptions() {
+  const model = state.models.find((m) => m.model === (modelSelect.value || state.model))
+  const efforts = model?.supportedReasoningEfforts || []
+  effortSelect.innerHTML = efforts
+    .map(
+      (e) =>
+        `<option value="${escapeHtml(e.reasoningEffort)}" title="${escapeHtml(e.description || '')}">${escapeHtml(e.reasoningEffort)}</option>`,
+    )
+    .join('')
+  const values = efforts.map((e) => e.reasoningEffort)
+  // 当前强度仍被该模型支持则保留，否则回落到模型默认强度
+  if (state.effort && values.includes(state.effort)) {
+    effortSelect.value = state.effort
+  } else if (model?.defaultReasoningEffort && values.includes(model.defaultReasoningEffort)) {
+    state.effort = model.defaultReasoningEffort
+    effortSelect.value = state.effort
+  } else {
+    state.effort = values[0] ?? null
+    if (state.effort) effortSelect.value = state.effort
+  }
+  effortSelect.disabled = !values.length
+}
+
+// 代码块复制
+conversation.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.btn-copy')
+  if (!btn) return
+  const code = btn.closest('.code-block')?.querySelector('code')?.textContent ?? ''
+  await navigator.clipboard.writeText(code)
+  btn.textContent = '已复制 ✓'
+  setTimeout(() => {
+    btn.textContent = '复制'
+  }, 1500)
+})
+
+// ---------- 初始化 ----------
+// 按当前 profile 刷新模型列表、默认模型与推理强度
+async function refreshModels() {
+  try {
+    const res = await client.request('model/list', {})
+    const models = (res.data || []).filter((m) => !m.hidden)
+    state.models = models
+    modelSelect.innerHTML = models
+      .map((m) => `<option value="${escapeHtml(m.model)}">${escapeHtml(m.displayName || m.model)}</option>`)
+      .join('')
+    // config/read 返回 profile 同步到顶层的 model / model_reasoning_effort
+    let config = null
+    try {
+      config = (await client.request('config/read', { includeLayers: false }))?.config
+    } catch {
+      // config/read 不可用时回落到 model/list 的默认模型
+    }
+    const preferred = models.find((m) => m.model === config?.model)
+    const defaultModel = preferred ?? models.find((m) => m.isDefault) ?? models[0]
+    if (defaultModel) {
+      modelSelect.value = defaultModel.model
+      state.model = defaultModel.model
+    }
+    state.effort = config?.model_reasoning_effort ?? null
+    renderEffortOptions()
+  } catch {
+    // 模型列表失败时仍可使用默认模型
+  }
+}
+
+async function init() {
+  // 默认工作目录由 dev server 注入，用户可在侧边栏切换
+  setCwd(document.querySelector('meta[name="codex-cwd"]')?.content ?? null)
+  renderWelcome()
+  await refreshModels()
+  const threads = await refreshThreads()
+  // 刷新页面时自动打开最近一次历史会话，而不是新建会话
+  if (threads.length) {
+    try {
+      await openThread(threads[0].id)
+    } catch {
+      // 历史会话加载失败时保留欢迎屏，不阻塞输入
+    }
+  }
+  input.focus()
+}
+
+init()
+
+// 生产环境注册 Service Worker 支持 PWA；dev 下跳过，避免缓存干扰 HMR 与 WebSocket 桥接
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {
+    // 注册失败不影响页面使用，仅在控制台提示
+    console.warn('[codex] Service Worker 注册失败')
+  })
+}

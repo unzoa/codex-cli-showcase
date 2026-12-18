@@ -1,0 +1,209 @@
+/* ============ GitHub 风 Markdown（final 回答区） ============ */
+.markdown {
+  font-size: 14.5px;
+  line-height: 1.75;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.markdown > *:first-child { margin-top: 0; }
+.markdown > *:last-child { margin-bottom: 0; }
+
+.markdown h1, .markdown h2, .markdown h3, .markdown h4 {
+  margin: 1.4em 0 0.6em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.markdown h1 {
+  font-size: 1.5em;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.markdown h2 {
+  font-size: 1.25em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.markdown h3 { font-size: 1.1em; }
+.markdown h4 { font-size: 1em; color: var(--text-dim); }
+
+.markdown p { margin: 0.75em 0; }
+
+.markdown a {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+
+.markdown a:hover { border-bottom-color: var(--accent); }
+
+.markdown strong { color: #fff; font-weight: 600; }
+
+.markdown ul, .markdown ol {
+  margin: 0.75em 0;
+  padding-left: 1.6em;
+}
+
+.markdown li { margin: 0.3em 0; }
+.markdown li + li { margin-top: 0.3em; }
+
+.markdown ul { list-style: disc; }
+.markdown ol { list-style: decimal; }
+
+.markdown li > ul, .markdown li > ol { margin: 0.3em 0; }
+
+/* 任务列表 */
+.markdown li:has(> input[type='checkbox']) { list-style: none; margin-left: -1.4em; }
+
+.markdown input[type='checkbox'] {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-right: 7px;
+  vertical-align: -2px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 4px;
+  cursor: pointer;
+  position: relative;
+}
+
+.markdown input[type='checkbox']:checked {
+  background: var(--green);
+  border-color: var(--green);
+}
+
+.markdown input[type='checkbox']:checked::after {
+  content: '✓';
+  position: absolute;
+  inset: 0;
+  color: #0d1117;
+  font-size: 11px;
+  line-height: 15px;
+  text-align: center;
+  font-weight: 700;
+}
+
+/* 引用 */
+.markdown blockquote {
+  margin: 0.9em 0;
+  padding: 0.4em 1em;
+  color: var(--text-dim);
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 0 6px 6px 0;
+}
+
+.markdown blockquote p { margin: 0.35em 0; }
+
+/* 行内代码 */
+.markdown code:not(pre code) {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  background: rgba(110, 118, 129, 0.18);
+  border: 1px solid var(--border-soft);
+  border-radius: 5px;
+  padding: 0.15em 0.4em;
+  color: #ffa657;
+}
+
+/* 代码块 */
+.markdown .code-block {
+  margin: 1em 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: #0d1117;
+  overflow: hidden;
+}
+
+.markdown .code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.markdown .code-lang { text-transform: lowercase; letter-spacing: 0.05em; }
+
+.markdown .btn-copy {
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.markdown .btn-copy:hover { color: var(--text); border-color: #3d444d; }
+
+.markdown pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12.8px;
+  line-height: 1.7;
+  color: #e6edf3;
+  tab-size: 2;
+}
+
+.markdown pre code {
+  font-family: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+/* 表格 */
+.markdown table {
+  width: 100%;
+  margin: 1em 0;
+  border-collapse: collapse;
+  display: table;
+  font-size: 0.94em;
+}
+
+.markdown th, .markdown td {
+  padding: 7px 13px;
+  border: 1px solid var(--border-soft);
+  text-align: left;
+}
+
+.markdown th {
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.markdown tr:nth-child(2n) td { background: rgba(110, 118, 129, 0.05); }
+
+.markdown hr {
+  margin: 1.6em 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.markdown img {
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+/* highlight.js 配色（GitHub Dark） */
+.hljs { color: #e6edf3; background: transparent; }
+.hljs-comment, .hljs-quote { color: #8b949e; font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-doctag { color: #ff7b72; }
+.hljs-string, .hljs-regexp, .hljs-addition { color: #a5d6ff; }
+.hljs-number, .hljs-literal, .hljs-attr, .hljs-variable, .hljs-template-variable { color: #79c0ff; }
+.hljs-title, .hljs-section, .hljs-function .hljs-title { color: #d2a8ff; }
+.hljs-built_in, .hljs-type, .hljs-class .hljs-title { color: #ffa657; }
+.hljs-tag, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: #7ee787; }
+.hljs-attribute, .hljs-params { color: #79c0ff; }
+.hljs-deletion { color: #ffa198; }
