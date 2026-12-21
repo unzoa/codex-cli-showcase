@@ -28,6 +28,7 @@ npm run dev
 | --- | --- |
 | 新建 / 续聊 / 历史会话 | `thread/start` `thread/resume` `thread/read` `thread/list` |
 | 发送 / 追加指令 / 中断 | `turn/start` `turn/steer` `turn/interrupt` |
+| 粘贴图片输入 | `turn/start` `turn/steer` 的 `UserInput.image`（data URL） |
 | 思考与回答流 | `item/reasoning/*` `item/agentMessage/delta` |
 | 命令执行与实时输出 | `item/commandExecution/*` |
 | 文件变更 diff | `item/fileChange/*` |

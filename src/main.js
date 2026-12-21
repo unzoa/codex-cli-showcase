@@ -90,17 +90,27 @@ document.querySelector('#app').innerHTML = `
           </svg>
         </button>
       </div>
-      <div class="conversation" id="conversation"></div>
+      <div class="conversation-wrap">
+        <div class="conversation" id="conversation"></div>
+        <nav class="turn-rail" id="turn-rail" aria-label="对话轮次导航" hidden></nav>
+        <div class="turn-rail-tip" id="turn-rail-tip" role="tooltip" hidden>
+          <span class="turn-rail-tip-index" id="turn-rail-tip-index"></span>
+          <span class="turn-rail-tip-text" id="turn-rail-tip-text"></span>
+        </div>
+      </div>
 
       <div class="composer">
         <div class="composer-box">
-          <span class="prompt-mark">›</span>
-          <textarea id="input" rows="1" placeholder="给 Codex 下达任务，Enter 发送"></textarea>
-          <button class="composer-action" id="composer-action" type="button" title="发送" aria-label="发送">
-            <svg class="icon-send" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
+          <div class="composer-attachments" id="composer-attachments" hidden></div>
+          <div class="composer-row">
+            <span class="prompt-mark">›</span>
+            <textarea id="input" rows="1" placeholder="给 Codex 下达任务，Enter 发送（支持粘贴图片）"></textarea>
+            <button class="composer-action" id="composer-action" type="button" title="发送" aria-label="发送">
+              <svg class="icon-send" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
         </div>
         <div class="composer-hint">
           <span class="composer-left">
@@ -160,7 +170,13 @@ document.querySelector('#app').innerHTML = `
 `
 
 const conversation = document.querySelector('#conversation')
+const conversationWrap = document.querySelector('.conversation-wrap')
+const turnRail = document.querySelector('#turn-rail')
+const turnRailTip = document.querySelector('#turn-rail-tip')
+const turnRailTipIndex = document.querySelector('#turn-rail-tip-index')
+const turnRailTipText = document.querySelector('#turn-rail-tip-text')
 const input = document.querySelector('#input')
+const attachmentsEl = document.querySelector('#composer-attachments')
 const btnAction = document.querySelector('#composer-action')
 const workState = document.querySelector('#work-state')
 const modelSelect = document.querySelector('#model-select')
@@ -349,6 +365,9 @@ const state = {
   items: new Map(),
   // 已追加结束分割线的 turn id，避免同一轮重复追加
   finishedTurns: new Set(),
+  // 轮次书签：每个用户消息气泡对应右侧轨道上的一个刻度
+  turnMarks: [],
+  activeTurnMark: -1,
   // 每个会话（threadId）的模型/强度选择，切换会话时恢复，刷新后仍保留
   threadPrefs: loadThreadPrefs(profileHash),
 }
@@ -373,9 +392,157 @@ conversation.addEventListener(
   'scroll',
   () => {
     autoFollow.on = nearBottom()
+    scheduleActiveTurnMark()
   },
   { passive: true },
 )
+
+// ---------- 轮次书签（右侧轮次导航） ----------
+// 每个用户消息气泡视为一轮的起点，刻度与气泡一一对应；滚动时高亮当前轮次，点击跳转到该轮
+let activeTurnRaf = 0
+
+// 提取轮次预览文案：优先用户输入文本，纯图片消息回退为 [图片]，提示气泡与无障碍标签共用
+function getTurnPreview(markEl) {
+  const text = (markEl.querySelector('.msg-text')?.textContent || '').trim()
+  if (text) return text.replace(/\s+/g, ' ')
+  return markEl.querySelector('.msg-images') ? '[图片]' : '空消息'
+}
+
+// 截断过长的预览文案，避免提示气泡和无障碍标签过长
+function truncatePreview(text, max = 60) {
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+// 隐藏悬浮提示
+function hideTurnTip() {
+  turnRailTip.hidden = true
+}
+
+// 悬浮/聚焦刻度时显示该轮预览，位置对齐刻度并夹紧在会话容器内
+function showTurnTip(btn, index) {
+  const mark = state.turnMarks[index]
+  if (!mark) return
+  turnRailTipIndex.textContent = `第 ${index + 1} 轮`
+  turnRailTipText.textContent = getTurnPreview(mark.el)
+  turnRailTip.hidden = false
+  // 先显示再量尺寸，才能按气泡实际高度做垂直居中与上下边界夹紧
+  const wrapRect = conversationWrap.getBoundingClientRect()
+  const btnRect = btn.getBoundingClientRect()
+  const tipRect = turnRailTip.getBoundingClientRect()
+  const idealTop = btnRect.top - wrapRect.top + btnRect.height / 2 - tipRect.height / 2
+  const maxTop = Math.max(8, wrapRect.height - tipRect.height - 8)
+  turnRailTip.style.top = `${Math.max(8, Math.min(idealTop, maxTop))}px`
+}
+
+// 按滚动位置计算当前轮次并高亮对应刻度
+function updateActiveTurnMark() {
+  const marks = state.turnMarks
+  if (!marks.length || turnRail.hidden) return
+
+  // 贴近底部时固定高亮最后一轮：最后一轮气泡可能尚未到达阈值，否则会误亮上一轮
+  let active = 0
+  if (nearBottom()) {
+    active = marks.length - 1
+  } else {
+    // 以视口上方 96px 为基准线，取最后一个已越过基准线的用户消息
+    const threshold = conversation.getBoundingClientRect().top + 96
+    for (let i = 0; i < marks.length; i++) {
+      if (marks[i].el.getBoundingClientRect().top <= threshold) active = i
+      else break
+    }
+  }
+  if (active === state.activeTurnMark) return
+  state.activeTurnMark = active
+
+  // 更新刻度高亮与无障碍状态
+  marks.forEach((mark, i) => {
+    const isActive = i === active
+    mark.btn?.classList.toggle('active', isActive)
+    if (isActive) mark.btn?.setAttribute('aria-current', 'true')
+    else mark.btn?.removeAttribute('aria-current')
+  })
+
+  // 轮次过多导致轨道溢出时，把当前刻度滚入轨道可视区
+  const btn = marks[active].btn
+  if (
+    btn &&
+    (btn.offsetTop < turnRail.scrollTop ||
+      btn.offsetTop + btn.offsetHeight > turnRail.scrollTop + turnRail.clientHeight)
+  ) {
+    turnRail.scrollTop = btn.offsetTop - turnRail.clientHeight / 2
+  }
+}
+
+// 滚动与尺寸变化频繁，用 rAF 合并到每帧最多计算一次
+function scheduleActiveTurnMark() {
+  if (activeTurnRaf) return
+  activeTurnRaf = requestAnimationFrame(() => {
+    activeTurnRaf = 0
+    updateActiveTurnMark()
+  })
+}
+
+// 点击刻度平滑跳转到对应轮次，让该轮用户消息顶部对齐会话视口上沿
+function jumpToTurnMark(index) {
+  const mark = state.turnMarks[index]
+  if (!mark) return
+  const targetTop =
+    conversation.scrollTop + mark.el.getBoundingClientRect().top - conversation.getBoundingClientRect().top - 16
+  // 跳往历史轮次时先暂停自动跟随，避免流式输出把视图拉回底部；落点靠近底部时 scroll 事件会自动恢复跟随
+  autoFollow.on = false
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  conversation.scrollTo({ top: Math.max(0, targetTop), behavior: reduceMotion ? 'auto' : 'smooth' })
+  hideTurnTip()
+}
+
+// 扫描会话里的用户消息并重建轨道刻度；气泡集合未变时只同步预览文案，避免重复创建 DOM
+function refreshTurnRail() {
+  const userEls = [...conversation.querySelectorAll('.msg-user')]
+  const unchanged =
+    userEls.length === state.turnMarks.length && userEls.every((userEl, i) => state.turnMarks[i].el === userEl)
+
+  // 同一批气泡只刷新文案（item/completed 可能补全图片内容），不重建刻度
+  if (unchanged) {
+    state.turnMarks.forEach((mark, i) => {
+      const label = `跳转到第 ${i + 1} 轮：${truncatePreview(getTurnPreview(mark.el))}`
+      mark.btn?.setAttribute('aria-label', label)
+    })
+    updateActiveTurnMark()
+    return
+  }
+
+  // 少于两轮时不显示轨道，单轮对话没有跳转意义
+  state.turnMarks = userEls.map((userEl) => ({ el: userEl, btn: null }))
+  state.activeTurnMark = -1
+  turnRail.innerHTML = ''
+  hideTurnTip()
+  turnRail.hidden = userEls.length < 2
+  if (turnRail.hidden) {
+    return
+  }
+
+  // 逐轮生成刻度按钮，并绑定点击跳转与悬浮/聚焦预览
+  userEls.forEach((userEl, index) => {
+    const btn = el(`<button class="turn-rail-tick" type="button"><span class="turn-rail-bar"></span></button>`)
+    btn.setAttribute('aria-label', `跳转到第 ${index + 1} 轮：${truncatePreview(getTurnPreview(userEl))}`)
+    btn.addEventListener('click', () => jumpToTurnMark(index))
+    btn.addEventListener('mouseenter', () => showTurnTip(btn, index))
+    btn.addEventListener('mouseleave', hideTurnTip)
+    btn.addEventListener('focus', () => showTurnTip(btn, index))
+    btn.addEventListener('blur', hideTurnTip)
+    turnRail.appendChild(btn)
+    state.turnMarks[index].btn = btn
+  })
+  updateActiveTurnMark()
+}
+
+// 窗口缩放、侧边栏折叠会改变会话宽高和气泡位置，尺寸变化后重新计算当前轮次
+if ('ResizeObserver' in window) {
+  new ResizeObserver(() => scheduleActiveTurnMark()).observe(conversation)
+}
+
+// 轨道自身滚动时刻度位置会变化，提示气泡无法跟随，直接隐藏
+turnRail.addEventListener('scroll', hideTurnTip, { passive: true })
 
 // ---------- 请求封装 ----------
 async function request(method, params) {
@@ -406,6 +573,7 @@ function renderWelcome() {
       <p>在下方输入任务开始。</p>
     </div>
   `
+  refreshTurnRail()
 }
 
 // ---------- item 渲染 ----------
@@ -452,14 +620,53 @@ function renderItem(item) {
   return entry
 }
 
+/**
+ * 渲染用户消息气泡：文本 + 图片。
+ * content 与发送给 app-server 的 UserInput 数组同构，历史回放与实时通知共用同一套渲染。
+ */
 function renderUserItem(item) {
-  const text = (item.content || [])
+  const node = el(`<div class="msg-user"></div>`)
+  fillUserMessage(node, item.content || [])
+  return node
+}
+
+/**
+ * 按 UserInput 数组重建用户气泡内容。
+ * image 项（本页粘贴）用 data URL 直接展示；localImage 项（终端 TUI 粘贴）浏览器读不到本机文件，只展示路径。
+ */
+function fillUserMessage(node, content) {
+  // 清空后重建，供 updateItem 在 item/completed 携带完整内容时复用
+  node.innerHTML = ''
+
+  // 文本项合并为一段展示，保持与原先纯文本气泡一致的排版
+  const text = content
     .filter((c) => c.type === 'text')
     .map((c) => c.text)
     .join('\n')
-  const node = el(`<div class="msg-user"><span class="msg-text"></span></div>`)
-  node.querySelector('.msg-text').textContent = text
-  return node
+  if (text) {
+    const textEl = el(`<span class="msg-text"></span>`)
+    textEl.textContent = text
+    node.appendChild(textEl)
+  }
+
+  // 图片项单独成组：优先展示缩略图，无法读取的本地路径退化为占位标签
+  const images = content.filter((c) => c.type === 'image' || c.type === 'localImage')
+  if (!images.length) return
+  const imagesEl = el(`<div class="msg-images"></div>`)
+  for (const image of images) {
+    if (image.type === 'image' && image.url) {
+      const img = el(`<img class="msg-image" alt="用户图片" draggable="false" />`)
+      // 用属性赋值而非拼 HTML，避免 url 里的引号破坏结构
+      img.src = image.url
+      imagesEl.appendChild(img)
+    } else if (image.type === 'localImage' && image.path) {
+      const chip = el(`<span class="msg-image-path"></span>`)
+      chip.textContent = `🖼 ${image.path}`
+      chip.title = image.path
+      imagesEl.appendChild(chip)
+    }
+  }
+  if (imagesEl.children.length) node.appendChild(imagesEl)
 }
 
 function renderAgentItem(item) {
@@ -579,10 +786,21 @@ function appendOutput(entry, delta) {
 
 function updateItem(item) {
   const entry = state.items.get(item.id)
-  if (!entry) return renderItem(item)
+  if (!entry) {
+    const created = renderItem(item)
+    // 首次由 updateItem 补渲染的用户消息（如 turn/completed 才带回完整 items）也要补上书签刻度
+    if (item.type === 'userMessage') refreshTurnRail()
+    return created
+  }
   entry.item = item
 
   switch (item.type) {
+    case 'userMessage':
+      // 用户消息可能在 item/completed 才带齐图片内容，这里同步重建气泡
+      fillUserMessage(entry.el, item.content || [])
+      // 内容变化后刷新书签预览文案（若该消息由 updateItem 首次渲染，也会在这里补上刻度）
+      refreshTurnRail()
+      break
     case 'agentMessage':
       entry.text = item.text || entry.text
       entry.md?.classList.remove('streaming')
@@ -713,7 +931,11 @@ function handleNotify(method, params) {
 
   switch (method) {
     case 'item/started':
-      if (isCurrent) renderItem(params.item)
+      if (isCurrent) {
+        renderItem(params.item)
+        // 实时到达的用户消息会新增一轮，立即补一个书签刻度
+        if (params.item.type === 'userMessage') refreshTurnRail()
+      }
       break
     case 'item/completed':
       if (isCurrent) updateItem(params.item)
@@ -1392,6 +1614,7 @@ async function openThread(threadId) {
       appendTurnDivider(turn.id)
     }
   }
+  refreshTurnRail()
   syncThreadStatus(res.thread)
   if (!conversation.children.length) renderWelcome()
   renderThreadList()
@@ -1478,6 +1701,102 @@ async function deleteThread(threadId) {
   persistThreadPrefs()
 }
 
+// ---------- 粘贴图片 ----------
+// 待发送的粘贴图片：{ id, name, dataUrl }，发送时转成 UserInput.image
+const pendingImages = []
+let nextImageId = 1
+const MAX_PENDING_IMAGES = 8 // 单条消息最多附带图片数，避免误粘贴整批截图撑爆上下文
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024 // 单张图片上限 20 MB，与模型侧图片输入上限一致
+// 模型侧支持的图片格式：剪贴板偶尔会给出 SVG/HEIC 等，提前拦下避免发送后才报错
+const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'])
+
+// 从剪贴板事件里提取图片文件：截图工具粘贴时表现为 kind=file、type=image/* 的 DataTransferItem
+function clipboardImageFiles(clipboardData) {
+  if (!clipboardData) return []
+  const files = []
+  for (const item of clipboardData.items || []) {
+    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue
+    const file = item.getAsFile()
+    if (file) files.push(file)
+  }
+  // 部分环境 items 为空，退回到 files 列表兜底
+  if (!files.length) {
+    for (const file of clipboardData.files || []) {
+      if (file.type.startsWith('image/')) files.push(file)
+    }
+  }
+  return files
+}
+
+// FileReader 读取为 data URL：app-server 的 UserInput.image 只接受 base64 data URL
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(reader.error || new Error('读取图片失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
+// 把粘贴的图片文件追加到待发送列表，先校验数量与大小再读取，避免无效图片进入内存
+async function addPendingImages(files) {
+  const room = MAX_PENDING_IMAGES - pendingImages.length
+  if (room <= 0) {
+    appendError(`单条消息最多附带 ${MAX_PENDING_IMAGES} 张图片`)
+    return
+  }
+  if (files.length > room) {
+    appendError(`单条消息最多附带 ${MAX_PENDING_IMAGES} 张图片，已忽略多余的 ${files.length - room} 张`)
+  }
+  for (const file of files.slice(0, room)) {
+    if (!SUPPORTED_IMAGE_TYPES.has(file.type)) {
+      appendError(`不支持的图片格式 ${file.type || '未知'}，仅支持 PNG / JPEG / WebP / GIF`)
+      continue
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      appendError(`图片超过 ${MAX_IMAGE_BYTES / 1024 / 1024} MB，未添加`)
+      continue
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file)
+      const id = nextImageId++
+      pendingImages.push({
+        id,
+        name: file.name || `粘贴图片-${id}.png`,
+        dataUrl,
+      })
+    } catch {
+      appendError('读取粘贴的图片失败')
+    }
+  }
+  renderPendingImages()
+}
+
+// 渲染输入框上方的图片缩略图条，没有待发送图片时整体隐藏
+function renderPendingImages() {
+  attachmentsEl.hidden = !pendingImages.length
+  attachmentsEl.innerHTML = ''
+  for (const image of pendingImages) {
+    const thumb = el(`
+      <div class="composer-thumb" data-image-id="${image.id}">
+        <img alt="" draggable="false" />
+        <button class="composer-thumb-remove" type="button" title="移除图片" aria-label="移除图片">×</button>
+      </div>`)
+    // data URL 通过属性赋值写入，避免拼接进 HTML
+    const img = thumb.querySelector('img')
+    img.src = image.dataUrl
+    img.alt = image.name
+    thumb.querySelector('.composer-thumb-remove').addEventListener('click', () => {
+      const index = pendingImages.findIndex((item) => item.id === image.id)
+      if (index < 0) return
+      pendingImages.splice(index, 1)
+      renderPendingImages()
+      input.focus()
+    })
+    attachmentsEl.appendChild(thumb)
+  }
+}
+
 // ---------- 发送与中断 ----------
 async function ensureThread(text) {
   if (state.threadId) return
@@ -1512,16 +1831,22 @@ async function ensureThread(text) {
 
 async function send() {
   const text = input.value.trim()
-  if (!text) return
+  if (!text && !pendingImages.length) return
 
+  // 发送前先取走当前待发图片并清空输入区，避免异步请求期间重复提交
+  const images = pendingImages.splice(0)
   input.value = ''
   input.style.height = 'auto'
+  renderPendingImages()
   conversation.querySelector('.welcome')?.remove()
 
-  const userInput = [{ type: 'text', text, text_elements: [] }]
+  // UserInput 数组：有文本才带 text 项，图片按协议转成 data URL 的 image 项
+  const userInput = []
+  if (text) userInput.push({ type: 'text', text, text_elements: [] })
+  for (const image of images) userInput.push({ type: 'image', url: image.dataUrl })
 
   try {
-    await ensureThread(text)
+    await ensureThread(text || '[图片]')
     // 接管外部发起的对话时可能只知道线程在运行、不知道 turnId，
     // 先从历史里找到进行中的 turn，才能正确走追加指令（steer）分支
     if (state.turnActive && !state.turnId) {
@@ -1537,7 +1862,7 @@ async function send() {
         expectedTurnId: state.turnId,
         input: userInput,
       })
-      appendLocalUser(text)
+      appendLocalUser(userInput)
     } else {
       setTurnActive(true)
       // 立即把当前会话标记为运行中，侧边栏 working 不等服务端通知
@@ -1556,10 +1881,12 @@ async function send() {
   }
 }
 
-function appendLocalUser(text) {
-  const node = el(`<div class="msg-user"><span class="msg-text"></span></div>`)
-  node.querySelector('.msg-text').textContent = text
+// 运行中追加指令（turn/steer）服务端不回推 userMessage 事件，本地补一条气泡
+function appendLocalUser(content) {
+  const node = el(`<div class="msg-user"></div>`)
+  fillUserMessage(node, content)
   conversation.appendChild(node)
+  refreshTurnRail()
   maybeScroll(true)
 }
 
@@ -1643,6 +1970,18 @@ input.addEventListener('keydown', (e) => {
 input.addEventListener('input', () => {
   input.style.height = 'auto'
   input.style.height = `${Math.min(input.scrollHeight, 140)}px`
+})
+
+// 粘贴图片：剪贴板含图片文件时拦截默认粘贴并转成待发送缩略图，纯文本粘贴保持原样
+document.addEventListener('paste', (e) => {
+  // 弹窗等其他输入控件保持原生粘贴，避免把图片误塞进表单
+  const target = e.target
+  if (target instanceof HTMLElement && target !== input && target.matches('input, textarea, [contenteditable="true"]')) return
+  const files = clipboardImageFiles(e.clipboardData)
+  if (!files.length) return
+  e.preventDefault()
+  input.focus()
+  addPendingImages(files)
 })
 
 document.querySelector('#btn-cwd').addEventListener('click', openCwdPicker)
