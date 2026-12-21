@@ -2118,6 +2118,8 @@ function renderThreadList() {
   threadList.innerHTML = groups
     .map((group) => {
       const collapsed = !state.expandedProjects.has(group.key)
+      // 当前打开的会话属于该项目时，高亮项目标题作为会话页面的归属提示
+      const projectActive = group.threads.some((thread) => thread.id === state.threadId)
       const safeName = escapeHtml(group.name)
       const branch = state.gitBranches[group.cwd] || ''
       // 项目名下方展示当前 git 分支；非 git 仓库不显示这一行
@@ -2166,7 +2168,7 @@ function renderThreadList() {
         })
         .join('')
       return `
-        <div class="project-group${collapsed ? ' collapsed' : ''}" data-project="${escapeHtml(group.key)}">
+        <div class="project-group${collapsed ? ' collapsed' : ''}${projectActive ? ' active' : ''}" data-project="${escapeHtml(group.key)}">
           <div class="project-header">
             <button class="project-toggle" type="button" data-project-toggle="${escapeHtml(group.key)}"
               aria-expanded="${!collapsed}" title="${escapeHtml(group.cwd || '未指定项目')}">

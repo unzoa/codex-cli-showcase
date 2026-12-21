@@ -789,6 +789,14 @@
 
 .project-header:hover { border-color: var(--border-hover); }
 
+/* 当前会话所在项目：高亮标题，与选中的会话行呼应 */
+.project-group.active .project-header {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.project-group.active .project-name { color: var(--accent); }
+
 .project-toggle {
   flex: 1;
   min-width: 0;
