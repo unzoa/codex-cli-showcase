@@ -107,14 +107,28 @@ document.querySelector('#app').innerHTML = `
             <span class="composer-state">
               <span class="work-state" id="work-state">ready</span>
             </span>
-            <select id="model-select" class="status-select" title="模型"></select>
-            <select id="effort-select" class="status-select" title="推理强度"></select>
-            <span class="status-item" id="token-usage">↑ 0 · ↓ 0 tokens</span>
+            <span class="select-field">
+              <select id="model-select" class="status-select" title="模型"></select>
+              <svg class="select-icon" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span class="select-field">
+              <select id="effort-select" class="status-select" title="推理强度"></select>
+              <svg class="select-icon" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
           </span>
-          <select id="theme-select" class="status-select" title="主题" aria-label="主题">
-            <option value="light">浅色模式</option>
-            <option value="dark" selected>深色模式</option>
-          </select>
+          <button class="theme-toggle" id="btn-theme" type="button" title="切换到浅色模式" aria-label="切换到浅色模式">
+            <svg class="theme-icon theme-icon-sun" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="3.3" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M8 1.2v1.4M8 13.4v1.4M3.2 3.2l1 1M11.8 11.8l1 1M1.2 8h1.4M13.4 8h1.4M3.2 12.8l1-1M11.8 4.2l1-1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+            </svg>
+            <svg class="theme-icon theme-icon-moon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M14 10.6A5.6 5.6 0 1 1 5.4 2 4.6 4.6 0 0 0 14 10.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+            </svg>
+          </button>
         </div>
       </div>
     </main>
@@ -148,11 +162,10 @@ document.querySelector('#app').innerHTML = `
 const conversation = document.querySelector('#conversation')
 const input = document.querySelector('#input')
 const btnAction = document.querySelector('#composer-action')
-const tokenUsage = document.querySelector('#token-usage')
 const workState = document.querySelector('#work-state')
 const modelSelect = document.querySelector('#model-select')
 const effortSelect = document.querySelector('#effort-select')
-const themeSelect = document.querySelector('#theme-select')
+const themeToggle = document.querySelector('#btn-theme')
 const threadList = document.querySelector('#thread-list')
 const btnRefreshThreads = document.querySelector('#btn-refresh-threads')
 const btnCollapseProjects = document.querySelector('#btn-collapse-projects')
@@ -211,7 +224,10 @@ function loadTheme() {
 function applyTheme(theme) {
   const next = theme === 'light' ? 'light' : 'dark'
   document.documentElement.dataset.theme = next
-  themeSelect.value = next
+  // 图标由 CSS 按 data-theme 显隐，这里只同步切换动作的提示文案
+  const actionLabel = next === 'light' ? '切换到深色模式' : '切换到浅色模式'
+  themeToggle.title = actionLabel
+  themeToggle.setAttribute('aria-label', actionLabel)
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_META_COLOR[next])
 }
 
@@ -753,9 +769,6 @@ function handleNotify(method, params) {
       setThreadListStatus(params.threadId, { type: 'idle' })
       refreshThreads()
       break
-    case 'thread/tokenUsage/updated':
-      updateUsage(params.tokenUsage?.total)
-      break
     case 'error':
       if (isCurrent) {
         appendError(params.error?.message || 'Codex 发生错误')
@@ -811,11 +824,6 @@ function syncThreadStatus(thread) {
   } else {
     setTurnActive(false)
   }
-}
-
-function updateUsage(total) {
-  if (!total) return
-  tokenUsage.textContent = `↑ ${total.inputTokens} · ↓ ${total.outputTokens} / ${total.totalTokens} tokens`
 }
 
 function appendError(message) {
@@ -1766,8 +1774,22 @@ effortSelect.addEventListener('change', () => {
   saveCurrentThreadPref()
 })
 
-themeSelect.addEventListener('change', () => {
-  setTheme(themeSelect.value)
+themeToggle.addEventListener('click', () => {
+  setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light')
+})
+
+// 点击下拉框外壳（包括箭头区域）时打开对应下拉框，保持整块组件可点击
+document.querySelectorAll('.select-field').forEach((field) => {
+  const select = field.querySelector('select')
+  field.addEventListener('click', (e) => {
+    if (e.target === select) return
+    select.focus()
+    try {
+      select.showPicker?.()
+    } catch {
+      // 不支持 showPicker 或调用受限时仅聚焦
+    }
+  })
 })
 
 // 根据当前模型支持的推理强度刷新强度下拉，尽量保留用户已选值
