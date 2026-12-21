@@ -2136,6 +2136,11 @@ function renderThreadList() {
         : ''
       // 每个项目只展示最近 10 条历史记录，避免单个项目撑长侧边栏
       const shownThreads = group.threads.slice(0, MAX_THREADS_PER_PROJECT)
+      // 当前打开的会话若不在最近 10 条内，仍补进来，保证从收藏栏打开后能定位到它
+      if (state.threadId && !shownThreads.some((thread) => thread.id === state.threadId)) {
+        const currentThread = group.threads.find((thread) => thread.id === state.threadId)
+        if (currentThread) shownThreads.push(currentThread)
+      }
       const threads = shownThreads
         .map((thread) => {
           const active = thread.id === state.threadId ? ' active' : ''
@@ -2234,6 +2239,34 @@ function collapseAllProjects() {
   if (!state.expandedProjects.size) return
   state.expandedProjects.clear()
   renderThreadList()
+}
+
+// 从右侧收藏栏打开会话后，把左侧边栏定位到该会话所属项目与具体记录
+async function revealThreadInSidebar(threadId) {
+  if (!threadId || state.threadId !== threadId) return
+  // 左侧边栏收起时先展开，否则没有可滚动的容器
+  if (state.sidebarCollapsed.left) toggleSidebar('left')
+  let groups = visibleProjectGroups()
+  let group = groups.find((item) => item.threads.some((thread) => thread.id === threadId))
+  if (!group) {
+    // 收藏可能指向当前列表尚未加载的历史会话，刷新一次再定位
+    await refreshThreads()
+    if (state.threadId !== threadId) return
+    groups = visibleProjectGroups()
+    group = groups.find((item) => item.threads.some((thread) => thread.id === threadId))
+  }
+  if (!group) return
+  // 手风琴模式：展开目标项目，其余项目自动收起
+  if (!state.expandedProjects.has(group.key)) {
+    expandOnlyProject(group.key)
+    renderThreadList()
+  }
+  const groupEl = threadList.querySelector(`.project-group[data-project="${CSS.escape(group.key)}"]`)
+  const itemEl = groupEl?.querySelector(`.thread-item[data-thread="${CSS.escape(threadId)}"]`)
+  if (!groupEl || !itemEl) return
+  // 先把项目标题滚到侧边栏顶部，再让目标记录完整可见
+  threadList.scrollTop += groupEl.getBoundingClientRect().top - threadList.getBoundingClientRect().top
+  itemEl.scrollIntoView({ block: 'nearest' })
 }
 
 // 顶部标题栏：显示当前会话标题，没有会话时显示"新对话"
@@ -2909,7 +2942,9 @@ favoriteList.addEventListener('click', (e) => {
       beginTitleEdit(e.target.closest('.thread-preview'), item.dataset.favoriteThread, 'thread-title-input')
       return
     }
-    openThread(item.dataset.favoriteThread)
+    const threadId = item.dataset.favoriteThread
+    // 打开会话后同步在左侧边栏展开所属项目并滚动到该记录
+    openThread(threadId).then(() => revealThreadInSidebar(threadId))
   }
 })
 
