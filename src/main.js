@@ -36,7 +36,7 @@ document.querySelector('#app').innerHTML = `
         <span class="brand">codex</span>
         <div class="sidebar-head-actions">
           <span class="conn-state" id="conn-state">connecting…</span>
-          <button class="sidebar-icon-btn" id="btn-collapse-left" type="button" title="收起侧边栏" aria-label="收起侧边栏">
+          <button class="sidebar-icon-btn" id="btn-collapse-left" type="button" title="收起侧边栏 (⌘/Ctrl + [)" aria-label="收起侧边栏" aria-keyshortcuts="Meta+[ Control+[">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
               <path d="M6 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -74,7 +74,7 @@ document.querySelector('#app').innerHTML = `
 
     <main class="chat">
       <div class="chat-titlebar">
-        <button class="sidebar-icon-btn" id="btn-open-left" type="button" title="打开侧边栏" aria-label="打开侧边栏" hidden>
+        <button class="sidebar-icon-btn" id="btn-open-left" type="button" title="打开侧边栏 (⌘/Ctrl + [)" aria-label="打开侧边栏" aria-keyshortcuts="Meta+[ Control+[" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
             <path d="M6 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -82,7 +82,7 @@ document.querySelector('#app').innerHTML = `
           </svg>
         </button>
         <span class="chat-title" id="chat-title"></span>
-        <button class="sidebar-icon-btn" id="btn-open-right" type="button" title="打开收藏栏" aria-label="打开收藏栏" hidden>
+        <button class="sidebar-icon-btn" id="btn-open-right" type="button" title="打开收藏栏 (⌘/Ctrl + ])" aria-label="打开收藏栏" aria-keyshortcuts="Meta+] Control+]" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
             <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -138,7 +138,7 @@ document.querySelector('#app').innerHTML = `
         <span class="brand">收藏</span>
         <div class="sidebar-head-actions">
           <span class="favorites-count" id="favorites-count">0</span>
-          <button class="sidebar-icon-btn" id="btn-collapse-right" type="button" title="收起收藏栏" aria-label="收起收藏栏">
+          <button class="sidebar-icon-btn" id="btn-collapse-right" type="button" title="收起收藏栏 (⌘/Ctrl + ])" aria-label="收起收藏栏" aria-keyshortcuts="Meta+] Control+]">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
               <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -1681,6 +1681,18 @@ btnCollapseLeft.addEventListener('click', () => toggleSidebar('left'))
 btnOpenLeft.addEventListener('click', () => toggleSidebar('left'))
 btnCollapseRight.addEventListener('click', () => toggleSidebar('right'))
 btnOpenRight.addEventListener('click', () => toggleSidebar('right'))
+
+// 全局快捷键：Cmd/Ctrl + [ 折叠/展开左侧边栏，Cmd/Ctrl + ] 折叠/展开右侧收藏栏
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+  const isLeft = e.key === '[' || e.code === 'BracketLeft'
+  const isRight = e.key === ']' || e.code === 'BracketRight'
+  if (!isLeft && !isRight) return
+  // 阻止浏览器默认的后退/前进（macOS 上 Cmd + [ / ] 会触发导航）
+  e.preventDefault()
+  toggleSidebar(isLeft ? 'left' : 'right')
+})
+
 applySidebarCollapsed()
 
 threadList.addEventListener('click', (e) => {
