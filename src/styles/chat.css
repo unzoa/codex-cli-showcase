@@ -588,10 +588,13 @@
 }
 
 .sidebar-head {
+  flex: none;
+  height: 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 4px 4px;
+  padding: 0 4px;
+  margin-bottom: 10px;
 }
 
 /* 侧边栏标题右侧：状态文字 / 数量 + 收起 icon */
