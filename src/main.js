@@ -498,6 +498,8 @@ const state = {
   activeTurnMark: -1,
   // 每个会话（threadId）的模型/强度/权限选择，切换会话时恢复，刷新后仍保留
   threadPrefs: loadThreadPrefs(profileHash),
+  // 按 threadId 缓存会话数据：切走后后台流式事件继续写入，切回时据此重建对话流
+  threadSessions: new Map(),
 }
 
 permissionSelect.value = state.permissionMode
@@ -711,7 +713,7 @@ function renderItem(item) {
   // 思考过程不在对话流中展示，直接忽略 reasoning 条目及其后续增量
   if (item.type === 'reasoning') return null
   if (state.items.has(item.id)) return updateItem(item)
-  const entry = { item, el: null, text: '', parts: [], output: '', raf: 0 }
+  const entry = { item, turnId: null, el: null, text: '', parts: [], output: '', raf: 0 }
   state.items.set(item.id, entry)
 
   switch (item.type) {
@@ -830,7 +832,7 @@ function renderCommandItem(item) {
   node.querySelector('.tool-name').textContent = item.command
   entry.outputEl = node.querySelector('.tool-output')
   entry.output = item.aggregatedOutput || ''
-  entry.outputEl.textContent = entry.output
+  initOutputNode(entry)
   node.querySelector('.tool-head').addEventListener('click', () => node.classList.toggle('open'))
   updateCommandStatus(entry)
   return node
@@ -850,6 +852,8 @@ function renderFileChangeItem(item) {
   const entry = state.items.get(item.id)
   entry.fileList = node.querySelector('.file-list')
   entry.outputEl = node.querySelector('.tool-output')
+  entry.output = ''
+  initOutputNode(entry)
   node.querySelector('.tool-head').addEventListener('click', () => node.classList.toggle('open'))
   renderFileList(entry)
   return node
@@ -869,7 +873,7 @@ function renderMcpItem(item) {
   node.querySelector('.tool-name').textContent = `${item.server} · ${item.tool}`
   entry.outputEl = node.querySelector('.tool-output')
   entry.output = item.result?.content?.map((c) => c.text ?? '').join('\n') ?? ''
-  entry.outputEl.textContent = entry.output
+  initOutputNode(entry)
   updateMcpStatus(entry)
   return node
 }
@@ -888,43 +892,190 @@ function renderPlanItem(item) {
 }
 
 // ---------- 增量更新 ----------
-function scheduleMarkdown(entry) {
-  if (entry.raf) return
-  entry.raf = requestAnimationFrame(() => {
-    entry.raf = 0
-    if (!entry.md) return
-    entry.md.innerHTML = renderMarkdown(entry.text)
-    maybeScroll()
-  })
+// 流式更新统一合并到 rAF 刷新，避免每个 token 都触发解析、布局与滚动
+const MARKDOWN_MIN_INTERVAL = 100
+const STREAM_PLAIN_TEXT_LIMIT = 60_000
+const MAX_MARKDOWN_CHARS = 200_000
+const MAX_RENDERED_OUTPUT = 200_000
+const FRAME_BUDGET_MS = 10
+
+const dirtyMarkdown = new Set()
+const dirtyOutput = new Set()
+const dirtyFileLists = new Set()
+let fileChangesDirty = false
+let flushRaf = 0
+let scrollAfterFlush = false
+
+function scheduleFlush() {
+  if (flushRaf) return
+  flushRaf = requestAnimationFrame(flushUi)
+}
+
+// 切换会话时丢弃上一会话尚未刷新的流式任务，避免继续渲染已脱离文档的旧节点
+function resetPendingRender() {
+  dirtyMarkdown.clear()
+  dirtyOutput.clear()
+  dirtyFileLists.clear()
+  fileChangesDirty = false
+  scrollAfterFlush = false
+  if (flushRaf) {
+    cancelAnimationFrame(flushRaf)
+    flushRaf = 0
+  }
+}
+
+function formatOutput(text, omitted) {
+  if (!omitted) return text
+  return `…（已省略前 ${omitted} 个字符）\n${text}`
+}
+
+// 命令输出只保留一个文本节点，后续增量用 appendData 追加，避免每个 delta 重建整段文本
+function initOutputNode(entry) {
+  entry.pendingOutput = ''
+  const full = entry.output || ''
+  entry.outputOmitted = Math.max(0, full.length - MAX_RENDERED_OUTPUT)
+  entry.output = entry.outputOmitted ? full.slice(-MAX_RENDERED_OUTPUT) : full
+  entry.outputNode = document.createTextNode('')
+  entry.outputEl.replaceChildren(entry.outputNode)
+  entry.outputNode.data = formatOutput(entry.output, entry.outputOmitted)
+}
+
+// 用已经截断好的输出和省略字数刷新节点，供实时全量输出与缓存恢复共用
+function restoreOutput(entry, output, omitted) {
+  entry.output = output || ''
+  entry.outputOmitted = omitted || 0
+  entry.pendingOutput = ''
+  if (!entry.outputEl) return
+  if (!entry.outputNode) {
+    entry.outputNode = document.createTextNode('')
+    entry.outputEl.replaceChildren(entry.outputNode)
+  }
+  entry.outputNode.data = formatOutput(entry.output, entry.outputOmitted)
+  entry.outputEl.scrollTop = entry.outputEl.scrollHeight
+}
+
+function setOutput(entry, text) {
+  const full = text || ''
+  const omitted = Math.max(0, full.length - MAX_RENDERED_OUTPUT)
+  restoreOutput(entry, omitted ? full.slice(-MAX_RENDERED_OUTPUT) : full, omitted)
+}
+
+// 单帧内按时间预算逐个渲染 Markdown，历史长会话回放时不会把整屏消息挤在同一帧里
+function flushUi() {
+  flushRaf = 0
+  const frameStart = performance.now()
+  let changed = scrollAfterFlush
+  scrollAfterFlush = false
+
+  // 1. 命令 / MCP 输出：追加增量后统一滚到底部
+  const scrolledOutputs = []
+  for (const entry of dirtyOutput) {
+    dirtyOutput.delete(entry)
+    if (!entry.outputEl || !entry.outputNode) continue
+    entry.el?.classList.add('open')
+    if (entry.pendingOutput) {
+      const next = entry.output + entry.pendingOutput
+      if (next.length > MAX_RENDERED_OUTPUT) {
+        const overflow = next.length - MAX_RENDERED_OUTPUT
+        entry.outputOmitted = (entry.outputOmitted || 0) + overflow
+        entry.output = next.slice(-MAX_RENDERED_OUTPUT)
+        entry.outputNode.data = formatOutput(entry.output, entry.outputOmitted)
+      } else {
+        entry.output = next
+        entry.outputNode.appendData(entry.pendingOutput)
+      }
+      entry.pendingOutput = ''
+    }
+    scrolledOutputs.push(entry)
+    changed = true
+  }
+
+  // 2. Markdown：流式期间限频到 100ms 一次，并限制单帧渲染数量
+  const now = performance.now()
+  let renderedMarkdown = 0
+  for (const entry of dirtyMarkdown) {
+    if (!entry.md) {
+      dirtyMarkdown.delete(entry)
+      continue
+    }
+    const streaming = entry.md.classList.contains('streaming')
+    const force = entry.markdownImmediate
+    if (!force && now - entry.lastMarkdownAt < MARKDOWN_MIN_INTERVAL) continue
+    if (renderedMarkdown && performance.now() - frameStart > FRAME_BUDGET_MS) break
+
+    entry.markdownImmediate = false
+    entry.lastMarkdownAt = now
+    dirtyMarkdown.delete(entry)
+    if (entry.text.length > MAX_MARKDOWN_CHARS || (streaming && entry.text.length > STREAM_PLAIN_TEXT_LIMIT)) {
+      // 超长内容降级为纯文本，至少保证界面还能滚动、点击和输入
+      entry.md.textContent = entry.text
+    } else {
+      entry.md.innerHTML = renderMarkdown(entry.text, { highlight: !streaming })
+    }
+    renderedMarkdown++
+    changed = true
+  }
+
+  // 3. 文件变更：patchUpdated 高频到达时每帧只重绘一次，且只渲染已展开的 diff
+  if (dirtyFileLists.size) {
+    for (const entry of dirtyFileLists) renderFileList(entry)
+    dirtyFileLists.clear()
+    changed = true
+  }
+  if (fileChangesDirty) {
+    fileChangesDirty = false
+    renderFileChanges()
+  }
+
+  // 4. 所有 DOM 写入完成后再统一滚动，避免每个 delta 都强制同步布局
+  for (const entry of scrolledOutputs) {
+    entry.outputEl.scrollTop = entry.outputEl.scrollHeight
+  }
+  if (changed) maybeScroll()
+
+  if (dirtyOutput.size || dirtyMarkdown.size || dirtyFileLists.size || fileChangesDirty) {
+    scheduleFlush()
+  }
+}
+
+function scheduleMarkdown(entry, immediate = false) {
+  if (!entry?.md) return
+  if (immediate) entry.markdownImmediate = true
+  dirtyMarkdown.add(entry)
+  scheduleFlush()
 }
 
 function appendDelta(entry, delta, { markdown = false } = {}) {
   if (!entry) return
   entry.text += delta
-  if (markdown) scheduleMarkdown(entry)
-  else if (entry.body) entry.body.textContent = entry.text
-  maybeScroll()
+  if (markdown) {
+    scheduleMarkdown(entry)
+  } else if (entry.body) {
+    entry.body.textContent = entry.text
+    scrollAfterFlush = true
+    scheduleFlush()
+  }
 }
 
 function appendOutput(entry, delta) {
   if (!entry?.outputEl) return
+  entry.pendingOutput += delta
   // 有实时输出时自动展开卡片，模拟终端里可见的执行过程
-  entry.el?.classList.add('open')
-  entry.output += delta
-  entry.outputEl.textContent = entry.output
-  entry.outputEl.scrollTop = entry.outputEl.scrollHeight
-  maybeScroll()
+  dirtyOutput.add(entry)
+  scheduleFlush()
 }
 
-function updateItem(item) {
+function updateItem(item, turnId = null) {
   const entry = state.items.get(item.id)
   if (!entry) {
     const created = renderItem(item)
+    if (created && turnId) created.turnId = turnId
     // 首次由 updateItem 补渲染的用户消息（如 turn/completed 才带回完整 items）也要补上书签刻度
     if (item.type === 'userMessage') refreshTurnRail()
     return created
   }
   entry.item = item
+  if (turnId) entry.turnId = turnId
 
   switch (item.type) {
     case 'userMessage':
@@ -936,11 +1087,14 @@ function updateItem(item) {
     case 'agentMessage':
       entry.text = item.text || entry.text
       entry.md?.classList.remove('streaming')
-      scheduleMarkdown(entry)
+      scheduleMarkdown(entry, true)
       break
     case 'commandExecution':
-      entry.output = item.aggregatedOutput || entry.output
-      if (entry.outputEl) entry.outputEl.textContent = entry.output
+      if (item.aggregatedOutput) setOutput(entry, item.aggregatedOutput)
+      else if (entry.pendingOutput) {
+        dirtyOutput.add(entry)
+        scheduleFlush()
+      }
       updateCommandStatus(entry)
       break
     case 'fileChange':
@@ -953,7 +1107,7 @@ function updateItem(item) {
       break
     case 'plan':
       entry.text = item.text || entry.text
-      scheduleMarkdown(entry)
+      scheduleMarkdown(entry, true)
       break
   }
 }
@@ -1007,34 +1161,39 @@ function renderFileList(entry) {
   if (!entry.expanded) entry.expanded = new Set()
   const changes = entry.item.changes || []
   entry.fileList.innerHTML = changes
-    .map((change) => {
+    .map((change, index) => {
       const kind = change.kind?.type ?? 'update'
       const label = { add: 'A', delete: 'D', update: 'M' }[kind] || 'M'
       const open = entry.expanded.has(change.path) ? ' open' : ''
       return `
-        <div class="file-row${open}" data-path="${escapeHtml(change.path)}">
+        <div class="file-row${open}" data-path="${escapeHtml(change.path)}" data-index="${index}">
           <span class="file-kind ${label.toLowerCase()}">${label}</span>
           <span class="file-path">${escapeHtml(change.path)}</span>
           <span class="file-chevron">▸</span>
         </div>
-        <div class="file-diff${open}"></div>`
+        <div class="file-diff${open}" data-index="${index}"></div>`
     })
     .join('')
   // 点击文件行展开/收起该文件的 diff
   entry.fileList.querySelectorAll('.file-row').forEach((row) => {
     row.addEventListener('click', () => {
       const path = row.getAttribute('data-path')
+      const index = Number(row.dataset.index)
       const diffEl = row.nextElementSibling
       const isOpen = row.classList.contains('open')
       row.classList.toggle('open', !isOpen)
       if (diffEl) diffEl.classList.toggle('open', !isOpen)
       if (isOpen) entry.expanded.delete(path)
-      else entry.expanded.add(path)
+      else {
+        entry.expanded.add(path)
+        // diff 默认不渲染，首次展开时再生成行高亮
+        if (diffEl) renderDiffInto(diffEl, changes[index]?.diff)
+      }
     })
   })
-  // 填充每个文件的 diff 内容
+  // 只填充已展开文件的 diff，收起的文件保持空节点，避免大 diff 白白占用主线程
   entry.fileList.querySelectorAll('.file-diff').forEach((diffEl, i) => {
-    renderDiffInto(diffEl, changes[i]?.diff)
+    if (entry.expanded.has(changes[i]?.path)) renderDiffInto(diffEl, changes[i]?.diff)
   })
 }
 
@@ -1080,22 +1239,22 @@ function renderFileChanges() {
 
   // 每个文件一行，用 expandedChanges 保留用户已展开的 diff
   changesList.innerHTML = changes
-    .map((change) => {
+    .map((change, index) => {
       const label = { add: 'A', delete: 'D', update: 'M' }[change.kind] || 'M'
       const open = state.expandedChanges.has(change.path) ? ' open' : ''
       return `
-        <div class="file-row${open}" data-change-path="${escapeHtml(change.path)}">
+        <div class="file-row${open}" data-change-path="${escapeHtml(change.path)}" data-index="${index}">
           <span class="file-kind ${label.toLowerCase()}">${label}</span>
           <span class="file-path" title="${escapeHtml(change.path)}">${escapeHtml(change.path)}</span>
           <span class="file-chevron">▸</span>
         </div>
-        <div class="file-diff${open}"></div>`
+        <div class="file-diff${open}" data-index="${index}"></div>`
     })
     .join('')
 
-  // 逐行渲染 diff 高亮，复用会话流同一套 renderDiffInto
+  // 只渲染已展开文件的 diff；收起项等用户点击展开时再按需渲染
   changesList.querySelectorAll('.file-diff').forEach((diffEl, i) => {
-    renderDiffInto(diffEl, changes[i]?.diff)
+    if (state.expandedChanges.has(changes[i]?.path)) renderDiffInto(diffEl, changes[i]?.diff)
   })
 }
 
@@ -1119,58 +1278,289 @@ function renderDiffInto(el, diff) {
     .join('')
 }
 
+// ---------- 会话缓存 ----------
+// 当前会话使用实时 DOM；切走后把数据留在内存缓存里，后台通知只更新缓存、不碰 DOM
+function createThreadSession() {
+  return {
+    items: new Map(),
+    finishedTurns: new Set(),
+    expandedChanges: new Set(),
+    turnActive: false,
+    turnId: null,
+  }
+}
+
+function getCachedThreadSession(threadId) {
+  return threadId ? state.threadSessions.get(threadId) || null : null
+}
+
+// 切走前把当前 DOM 对应的数据快照到缓存，包含尚未刷新的输出增量
+function snapshotCurrentThread() {
+  if (!state.threadId) return
+  let session = getCachedThreadSession(state.threadId)
+  if (!session) {
+    session = createThreadSession()
+    state.threadSessions.set(state.threadId, session)
+  }
+
+  const items = new Map()
+  for (const [id, entry] of state.items) {
+    items.set(id, {
+      item: entry.item,
+      turnId: entry.turnId || null,
+      text: entry.text || '',
+      output: entry.output || '',
+      outputOmitted: entry.outputOmitted || 0,
+      pendingOutput: entry.pendingOutput || '',
+      expanded: new Set(entry.expanded || []),
+    })
+  }
+  session.items = items
+  session.finishedTurns = new Set(state.finishedTurns)
+  session.expandedChanges = new Set(state.expandedChanges)
+  session.turnActive = state.turnActive
+  session.turnId = state.turnId
+}
+
+function normalizeCachedOutput(cached) {
+  if (!cached.pendingOutput) return
+  const next = cached.output + cached.pendingOutput
+  cached.pendingOutput = ''
+  if (next.length > MAX_RENDERED_OUTPUT) {
+    cached.outputOmitted += next.length - MAX_RENDERED_OUTPUT
+    cached.output = next.slice(-MAX_RENDERED_OUTPUT)
+  } else {
+    cached.output = next
+  }
+}
+
+function setCachedOutput(cached, text) {
+  const full = text || ''
+  cached.outputOmitted = Math.max(0, full.length - MAX_RENDERED_OUTPUT)
+  cached.output = cached.outputOmitted ? full.slice(-MAX_RENDERED_OUTPUT) : full
+  cached.pendingOutput = ''
+}
+
+function cachedOutputLength(cached) {
+  return (cached.output?.length || 0) + (cached.outputOmitted || 0) + (cached.pendingOutput?.length || 0)
+}
+
+function createCachedItem(item, turnId = null) {
+  const cached = {
+    item,
+    turnId: turnId || null,
+    text: item.type === 'agentMessage' || item.type === 'plan' ? item.text || '' : '',
+    output: '',
+    outputOmitted: 0,
+    pendingOutput: '',
+    expanded: new Set(),
+  }
+  if (item.type === 'commandExecution' && item.aggregatedOutput) {
+    setCachedOutput(cached, item.aggregatedOutput)
+  } else if (item.type === 'mcpToolCall') {
+    const output = item.result?.content?.map((c) => c.text ?? '').join('\n')
+    if (output) setCachedOutput(cached, output)
+  }
+  return cached
+}
+
+// item/completed 与 turn/completed 会带来更完整的字段，但空文本不能覆盖已流式累积的内容
+function updateCachedItem(cached, item) {
+  cached.item = item
+  // 只接受更完整的内容，避免 summary 或空字段把切走前的流式文本截短
+  if ((item.type === 'agentMessage' || item.type === 'plan') && item.text?.length >= cached.text.length) {
+    cached.text = item.text
+  } else if (item.type === 'commandExecution' && item.aggregatedOutput?.length >= cachedOutputLength(cached)) {
+    setCachedOutput(cached, item.aggregatedOutput)
+  } else if (item.type === 'mcpToolCall') {
+    const output = item.result?.content?.map((c) => c.text ?? '').join('\n')
+    if (output?.length >= cachedOutputLength(cached)) setCachedOutput(cached, output)
+  }
+}
+
+function cacheItemStarted(threadId, turnId, item) {
+  const session = getCachedThreadSession(threadId)
+  if (!session || !item) return
+  const existing = session.items.get(item.id)
+  if (existing) {
+    if (turnId) existing.turnId = turnId
+    updateCachedItem(existing, item)
+    return
+  }
+  session.items.set(item.id, createCachedItem(item, turnId))
+}
+
+function cacheItemCompleted(threadId, turnId, item) {
+  const session = getCachedThreadSession(threadId)
+  if (!session || !item) return
+  const existing = session.items.get(item.id)
+  if (!existing) {
+    session.items.set(item.id, createCachedItem(item, turnId))
+    return
+  }
+  if (turnId) existing.turnId = turnId
+  updateCachedItem(existing, item)
+}
+
+function appendCachedText(threadId, itemId, delta, type, turnId) {
+  const session = getCachedThreadSession(threadId)
+  if (!session || !delta) return
+  let cached = session.items.get(itemId)
+  if (!cached) {
+    const item =
+      type === 'plan'
+        ? { type: 'plan', id: itemId, text: '' }
+        : { type: 'agentMessage', id: itemId, text: '', phase: null, memoryCitation: null }
+    cached = createCachedItem(item, turnId)
+    session.items.set(itemId, cached)
+  }
+  cached.text += delta
+}
+
+function appendCachedOutput(threadId, itemId, delta) {
+  const cached = getCachedThreadSession(threadId)?.items.get(itemId)
+  if (!cached || !delta) return
+  cached.pendingOutput += delta
+}
+
+function cachePatchUpdated(threadId, itemId, changes) {
+  const cached = getCachedThreadSession(threadId)?.items.get(itemId)
+  if (!cached) return
+  cached.item = { ...cached.item, changes }
+}
+
+function cacheTurnStarted(threadId, turnId) {
+  const session = getCachedThreadSession(threadId)
+  if (!session) return
+  session.turnActive = true
+  session.turnId = turnId || null
+}
+
+function cacheTurnCompleted(threadId, turn) {
+  const session = getCachedThreadSession(threadId)
+  if (!session) return
+  const turnId = turn?.id || null
+  for (const item of turn?.items ?? []) cacheItemCompleted(threadId, turnId, item)
+  if (turnId) session.finishedTurns.add(turnId)
+  session.turnActive = false
+  session.turnId = null
+}
+
+function cacheThreadStatus(threadId, status) {
+  const session = getCachedThreadSession(threadId)
+  if (!session) return
+  session.turnActive = status?.type === 'active'
+  if (!session.turnActive) session.turnId = null
+}
+
+// 从缓存条目重建一条消息：先把流式文本同步给渲染函数，再补回输出与展开状态
+function renderCachedItem(cached) {
+  if (!cached?.item) return null
+  // 渲染时用浅拷贝，避免把流式文本回写到共享的缓存对象上
+  const item = { ...cached.item }
+  if (item.type === 'agentMessage' || item.type === 'plan') {
+    item.text = cached.text || item.text || ''
+  }
+  const entry = renderItem(item)
+  if (!entry) return null
+  entry.turnId = cached.turnId || null
+  if (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall') {
+    normalizeCachedOutput(cached)
+    restoreOutput(entry, cached.output, cached.outputOmitted)
+  }
+  if (item.type === 'fileChange') {
+    entry.expanded = new Set(cached.expanded || [])
+    renderFileList(entry)
+  }
+  return entry
+}
+
+// 按缓存顺序重建对话流，并在后台已完成的轮次末尾补回结束分割线
+function renderCachedThreadSession(session) {
+  const cachedItems = [...session.items.values()]
+  for (let i = 0; i < cachedItems.length; i++) {
+    renderCachedItem(cachedItems[i])
+    const turnId = cachedItems[i].turnId
+    const nextTurnId = cachedItems[i + 1]?.turnId
+    if (turnId && session.finishedTurns.has(turnId) && nextTurnId !== turnId) {
+      appendTurnDivider(turnId)
+    }
+  }
+  // 已完成但没有条目的轮次也记入去重集合，避免重复收到 turn/completed 时再补线
+  for (const turnId of session.finishedTurns) {
+    if (!state.finishedTurns.has(turnId)) state.finishedTurns.add(turnId)
+  }
+}
+
 // ---------- 通知分发 ----------
 function handleNotify(method, params) {
-  const isCurrent = !params?.threadId || params.threadId === state.threadId
+  const threadId = params?.threadId
+  const isCurrent = !threadId || threadId === state.threadId
 
   switch (method) {
-    case 'item/started':
+    case 'item/started': {
       if (isCurrent) {
-        renderItem(params.item)
+        const entry = renderItem(params.item)
+        if (entry && params.turnId) entry.turnId = params.turnId
         // 实时到达的用户消息会新增一轮，立即补一个书签刻度
         if (params.item.type === 'userMessage') refreshTurnRail()
+      } else {
+        cacheItemStarted(threadId, params.turnId, params.item)
       }
       break
+    }
     case 'item/completed':
-      if (isCurrent) updateItem(params.item)
+      if (isCurrent) updateItem(params.item, params.turnId)
+      else cacheItemCompleted(threadId, params.turnId, params.item)
       break
     case 'item/agentMessage/delta':
       if (isCurrent) appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
+      else appendCachedText(threadId, params.itemId, params.delta, 'agentMessage', params.turnId)
       break
     case 'item/commandExecution/outputDelta':
       if (isCurrent) appendOutput(state.items.get(params.itemId), params.delta)
+      else appendCachedOutput(threadId, params.itemId, params.delta)
       break
     case 'item/fileChange/outputDelta':
       if (isCurrent) appendOutput(state.items.get(params.itemId), params.delta)
+      else appendCachedOutput(threadId, params.itemId, params.delta)
       break
     case 'item/fileChange/patchUpdated':
       if (isCurrent) {
         const entry = state.items.get(params.itemId)
         if (entry) {
           entry.item.changes = params.changes
-          renderFileList(entry)
-          renderFileChanges()
+          dirtyFileLists.add(entry)
+          fileChangesDirty = true
+          scheduleFlush()
         }
+      } else {
+        cachePatchUpdated(threadId, params.itemId, params.changes)
       }
       break
     case 'item/plan/delta':
       if (isCurrent) appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
+      else appendCachedText(threadId, params.itemId, params.delta, 'plan', params.turnId)
       break
     case 'item/mcpToolCall/progress':
       if (isCurrent) appendOutput(state.items.get(params.itemId), `${params.message}\n`)
+      else appendCachedOutput(threadId, params.itemId, `${params.message}\n`)
       break
     case 'turn/started':
       // 状态通知可能稍后才到，先就地标记会话为运行中，列表立即反馈
-      setThreadListStatus(params.threadId, { type: 'active' })
+      setThreadListStatus(threadId, { type: 'active' })
       if (isCurrent) setTurnActive(true, params.turn.id)
+      else cacheTurnStarted(threadId, params.turn?.id)
       break
     case 'thread/status/changed':
       // 以服务端线程状态为准，覆盖外部发起或刷新后接管的运行中对话
-      if (params.threadId === state.threadId) {
+      if (isCurrent) {
         if (params.status?.type === 'active') setTurnActive(true)
         else setTurnActive(false)
+      } else {
+        cacheThreadStatus(threadId, params.status)
       }
-      setThreadListStatus(params.threadId, params.status)
+      setThreadListStatus(threadId, params.status)
       break
     case 'thread/started':
       if (params.thread?.id === state.threadId) syncThreadStatus(params.thread)
@@ -1182,12 +1572,14 @@ function handleNotify(method, params) {
     case 'turn/completed':
       if (isCurrent) {
         setTurnActive(false)
-        for (const item of params.turn.items ?? []) updateItem(item)
+        for (const item of params.turn.items ?? []) updateItem(item, params.turn?.id)
         // 本轮结束追加分割线，标记对话已结束并与下一轮区分
         appendTurnDivider(params.turn?.id)
+      } else {
+        cacheTurnCompleted(threadId, params.turn)
       }
       // 先就地结束 working 状态，避免 thread/list 尚未收录新会话时列表一直显示运行中
-      setThreadListStatus(params.threadId, { type: 'idle' })
+      setThreadListStatus(threadId, { type: 'idle' })
       refreshThreads()
       break
     case 'error':
@@ -1195,25 +1587,28 @@ function handleNotify(method, params) {
         appendError(params.error?.message || 'Codex 发生错误')
         if (!params.willRetry) {
           setTurnActive(false)
-          setThreadListStatus(params.threadId, { type: 'idle' })
+          setThreadListStatus(threadId, { type: 'idle' })
         }
+      } else if (!params.willRetry) {
+        cacheThreadStatus(threadId, { type: 'idle' })
       }
       break
     case 'thread/closed':
-      if (params.threadId === state.threadId) appendSystem('会话已被关闭')
+      if (threadId === state.threadId) appendSystem('会话已被关闭')
       break
     case 'thread/archived':
     case 'thread/deleted':
       // 会话在任意客户端被移除后同步侧边栏，当前正在查看的会话则回到欢迎屏
-      if (params.threadId === state.threadId) newThread()
-      state.threads = state.threads.filter((t) => t.id !== params.threadId)
-      removeFavoriteThread(params.threadId)
-      state.threadPrefs.delete(params.threadId)
+      if (threadId === state.threadId) newThread()
+      state.threadSessions.delete(threadId)
+      state.threads = state.threads.filter((t) => t.id !== threadId)
+      removeFavoriteThread(threadId)
+      state.threadPrefs.delete(threadId)
       persistThreadPrefs()
       renderThreadList()
       break
     case 'model/rerouted':
-      appendSystem(`模型已切换为 ${params.model ?? ''}`)
+      if (isCurrent) appendSystem(`模型已切换为 ${params.model ?? ''}`)
       break
   }
 }
@@ -1221,10 +1616,29 @@ function handleNotify(method, params) {
 function setTurnActive(active, turnId = null) {
   state.turnActive = active
   state.turnId = active ? turnId ?? state.turnId : null
+  // 切回已完成会话或服务端校准为空闲时，移除可能残留的流式光标
+  if (!active) {
+    conversation.querySelectorAll('.markdown.streaming').forEach((node) => node.classList.remove('streaming'))
+  } else {
+    markActiveTurnStreaming()
+  }
   renderComposerAction(active)
   // 对话流工作状态显示在输入框下方：working 表示 turn 进行中，ready 表示可接收新任务
   workState.textContent = active ? 'working' : 'ready'
   workState.parentElement.classList.toggle('working', active)
+}
+
+// 只在当前进行中的 turn 最后一条 agent 消息上显示流式光标，历史消息不参与
+function markActiveTurnStreaming() {
+  conversation.querySelectorAll('.markdown.streaming').forEach((node) => node.classList.remove('streaming'))
+  if (!state.turnActive || !state.turnId) return
+  let target = null
+  for (const entry of state.items.values()) {
+    if (entry.item?.type !== 'agentMessage') continue
+    if (entry.turnId !== state.turnId) continue
+    target = entry.md
+  }
+  target?.classList.add('streaming')
 }
 
 // 输入框右侧图标按钮：ready 显示向上箭头（发送），working 显示圆圈内闪烁圆点（停止）
@@ -1910,32 +2324,49 @@ function beginSidebarTitleEdit(threadId) {
   else if (state.threadId === threadId) beginChatTitleEdit()
 }
 
+let openThreadSeq = 0
+
 async function openThread(threadId) {
   // 切换前先保存当前会话的选择，避免未触发 change 时丢失
   saveCurrentThreadPref()
+  const seq = ++openThreadSeq
   const res = await request('thread/read', { threadId, includeTurns: true })
+  if (seq !== openThreadSeq) return
+  // 在真正切走前把当前会话的流式内容快照到内存，避免清空 DOM 后丢失
+  snapshotCurrentThread()
+  const cached = getCachedThreadSession(threadId)
   state.threadId = threadId
   state.items.clear()
-  state.expandedChanges.clear()
-  state.finishedTurns.clear()
-  state.turnActive = false
-  state.turnId = null
-  renderComposerAction(false)
+  state.expandedChanges = new Set(cached?.expandedChanges || [])
+  state.finishedTurns = new Set()
   conversation.innerHTML = ''
+  resetPendingRender()
+  // 重建期间先按空闲渲染，避免把历史里的所有 agent 消息都标成流式光标
+  setTurnActive(false)
   // 先清空上一会话的文件变更汇总，历史条目渲染时会重新填充
   renderFileChanges()
 
   setCwd(res.thread.cwd)
-  for (const turn of res.thread.turns || []) {
-    const before = conversation.children.length
-    for (const item of turn.items || []) renderItem(item)
-    // 已完成/已中断的历史轮次补上结束分割线；进行中的轮次等 turn/completed 再补
-    if (conversation.children.length > before && turn.status && turn.status !== 'inProgress') {
-      appendTurnDivider(turn.id)
+  if (cached) {
+    // 切回曾打开过的会话时优先用内存缓存，保留切走前以及后台期间生成的内容
+    renderCachedThreadSession(cached)
+  } else {
+    for (const turn of res.thread.turns || []) {
+      const before = conversation.children.length
+      for (const item of turn.items || []) {
+        const entry = renderItem(item)
+        if (entry) entry.turnId = turn.id
+      }
+      // 已完成/已中断的历史轮次补上结束分割线；进行中的轮次等 turn/completed 再补
+      if (conversation.children.length > before && turn.status && turn.status !== 'inProgress') {
+        appendTurnDivider(turn.id)
+      }
     }
   }
   refreshTurnRail()
   syncThreadStatus(res.thread)
+  // read 来自磁盘历史，可能尚未包含正在运行的 turn；以缓存里的运行状态兜底，等 resume 再校准
+  if (cached?.turnActive && !state.turnActive) setTurnActive(true, cached.turnId)
   if (!conversation.children.length) renderWelcome()
   renderThreadList()
   // 历史渲染完贴到底部，并恢复自动跟随
@@ -1944,6 +2375,7 @@ async function openThread(threadId) {
 
   // 重新加入该 thread，后续事件才会继续推送
   const resumed = await request('thread/resume', { threadId })
+  if (seq !== openThreadSeq) return
   // resume 返回的线程状态比 read 更新，再校准一次
   syncThreadStatus(resumed.thread)
   // 只恢复当前 profile 下保存的选择；跨 profile 的旧会话沿用当前 profile 的默认模型与强度
@@ -1962,14 +2394,16 @@ async function openThread(threadId) {
 async function newThread() {
   // 切换前先保存当前会话的选择
   saveCurrentThreadPref()
+  openThreadSeq++
+  // 保留当前会话缓存，之后从侧边栏切回仍能看到本轮内容
+  snapshotCurrentThread()
   autoFollow.on = true
   state.threadId = null
-  state.turnId = null
-  state.turnActive = false
   state.items.clear()
-  state.expandedChanges.clear()
-  state.finishedTurns.clear()
-  renderComposerAction(false)
+  state.expandedChanges = new Set()
+  state.finishedTurns = new Set()
+  setTurnActive(false)
+  resetPendingRender()
   renderFileChanges()
   renderWelcome()
   renderThreadList()
@@ -2211,11 +2645,18 @@ async function send() {
   }
 }
 
-// 运行中追加指令（turn/steer）服务端不回推 userMessage 事件，本地补一条气泡
+// 运行中追加指令（turn/steer）服务端不回推 userMessage 事件，本地补一条气泡并纳入会话数据
+let localUserSeq = 0
+
 function appendLocalUser(content) {
-  const node = el(`<div class="msg-user"></div>`)
-  fillUserMessage(node, content)
-  conversation.appendChild(node)
+  const item = {
+    type: 'userMessage',
+    id: `local-user-${Date.now()}-${++localUserSeq}`,
+    clientId: null,
+    content,
+  }
+  const entry = renderItem(item)
+  if (entry) entry.turnId = state.turnId
   refreshTurnRail()
   maybeScroll(true)
 }
@@ -2256,6 +2697,7 @@ client.onProfileChange(async ({ hash } = {}) => {
   // 旧 profile 下的会话模型偏好失效，清空后统一跟随新 profile
   state.threadPrefs.clear()
   persistThreadPrefs()
+  state.threadSessions.clear()
   state.hiddenProjects = loadHiddenProjects(state.profileHash)
   state.favoriteThreads = loadFavoriteThreads(state.profileHash)
   renderFavoriteList()
@@ -2479,7 +2921,12 @@ changesList.addEventListener('click', (e) => {
   row.classList.toggle('open', !isOpen)
   if (diffEl) diffEl.classList.toggle('open', !isOpen)
   if (isOpen) state.expandedChanges.delete(path)
-  else state.expandedChanges.add(path)
+  else {
+    state.expandedChanges.add(path)
+    // 侧栏 diff 默认不渲染，首次展开时从当前会话变更里取回内容
+    const change = collectSessionFileChanges().find((item) => item.path === path)
+    if (diffEl && change) renderDiffInto(diffEl, change.diff)
+  }
 })
 
 // 右键项目一级显示「移除」，右键历史记录显示「重命名」「删除」；空白处保留浏览器默认行为

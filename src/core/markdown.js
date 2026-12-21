@@ -6,6 +6,12 @@ import { marked } from 'marked'
 import hljs from 'highlight.js/lib/common'
 import DOMPurify from 'dompurify'
 
+// 大代码块高亮耗时随字符数线性增长，超过阈值时直接按纯文本展示，避免阻塞主线程
+const MAX_HIGHLIGHT_CHARS = 20_000
+
+// 流式渲染期间关闭高亮：每 100ms 重渲染一次时没必要重复执行语法分析，完成后再高亮一次
+let highlightEnabled = true
+
 // 转义 HTML 特殊字符，防止代码块内容被当成标签执行
 function escapeHtml(str) {
   return str
@@ -24,9 +30,10 @@ marked.use({
       const language = (lang || '').trim().split(/\s+/)[0]
       let highlighted
       try {
-        highlighted = language && hljs.getLanguage(language)
+        // 不再回退 highlightAuto：它会逐个尝试所有内置语言，大代码块上非常慢
+        highlighted = highlightEnabled && language && hljs.getLanguage(language) && text.length <= MAX_HIGHLIGHT_CHARS
           ? hljs.highlight(text, { language }).value
-          : hljs.highlightAuto(text).value
+          : escapeHtml(text)
       } catch {
         highlighted = escapeHtml(text)
       }
@@ -53,8 +60,14 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   }
 })
 
-export function renderMarkdown(raw) {
-  return DOMPurify.sanitize(marked.parse(raw ?? ''), {
-    ADD_ATTR: ['target', 'rel', 'disabled', 'type'],
-  })
+export function renderMarkdown(raw, { highlight = true } = {}) {
+  const previous = highlightEnabled
+  highlightEnabled = highlight
+  try {
+    return DOMPurify.sanitize(marked.parse(raw ?? ''), {
+      ADD_ATTR: ['target', 'rel', 'disabled', 'type'],
+    })
+  } finally {
+    highlightEnabled = previous
+  }
 }
