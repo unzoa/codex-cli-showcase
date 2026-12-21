@@ -694,10 +694,10 @@ function renderWelcome() {
     │  Codex CLI · app-server    │
     ╰──────────────────────────────╯</div>
       <h1>已接管 Codex CLI</h1>
-      <p>当前页面通过 <code>codex app-server</code> 协议驱动本机 Codex，终端 TUI 的能力在这里都可用：</p>
+      <p>当前页面通过 <code>codex app-server</code> 协议驱动本机 Codex，提供以下常用能力：</p>
       <ul>
         <li>新建 / 续聊 / 切换历史会话</li>
-        <li>实时查看思考过程、命令执行、文件变更、MCP 调用</li>
+        <li>实时查看回复、命令执行、文件变更、MCP 调用</li>
         <li>命令与补丁的审批弹窗（允许 / 拒绝 / 本会话允许）</li>
         <li>运行中发送消息即追加指令，随时可中断</li>
       </ul>
