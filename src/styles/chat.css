@@ -188,6 +188,36 @@
 .tool-status.running { color: var(--yellow); display: flex; align-items: center; gap: 6px; }
 .tool-status.done { color: var(--green); }
 
+/* 命令运行中：用跳动的条形动画代替 /bin/zsh ... 原始命令文本 */
+.cmd-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--yellow);
+}
+
+.cmd-activity i {
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: cmd-bar 0.9s ease-in-out infinite;
+}
+
+.cmd-activity i:nth-child(2) { animation-delay: 0.15s; }
+.cmd-activity i:nth-child(3) { animation-delay: 0.3s; }
+
+.cmd-activity-text {
+  margin-left: 5px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+@keyframes cmd-bar {
+  0%, 100% { transform: scaleY(0.35); opacity: 0.45; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
 .spinner {
   width: 10px;
   height: 10px;

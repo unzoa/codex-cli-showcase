@@ -829,7 +829,10 @@ function renderCommandItem(item) {
       <pre class="tool-output"></pre>
     </div>`)
   const entry = state.items.get(item.id)
-  node.querySelector('.tool-name').textContent = item.command
+  // 先挂到 entry 上，后续状态更新才能查到节点；原始命令只留作悬停提示，不在对话流里展示 /bin/zsh ...
+  entry.el = node
+  entry.nameEl = node.querySelector('.tool-name')
+  entry.nameEl.title = item.command || ''
   entry.outputEl = node.querySelector('.tool-output')
   entry.output = item.aggregatedOutput || ''
   initOutputNode(entry)
@@ -1123,6 +1126,7 @@ function setToolStatus(entry, cls, text) {
 function updateCommandStatus(entry) {
   const { status, exitCode, durationMs } = entry.item
   const duration = durationMs ? ` · ${(durationMs / 1000).toFixed(1)}s` : ''
+  updateCommandName(entry)
   if (status === 'inProgress') {
     setToolStatus(entry, 'running', '<span class="spinner"></span>running')
   } else if (status === 'completed') {
@@ -1131,6 +1135,18 @@ function updateCommandStatus(entry) {
     setToolStatus(entry, 'err', `✗ exit ${exitCode}${duration}`)
   } else {
     setToolStatus(entry, 'err', `已拒绝${duration}`)
+  }
+}
+
+// 命令条目不展示 /bin/zsh ... 原始命令：运行中用动画表示执行中，结束后回落到通用标签
+function updateCommandName(entry) {
+  const nameEl = entry.nameEl
+  if (!nameEl) return
+  if (entry.item.status === 'inProgress') {
+    nameEl.innerHTML =
+      '<span class="cmd-activity" role="status" aria-label="命令运行中"><i></i><i></i><i></i><span class="cmd-activity-text">正在运行</span></span>'
+  } else {
+    nameEl.textContent = '命令执行'
   }
 }
 
