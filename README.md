@@ -36,13 +36,13 @@ npm run dev
 | 命令 / 补丁 / 权限审批 | `item/*/requestApproval` `applyPatchApproval` |
 | Agent 向用户提问 | `item/tool/requestUserInput` |
 | 模型切换 | `model/list` + `turn/start` 的 `model` 参数 |
-| 审批策略切换 | `approvalPolicy`（on-request / untrusted / never） |
+| 权限模式切换 | `thread/start` 的 `sandbox` + `approvalPolicy`，`turn/start` 的 `sandboxPolicy`（默认全部权限） |
 | Token 用量 | `thread/tokenUsage/updated` |
 
 ## 说明
 
 - 服务只监听本机，WebSocket 使用一次性随机令牌，其他本机程序无法直接接管 Codex。
-- 命令执行仍遵循 Codex 自身的沙箱与审批策略；`approval: never` 表示完全自动执行，请谨慎使用。
+- 命令执行仍遵循 Codex 自身的沙箱与审批策略；底部默认选中「全部权限」（`danger-full-access` + `approvalPolicy: never`），表示完全自动执行，请谨慎使用。
 - `npm run build` 只构建前端静态资源；WebSocket 桥接依赖 dev server，生产部署需要单独的 Node 服务（未包含在本版本）。
 
 ## PWA

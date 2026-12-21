@@ -28,6 +28,37 @@ const FAVORITE_STAR_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d=
 // 每个项目下最多展示的历史记录条数（按最近更新时间倒序取前 N 条）
 const MAX_THREADS_PER_PROJECT = 10
 
+// 权限模式预设：默认全部权限；thread/start 用 sandbox，turn/start 用 sandboxPolicy
+const PERMISSION_MODES = {
+  full: {
+    label: '全部权限',
+    approvalPolicy: 'never',
+    sandbox: 'danger-full-access',
+    sandboxPolicy: { type: 'dangerFullAccess' },
+  },
+  workspace: {
+    label: '工作区权限',
+    approvalPolicy: 'on-request',
+    sandbox: 'workspace-write',
+    sandboxPolicy: { type: 'workspaceWrite' },
+  },
+  readonly: {
+    label: '只读权限',
+    approvalPolicy: 'on-request',
+    sandbox: 'read-only',
+    sandboxPolicy: { type: 'readOnly' },
+  },
+}
+const DEFAULT_PERMISSION_MODE = 'full'
+
+function normalizePermissionMode(mode) {
+  return PERMISSION_MODES[mode] ? mode : DEFAULT_PERMISSION_MODE
+}
+
+function getPermissionPreset(mode) {
+  return PERMISSION_MODES[normalizePermissionMode(mode)]
+}
+
 // ---------- 骨架 ----------
 document.querySelector('#app').innerHTML = `
   <div class="app">
@@ -82,6 +113,13 @@ document.querySelector('#app').innerHTML = `
           </svg>
         </button>
         <span class="chat-title" id="chat-title"></span>
+        <button class="titlebar-action" id="btn-toggle-changes" type="button" title="本次文件变更" aria-label="本次文件变更" aria-pressed="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 1.8h5l3 3v9.4H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+            <path d="M9 1.8v3h3M6.2 8h3.6M8 6.2v3.6M6.2 11.4h3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+          </svg>
+          <span>文件变更</span>
+        </button>
         <button class="sidebar-icon-btn" id="btn-open-right" type="button" title="打开收藏栏 (⌘/Ctrl + ])" aria-label="打开收藏栏" aria-keyshortcuts="Meta+] Control+]" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -129,6 +167,16 @@ document.querySelector('#app').innerHTML = `
                 <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </span>
+            <span class="select-field">
+              <select id="permission-select" class="status-select" title="权限模式" aria-label="权限模式">
+                ${Object.entries(PERMISSION_MODES)
+                  .map(([value, mode]) => `<option value="${value}">${escapeHtml(mode.label)}</option>`)
+                  .join('')}
+              </select>
+              <svg class="select-icon" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
           </span>
           <button class="theme-toggle" id="btn-theme" type="button" title="切换到浅色模式" aria-label="切换到浅色模式">
             <svg class="theme-icon theme-icon-sun" viewBox="0 0 16 16" aria-hidden="true">
@@ -142,6 +190,25 @@ document.querySelector('#app').innerHTML = `
         </div>
       </div>
     </main>
+
+    <aside class="changes-sidebar" id="changes-sidebar" aria-label="本次文件变更">
+      <div class="sidebar-resizer" id="changes-resizer" role="separator" aria-orientation="vertical"
+        aria-label="拖拽调整文件变更栏宽度" aria-valuemin="200" aria-valuemax="560" tabindex="0"></div>
+      <div class="sidebar-head">
+        <span class="brand">文件变更</span>
+        <div class="sidebar-head-actions">
+          <span class="changes-count" id="changes-count">0</span>
+          <button class="sidebar-icon-btn" id="btn-collapse-changes" type="button" title="收起文件变更栏" aria-label="收起文件变更栏">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M4.8 5.8L7 8l-2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="changes-list" id="changes-list"></div>
+    </aside>
 
     <aside class="favorites-sidebar" id="favorites-sidebar">
       <div class="sidebar-head">
@@ -181,6 +248,7 @@ const btnAction = document.querySelector('#composer-action')
 const workState = document.querySelector('#work-state')
 const modelSelect = document.querySelector('#model-select')
 const effortSelect = document.querySelector('#effort-select')
+const permissionSelect = document.querySelector('#permission-select')
 const themeToggle = document.querySelector('#btn-theme')
 const threadList = document.querySelector('#thread-list')
 const btnRefreshThreads = document.querySelector('#btn-refresh-threads')
@@ -188,11 +256,17 @@ const btnCollapseProjects = document.querySelector('#btn-collapse-projects')
 const sidebarProjectCount = document.querySelector('#sidebar-project-count')
 const favoriteList = document.querySelector('#favorite-list')
 const favoritesCount = document.querySelector('#favorites-count')
+const changesSidebar = document.querySelector('#changes-sidebar')
+const changesList = document.querySelector('#changes-list')
+const changesCount = document.querySelector('#changes-count')
+const changesResizer = document.querySelector('#changes-resizer')
 const appEl = document.querySelector('.app')
 const btnCollapseLeft = document.querySelector('#btn-collapse-left')
 const btnOpenLeft = document.querySelector('#btn-open-left')
 const btnCollapseRight = document.querySelector('#btn-collapse-right')
 const btnOpenRight = document.querySelector('#btn-open-right')
+const btnToggleChanges = document.querySelector('#btn-toggle-changes')
+const btnCollapseChanges = document.querySelector('#btn-collapse-changes')
 const modalRoot = document.querySelector('#modal-root')
 const contextMenu = document.querySelector('#context-menu')
 const contextMenuAction = contextMenu.querySelector('.context-menu-item')
@@ -206,16 +280,26 @@ const THREAD_PREFS_KEY = 'codex-thread-prefs'
 const HIDDEN_PROJECTS_KEY = 'codex-hidden-projects'
 const FAVORITE_THREADS_KEY = 'codex-favorite-threads'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
+const CHANGES_WIDTH_KEY = 'codex-changes-sidebar-width'
 const THEME_KEY = 'codex-theme'
 const THEME_META_COLOR = { dark: '#161b22', light: '#f6f8fa' }
+// 文件变更栏宽度范围：过窄放不下路径与 diff，过宽会挤占对话区
+const CHANGES_WIDTH_MIN = 200
+const CHANGES_WIDTH_MAX = 560
+const CHANGES_WIDTH_DEFAULT = 240
 
-// 左右侧边栏折叠状态，跨刷新保留
+// 左右侧边栏与文件变更栏的折叠状态，跨刷新保留
 function loadSidebarCollapsed() {
   try {
     const raw = JSON.parse(localStorage.getItem(SIDEBAR_STATE_KEY) || '{}')
-    return { left: Boolean(raw.left), right: Boolean(raw.right) }
+    return {
+      left: Boolean(raw.left),
+      right: Boolean(raw.right),
+      // 文件变更栏默认收起，仅在点击标题栏 icon 后展开，避免初次进入挤占对话区
+      changes: raw.changes === undefined ? true : Boolean(raw.changes),
+    }
   } catch {
-    return { left: false, right: false }
+    return { left: false, right: false, changes: true }
   }
 }
 
@@ -224,6 +308,37 @@ function persistSidebarCollapsed() {
     localStorage.setItem(SIDEBAR_STATE_KEY, JSON.stringify(state.sidebarCollapsed))
   } catch {
     // 存储不可用时仅保留内存中的折叠状态
+  }
+}
+
+// 把宽度限制在可读范围内，避免拖拽越界或异常存储值撑坏布局
+function clampChangesWidth(width) {
+  return Math.min(CHANGES_WIDTH_MAX, Math.max(CHANGES_WIDTH_MIN, Math.round(width)))
+}
+
+// 读取文件变更栏宽度，未保存或异常时回落到默认 240px
+function loadChangesWidth() {
+  try {
+    const raw = Number(localStorage.getItem(CHANGES_WIDTH_KEY))
+    return Number.isFinite(raw) && raw > 0 ? clampChangesWidth(raw) : CHANGES_WIDTH_DEFAULT
+  } catch {
+    return CHANGES_WIDTH_DEFAULT
+  }
+}
+
+// 应用宽度并同步分隔条的 aria-valuenow，供无障碍工具读取当前值
+function applyChangesWidth(width) {
+  state.changesWidth = clampChangesWidth(width)
+  changesSidebar.style.width = `${state.changesWidth}px`
+  changesResizer.setAttribute('aria-valuenow', String(state.changesWidth))
+}
+
+// 拖拽结束后持久化宽度，刷新后保持
+function persistChangesWidth() {
+  try {
+    localStorage.setItem(CHANGES_WIDTH_KEY, String(state.changesWidth))
+  } catch {
+    // 存储不可用时仅保留内存中的宽度
   }
 }
 
@@ -326,12 +441,13 @@ function persistFavoriteThreads() {
   }
 }
 
-// 把当前模型/强度选择保存到当前会话
+// 把当前模型/强度/权限选择保存到当前会话
 function saveCurrentThreadPref() {
   if (!state.threadId) return
   state.threadPrefs.set(state.threadId, {
     model: state.model,
     effort: state.effort,
+    permissionMode: state.permissionMode,
     profile: state.profileHash,
   })
   persistThreadPrefs()
@@ -352,6 +468,10 @@ const state = {
   hiddenProjects: loadHiddenProjects(profileHash),
   // 用户收藏到右侧栏的会话快照，按收藏时间倒序保存
   favoriteThreads: loadFavoriteThreads(profileHash),
+  // 文件变更栏里已展开 diff 的文件路径，实时更新重绘时保留展开状态
+  expandedChanges: new Set(),
+  // 文件变更栏宽度，支持拖拽左侧分隔条调整并跨刷新保留
+  changesWidth: loadChangesWidth(),
   threadId: null,
   turnId: null,
   turnActive: false,
@@ -361,16 +481,19 @@ const state = {
   // 当前推理强度（reasoning effort），由 model/list 的 supportedReasoningEfforts 决定可选值
   effort: null,
   models: [],
-  approvalPolicy: 'on-request',
+  // 当前权限模式，底部权限下拉切换后对后续 turn 生效
+  permissionMode: DEFAULT_PERMISSION_MODE,
   items: new Map(),
   // 已追加结束分割线的 turn id，避免同一轮重复追加
   finishedTurns: new Set(),
   // 轮次书签：每个用户消息气泡对应右侧轨道上的一个刻度
   turnMarks: [],
   activeTurnMark: -1,
-  // 每个会话（threadId）的模型/强度选择，切换会话时恢复，刷新后仍保留
+  // 每个会话（threadId）的模型/强度/权限选择，切换会话时恢复，刷新后仍保留
   threadPrefs: loadThreadPrefs(profileHash),
 }
+
+permissionSelect.value = state.permissionMode
 
 // 上一次同步给服务端的项目 cwd 列表，列表未变时不重复发送订阅消息
 let gitWatchKey = ''
@@ -617,6 +740,8 @@ function renderItem(item) {
     conversation.appendChild(entry.el)
     maybeScroll()
   }
+  // 文件变更条目会改变当前会话的变更汇总，实时与历史回放都同步到右侧栏
+  if (item.type === 'fileChange') renderFileChanges()
   return entry
 }
 
@@ -814,6 +939,7 @@ function updateItem(item) {
     case 'fileChange':
       renderFileList(entry)
       updateFileStatus(entry)
+      renderFileChanges()
       break
     case 'mcpToolCall':
       updateMcpStatus(entry)
@@ -905,6 +1031,67 @@ function renderFileList(entry) {
   })
 }
 
+/**
+ * 汇总当前会话里所有 fileChange 条目的文件变更。
+ * 同一路径多次修改时以最后一次的 kind/diff 为准，按首次出现顺序展示。
+ * 返回 [{ path, kind, diff }]，供右侧「本次文件变更」侧栏渲染。
+ */
+function collectSessionFileChanges() {
+  const byPath = new Map()
+  // 遍历已渲染条目，历史回放与实时增量共用同一份数据源
+  for (const entry of state.items.values()) {
+    const item = entry.item
+    if (item?.type !== 'fileChange') continue
+    for (const change of item.changes || []) {
+      if (!change?.path) continue
+      byPath.set(change.path, {
+        path: change.path,
+        kind: change.kind?.type ?? 'update',
+        diff: change.diff || '',
+      })
+    }
+  }
+  return [...byPath.values()]
+}
+
+/**
+ * 渲染右侧「本次文件变更」侧栏：文件列表 + 可展开 diff。
+ * 复用会话流里的 .file-row / .file-diff 样式与 renderDiffInto，保持展示一致。
+ */
+function renderFileChanges() {
+  const changes = collectSessionFileChanges()
+  // 侧栏数量与标题栏 icon 提示同步，收起时也能看到本次变更了多少文件
+  changesCount.textContent = String(changes.length)
+  btnToggleChanges.title = `本次文件变更（${changes.length}）`
+  btnToggleChanges.setAttribute('aria-label', `文件变更，共 ${changes.length} 个文件`)
+
+  // 空状态：没有文件变更时给出可执行提示
+  if (!changes.length) {
+    changesList.innerHTML = '<div class="favorite-empty">本次会话暂无文件变更</div>'
+    return
+  }
+
+  // 每个文件一行，用 expandedChanges 保留用户已展开的 diff
+  changesList.innerHTML = changes
+    .map((change) => {
+      const label = { add: 'A', delete: 'D', update: 'M' }[change.kind] || 'M'
+      const open = state.expandedChanges.has(change.path) ? ' open' : ''
+      return `
+        <div class="file-row${open}" data-change-path="${escapeHtml(change.path)}">
+          <span class="file-kind ${label.toLowerCase()}">${label}</span>
+          <span class="file-path" title="${escapeHtml(change.path)}">${escapeHtml(change.path)}</span>
+          <span class="file-chevron">▸</span>
+        </div>
+        <div class="file-diff${open}"></div>`
+    })
+    .join('')
+
+  // 逐行渲染 diff 高亮，复用会话流同一套 renderDiffInto
+  changesList.querySelectorAll('.file-diff').forEach((diffEl, i) => {
+    renderDiffInto(diffEl, changes[i]?.diff)
+  })
+}
+
 // 把 unified diff 文本渲染成带高亮的行（+ 新增 / - 删除 / @@ 块头）
 function renderDiffInto(el, diff) {
   if (!diff) {
@@ -955,6 +1142,7 @@ function handleNotify(method, params) {
         if (entry) {
           entry.item.changes = params.changes
           renderFileList(entry)
+          renderFileChanges()
         }
       }
       break
@@ -1599,11 +1787,14 @@ async function openThread(threadId) {
   const res = await request('thread/read', { threadId, includeTurns: true })
   state.threadId = threadId
   state.items.clear()
+  state.expandedChanges.clear()
   state.finishedTurns.clear()
   state.turnActive = false
   state.turnId = null
   renderComposerAction(false)
   conversation.innerHTML = ''
+  // 先清空上一会话的文件变更汇总，历史条目渲染时会重新填充
+  renderFileChanges()
 
   setCwd(res.thread.cwd)
   for (const turn of res.thread.turns || []) {
@@ -1633,6 +1824,9 @@ async function openThread(threadId) {
     state.model = pref.model
   }
   if (pref?.effort) state.effort = pref.effort
+  // 旧会话没有保存权限模式时沿用当前选择；首次启动默认即为全部权限
+  state.permissionMode = normalizePermissionMode(pref?.permissionMode ?? state.permissionMode)
+  permissionSelect.value = state.permissionMode
   renderEffortOptions()
 }
 
@@ -1644,8 +1838,10 @@ async function newThread() {
   state.turnId = null
   state.turnActive = false
   state.items.clear()
+  state.expandedChanges.clear()
   state.finishedTurns.clear()
   renderComposerAction(false)
+  renderFileChanges()
   renderWelcome()
   renderThreadList()
   input.focus()
@@ -1800,14 +1996,16 @@ function renderPendingImages() {
 // ---------- 发送与中断 ----------
 async function ensureThread(text) {
   if (state.threadId) return
+  const permission = getPermissionPreset(state.permissionMode)
   const res = await request('thread/start', {
     model: state.model,
-    approvalPolicy: state.approvalPolicy,
+    approvalPolicy: permission.approvalPolicy,
+    sandbox: permission.sandbox,
     cwd: state.cwd,
   })
   const thread = res.thread
   state.threadId = thread.id
-  // 新会话创建后立即记住当前模型/强度选择
+  // 新会话创建后立即记住当前模型/强度/权限选择
   saveCurrentThreadPref()
   const cwd = res.cwd || thread.cwd || state.cwd || ''
   setCwd(cwd)
@@ -1867,12 +2065,14 @@ async function send() {
       setTurnActive(true)
       // 立即把当前会话标记为运行中，侧边栏 working 不等服务端通知
       setThreadListStatus(state.threadId, { type: 'active' })
+      const permission = getPermissionPreset(state.permissionMode)
       await request('turn/start', {
         threadId: state.threadId,
         input: userInput,
         model: state.model,
         effort: state.effort,
-        approvalPolicy: state.approvalPolicy,
+        approvalPolicy: permission.approvalPolicy,
+        sandboxPolicy: permission.sandboxPolicy,
       })
     }
   } catch {
@@ -2001,13 +2201,17 @@ btnRefreshThreads.addEventListener('click', async () => {
 // 底部栏折叠全部
 btnCollapseProjects.addEventListener('click', collapseAllProjects)
 
-// 左右侧边栏折叠/打开：收起后对应「打开」icon 出现在标题栏两端
+// 左右侧边栏与文件变更栏折叠/打开：收藏栏收起后「打开」icon 出现在标题栏右侧
 function applySidebarCollapsed() {
-  const { left, right } = state.sidebarCollapsed
+  const { left, right, changes } = state.sidebarCollapsed
   appEl.classList.toggle('left-collapsed', left)
   appEl.classList.toggle('right-collapsed', right)
+  appEl.classList.toggle('changes-collapsed', changes)
   btnOpenLeft.hidden = !left
   btnOpenRight.hidden = !right
+  // 标题栏的文件变更 icon 常驻，用激活态表示侧栏当前已展开
+  btnToggleChanges.classList.toggle('active', !changes)
+  btnToggleChanges.setAttribute('aria-pressed', String(!changes))
 }
 
 function toggleSidebar(side) {
@@ -2020,6 +2224,42 @@ btnCollapseLeft.addEventListener('click', () => toggleSidebar('left'))
 btnOpenLeft.addEventListener('click', () => toggleSidebar('left'))
 btnCollapseRight.addEventListener('click', () => toggleSidebar('right'))
 btnOpenRight.addEventListener('click', () => toggleSidebar('right'))
+btnToggleChanges.addEventListener('click', () => toggleSidebar('changes'))
+btnCollapseChanges.addEventListener('click', () => toggleSidebar('changes'))
+
+// 文件变更栏宽度拖拽：手柄贴在左侧边，向左拖变宽、向右拖变窄
+let changesResize = null
+changesResizer.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return
+  e.preventDefault()
+  changesResize = { startX: e.clientX, startWidth: state.changesWidth, pointerId: e.pointerId }
+  changesResizer.setPointerCapture(e.pointerId)
+  appEl.classList.add('resizing-changes')
+})
+
+changesResizer.addEventListener('pointermove', (e) => {
+  if (!changesResize || e.pointerId !== changesResize.pointerId) return
+  applyChangesWidth(changesResize.startWidth - (e.clientX - changesResize.startX))
+})
+
+// 松手或手势被系统打断时都结束拖拽，并保存最终宽度
+function stopChangesResize(e) {
+  if (!changesResize || (e && e.pointerId !== changesResize.pointerId)) return
+  changesResize = null
+  appEl.classList.remove('resizing-changes')
+  persistChangesWidth()
+}
+
+changesResizer.addEventListener('pointerup', stopChangesResize)
+changesResizer.addEventListener('pointercancel', stopChangesResize)
+
+// 键盘可达性：聚焦分隔条后左右方向键微调宽度，每次 16px
+changesResizer.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+  e.preventDefault()
+  applyChangesWidth(state.changesWidth + (e.key === 'ArrowLeft' ? 16 : -16))
+  persistChangesWidth()
+})
 
 // 全局快捷键：Cmd/Ctrl + [ 折叠/展开左侧边栏，Cmd/Ctrl + ] 折叠/展开右侧收藏栏
 document.addEventListener('keydown', (e) => {
@@ -2032,6 +2272,7 @@ document.addEventListener('keydown', (e) => {
   toggleSidebar(isLeft ? 'left' : 'right')
 })
 
+applyChangesWidth(state.changesWidth)
 applySidebarCollapsed()
 
 threadList.addEventListener('click', (e) => {
@@ -2080,6 +2321,19 @@ favoriteList.addEventListener('click', (e) => {
   if (item) openThread(item.dataset.favoriteThread)
 })
 
+// 右侧文件变更栏：点击文件行展开/收起对应 diff
+changesList.addEventListener('click', (e) => {
+  const row = e.target.closest('[data-change-path]')
+  if (!row) return
+  const path = row.dataset.changePath
+  const diffEl = row.nextElementSibling
+  const isOpen = row.classList.contains('open')
+  row.classList.toggle('open', !isOpen)
+  if (diffEl) diffEl.classList.toggle('open', !isOpen)
+  if (isOpen) state.expandedChanges.delete(path)
+  else state.expandedChanges.add(path)
+})
+
 // 右键项目一级显示「移除」，右键历史记录显示「删除」；空白处保留浏览器默认行为
 threadList.addEventListener('contextmenu', (e) => {
   const item = e.target.closest('[data-thread]')
@@ -2122,6 +2376,12 @@ modelSelect.addEventListener('change', () => {
 
 effortSelect.addEventListener('change', () => {
   state.effort = effortSelect.value || null
+  saveCurrentThreadPref()
+})
+
+permissionSelect.addEventListener('change', () => {
+  state.permissionMode = normalizePermissionMode(permissionSelect.value)
+  permissionSelect.value = state.permissionMode
   saveCurrentThreadPref()
 })
 
@@ -2213,6 +2473,7 @@ async function init() {
   // 默认工作目录由 dev server 注入，用户可在侧边栏切换
   setCwd(document.querySelector('meta[name="codex-cwd"]')?.content ?? null)
   renderFavoriteList()
+  renderFileChanges()
   // 模型与会话列表并行加载，缩短启动空白时间
   const [, threads] = await Promise.all([refreshModels(), refreshThreads()])
   // 刷新页面时自动打开最近一次历史会话，而不是新建会话

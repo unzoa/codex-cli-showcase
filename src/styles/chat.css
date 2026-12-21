@@ -1019,11 +1019,13 @@
 
 .thread-state.working { color: var(--yellow); }
 
-/* ============ 右侧收藏栏 ============ */
-/* 侧边栏收起后整体隐藏，由标题栏两端的「打开」icon 恢复 */
+/* ============ 右侧文件变更栏 + 收藏栏 ============ */
+/* 侧边栏收起后整体隐藏，由标题栏的对应 icon 恢复 */
 .app.left-collapsed .sidebar,
+.app.changes-collapsed .changes-sidebar,
 .app.right-collapsed .favorites-sidebar { display: none; }
 
+.changes-sidebar,
 .favorites-sidebar {
   width: 240px;
   flex: none;
@@ -1036,17 +1038,72 @@
   overflow-y: auto;
 }
 
+/* 文件变更栏单独滚动列表、保留固定表头，并作为左侧拖拽手柄的定位容器 */
+.changes-sidebar {
+  position: relative;
+  overflow: hidden;
+}
+
+.changes-count,
 .favorites-count {
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--text-faint);
 }
 
+.changes-list,
 .favorite-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
+
+.changes-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 左侧边缘拖拽手柄：6px 热区覆盖在边框内侧，悬停/拖拽时显示强调色竖线 */
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 12;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer:focus-visible::after,
+.app.resizing-changes .sidebar-resizer::after {
+  background: var(--accent);
+}
+
+.sidebar-resizer:focus-visible { outline: none; }
+
+/* 拖拽期间禁用文本选中，避免鼠标移出分隔条时误选文字 */
+.app.resizing-changes {
+  user-select: none;
+  cursor: col-resize;
+}
+
+/* 文件变更栏复用会话流里的文件行样式，窄栏下收紧 diff 左边距并允许长路径省略 */
+.changes-sidebar .file-path { min-width: 0; }
+.changes-sidebar .file-diff { margin: 0 0 6px; }
 
 .favorite-item .thread-time { gap: 5px; }
 
@@ -1127,6 +1184,47 @@
   overflow: hidden;
   text-overflow: ellipsis;
   display: block;
+}
+
+/* 标题栏带圆角边框的文字按钮（文件变更入口）：图标 + 文案，展开时高亮 */
+.titlebar-action {
+  flex: none;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px 0 7px;
+  font-size: 11.5px;
+  line-height: 1;
+  color: var(--text-dim);
+  background: var(--bg-window);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.titlebar-action:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-hover);
+  color: var(--text);
+}
+
+.titlebar-action.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.titlebar-action:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.titlebar-action svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
 /* ============ 状态栏控件 ============ */
