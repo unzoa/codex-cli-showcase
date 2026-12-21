@@ -193,7 +193,7 @@ document.querySelector('#app').innerHTML = `
 
     <aside class="changes-sidebar" id="changes-sidebar" aria-label="本次文件变更">
       <div class="sidebar-resizer" id="changes-resizer" role="separator" aria-orientation="vertical"
-        aria-label="拖拽调整文件变更栏宽度" aria-valuemin="200" aria-valuemax="560" tabindex="0"></div>
+        aria-label="拖拽调整文件变更栏宽度" tabindex="0"></div>
       <div class="sidebar-head">
         <span class="brand">文件变更</span>
         <div class="sidebar-head-actions">
@@ -283,9 +283,7 @@ const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
 const CHANGES_WIDTH_KEY = 'codex-changes-sidebar-width'
 const THEME_KEY = 'codex-theme'
 const THEME_META_COLOR = { dark: '#161b22', light: '#f6f8fa' }
-// 文件变更栏宽度范围：过窄放不下路径与 diff，过宽会挤占对话区
-const CHANGES_WIDTH_MIN = 200
-const CHANGES_WIDTH_MAX = 560
+// 文件变更栏默认宽度，实际宽度完全由用户拖拽决定，不设上下限
 const CHANGES_WIDTH_DEFAULT = 240
 
 // 左右侧边栏与文件变更栏的折叠状态，跨刷新保留
@@ -311,16 +309,18 @@ function persistSidebarCollapsed() {
   }
 }
 
-// 把宽度限制在可读范围内，避免拖拽越界或异常存储值撑坏布局
-function clampChangesWidth(width) {
-  return Math.min(CHANGES_WIDTH_MAX, Math.max(CHANGES_WIDTH_MIN, Math.round(width)))
+// 只兜底非负值，避免负宽度导致布局异常；不限制最大或最小宽度
+function normalizeChangesWidth(width) {
+  return Math.max(0, Math.round(width))
 }
 
 // 读取文件变更栏宽度，未保存或异常时回落到默认 240px
 function loadChangesWidth() {
   try {
-    const raw = Number(localStorage.getItem(CHANGES_WIDTH_KEY))
-    return Number.isFinite(raw) && raw > 0 ? clampChangesWidth(raw) : CHANGES_WIDTH_DEFAULT
+    const saved = localStorage.getItem(CHANGES_WIDTH_KEY)
+    if (saved === null) return CHANGES_WIDTH_DEFAULT
+    const raw = Number(saved)
+    return Number.isFinite(raw) ? normalizeChangesWidth(raw) : CHANGES_WIDTH_DEFAULT
   } catch {
     return CHANGES_WIDTH_DEFAULT
   }
@@ -328,7 +328,7 @@ function loadChangesWidth() {
 
 // 应用宽度并同步分隔条的 aria-valuenow，供无障碍工具读取当前值
 function applyChangesWidth(width) {
-  state.changesWidth = clampChangesWidth(width)
+  state.changesWidth = normalizeChangesWidth(width)
   changesSidebar.style.width = `${state.changesWidth}px`
   changesResizer.setAttribute('aria-valuenow', String(state.changesWidth))
 }
