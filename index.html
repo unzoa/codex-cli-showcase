@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Codex CLI Web Controller</title>
     <meta name="theme-color" content="#161b22" />
+    <script>
+      // 在首屏渲染前应用已保存的浅色主题，避免刷新时先闪一下深色背景
+      try {
+        if (localStorage.getItem('codex-theme') === 'light') {
+          document.documentElement.dataset.theme = 'light'
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#f6f8fa')
+        }
+      } catch {}
+    </script>
     <meta name="description" content="通过 codex app-server 协议完整接管本机 Codex CLI 的 Web 控制台" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />

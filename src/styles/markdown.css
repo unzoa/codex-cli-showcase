@@ -40,7 +40,7 @@
 
 .markdown a:hover { border-bottom-color: var(--accent); }
 
-.markdown strong { color: #fff; font-weight: 600; }
+.markdown strong { color: var(--text-strong); font-weight: 600; }
 
 .markdown ul, .markdown ol {
   margin: 0.75em 0;
@@ -79,7 +79,7 @@
   content: '✓';
   position: absolute;
   inset: 0;
-  color: #0d1117;
+  color: var(--on-green);
   font-size: 11px;
   line-height: 15px;
   text-align: center;
@@ -102,11 +102,11 @@
 .markdown code:not(pre code) {
   font-family: var(--mono);
   font-size: 0.86em;
-  background: rgba(110, 118, 129, 0.18);
+  background: var(--code-bg);
   border: 1px solid var(--border-soft);
   border-radius: 5px;
   padding: 0.15em 0.4em;
-  color: #ffa657;
+  color: var(--code-inline);
 }
 
 /* 代码块 */
@@ -114,7 +114,7 @@
   margin: 1em 0;
   border: 1px solid var(--border-soft);
   border-radius: 10px;
-  background: #0d1117;
+  background: var(--bg-code);
   overflow: hidden;
 }
 
@@ -142,7 +142,7 @@
   cursor: pointer;
 }
 
-.markdown .btn-copy:hover { color: var(--text); border-color: #3d444d; }
+.markdown .btn-copy:hover { color: var(--text); border-color: var(--border-hover); }
 
 .markdown pre {
   margin: 0;
@@ -151,7 +151,7 @@
   font-family: var(--mono);
   font-size: 12.8px;
   line-height: 1.7;
-  color: #e6edf3;
+  color: var(--text);
   tab-size: 2;
 }
 
@@ -183,7 +183,7 @@
   white-space: nowrap;
 }
 
-.markdown tr:nth-child(2n) td { background: rgba(110, 118, 129, 0.05); }
+.markdown tr:nth-child(2n) td { background: var(--row-stripe); }
 
 .markdown hr {
   margin: 1.6em 0;
@@ -196,14 +196,14 @@
   border-radius: 8px;
 }
 
-/* highlight.js 配色（GitHub Dark） */
-.hljs { color: #e6edf3; background: transparent; }
-.hljs-comment, .hljs-quote { color: #8b949e; font-style: italic; }
-.hljs-keyword, .hljs-selector-tag, .hljs-doctag { color: #ff7b72; }
-.hljs-string, .hljs-regexp, .hljs-addition { color: #a5d6ff; }
-.hljs-number, .hljs-literal, .hljs-attr, .hljs-variable, .hljs-template-variable { color: #79c0ff; }
-.hljs-title, .hljs-section, .hljs-function .hljs-title { color: #d2a8ff; }
-.hljs-built_in, .hljs-type, .hljs-class .hljs-title { color: #ffa657; }
-.hljs-tag, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: #7ee787; }
-.hljs-attribute, .hljs-params { color: #79c0ff; }
-.hljs-deletion { color: #ffa198; }
+/* highlight.js 配色：随主题切换（深色 GitHub Dark / 浅色 GitHub Light） */
+.hljs { color: var(--hljs-text); background: transparent; }
+.hljs-comment, .hljs-quote { color: var(--hljs-comment); font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-doctag { color: var(--hljs-keyword); }
+.hljs-string, .hljs-regexp, .hljs-addition { color: var(--hljs-string); }
+.hljs-number, .hljs-literal, .hljs-attr, .hljs-variable, .hljs-template-variable { color: var(--hljs-number); }
+.hljs-title, .hljs-section, .hljs-function .hljs-title { color: var(--hljs-title); }
+.hljs-built_in, .hljs-type, .hljs-class .hljs-title { color: var(--hljs-built-in); }
+.hljs-tag, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: var(--hljs-tag); }
+.hljs-attribute, .hljs-params { color: var(--hljs-attribute); }
+.hljs-deletion { color: var(--hljs-deletion); }

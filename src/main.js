@@ -111,6 +111,10 @@ document.querySelector('#app').innerHTML = `
             <select id="effort-select" class="status-select" title="推理强度"></select>
             <span class="status-item" id="token-usage">↑ 0 · ↓ 0 tokens</span>
           </span>
+          <select id="theme-select" class="status-select" title="主题" aria-label="主题">
+            <option value="light">浅色模式</option>
+            <option value="dark" selected>深色模式</option>
+          </select>
         </div>
       </div>
     </main>
@@ -148,6 +152,7 @@ const tokenUsage = document.querySelector('#token-usage')
 const workState = document.querySelector('#work-state')
 const modelSelect = document.querySelector('#model-select')
 const effortSelect = document.querySelector('#effort-select')
+const themeSelect = document.querySelector('#theme-select')
 const threadList = document.querySelector('#thread-list')
 const btnRefreshThreads = document.querySelector('#btn-refresh-threads')
 const btnCollapseProjects = document.querySelector('#btn-collapse-projects')
@@ -172,6 +177,8 @@ const THREAD_PREFS_KEY = 'codex-thread-prefs'
 const HIDDEN_PROJECTS_KEY = 'codex-hidden-projects'
 const FAVORITE_THREADS_KEY = 'codex-favorite-threads'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
+const THEME_KEY = 'codex-theme'
+const THEME_META_COLOR = { dark: '#161b22', light: '#f6f8fa' }
 
 // 左右侧边栏折叠状态，跨刷新保留
 function loadSidebarCollapsed() {
@@ -190,6 +197,36 @@ function persistSidebarCollapsed() {
     // 存储不可用时仅保留内存中的折叠状态
   }
 }
+
+// 读取主题偏好；仅支持 light / dark，异常或未知值回落到深色
+function loadTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
+// 应用主题到根节点，并同步原生控件配色与移动端状态栏颜色
+function applyTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark'
+  document.documentElement.dataset.theme = next
+  themeSelect.value = next
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_META_COLOR[next])
+}
+
+// 切换并持久化主题，刷新后保持
+function setTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark'
+  applyTheme(next)
+  try {
+    localStorage.setItem(THEME_KEY, next)
+  } catch {
+    // 存储不可用时仅保留当前会话内的主题
+  }
+}
+
+applyTheme(loadTheme())
 
 function loadThreadPrefs(profile) {
   try {
@@ -1727,6 +1764,10 @@ modelSelect.addEventListener('change', () => {
 effortSelect.addEventListener('change', () => {
   state.effort = effortSelect.value || null
   saveCurrentThreadPref()
+})
+
+themeSelect.addEventListener('change', () => {
+  setTheme(themeSelect.value)
 })
 
 // 根据当前模型支持的推理强度刷新强度下拉，尽量保留用户已选值
