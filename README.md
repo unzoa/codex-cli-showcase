@@ -27,6 +27,7 @@ npm run dev
 | 能力 | 协议方法 |
 | --- | --- |
 | 新建 / 续聊 / 历史会话 | `thread/start` `thread/resume` `thread/read` `thread/list` |
+| 编辑会话标题 | `thread/name/set` + `thread/name/updated` |
 | 发送 / 追加指令 / 中断 | `turn/start` `turn/steer` `turn/interrupt` |
 | 粘贴图片输入 | `turn/start` `turn/steer` 的 `UserInput.image`（data URL） |
 | 思考与回答流 | `item/reasoning/*` `item/agentMessage/delta` |
@@ -42,6 +43,7 @@ npm run dev
 ## 说明
 
 - 服务只监听本机，WebSocket 使用一次性随机令牌，其他本机程序无法直接接管 Codex。
+- 对话标题支持在顶部标题栏点击铅笔按钮或双击编辑，左侧会话记录可双击标题或右键选择「重命名」。
 - 命令执行仍遵循 Codex 自身的沙箱与审批策略；底部默认选中「全部权限」（`danger-full-access` + `approvalPolicy: never`），表示完全自动执行，请谨慎使用。
 - `npm run build` 只构建前端静态资源；WebSocket 桥接依赖 dev server，生产部署需要单独的 Node 服务（未包含在本版本）。
 

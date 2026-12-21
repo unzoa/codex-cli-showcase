@@ -957,6 +957,22 @@
   white-space: nowrap;
 }
 
+/* 会话标题行内编辑输入框：替换 .thread-preview，保持与标题同字号和宽度 */
+.thread-title-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 20px;
+  padding: 0 4px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--bg-window);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  outline: none;
+}
+
 /* 收藏按钮：左侧会话与右侧收藏栏共用 */
 .thread-favorite {
   flex: none;
@@ -1128,7 +1144,7 @@
   text-align: center;
 }
 
-/* 侧边栏右键菜单：项目一级为「移除」，历史记录为「删除」 */
+/* 侧边栏右键菜单：项目一级为「移除」，历史记录为「重命名」「删除」 */
 .context-menu {
   position: fixed;
   z-index: 60;
@@ -1154,7 +1170,13 @@
   cursor: pointer;
 }
 
+.context-menu-item[hidden] { display: none; }
+
 .context-menu-item:hover {
+  background: var(--bg-hover);
+}
+
+.context-menu-item.danger:hover {
   background: var(--red-soft);
   color: var(--red);
 }
@@ -1189,6 +1211,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
   display: block;
+}
+
+/* 标题栏行内编辑输入框：嵌在 #chat-title 内，宽度随标题栏弹性伸缩 */
+.chat-title-input {
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--bg-window);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 /* 标题栏带圆角边框的文字按钮（文件变更入口）：图标 + 文案，展开时高亮 */

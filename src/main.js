@@ -112,6 +112,12 @@ document.querySelector('#app').innerHTML = `
             <path d="M9.8 5.8L12 8l-2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
+        <button class="sidebar-icon-btn" id="btn-rename-thread" type="button" title="编辑对话标题" aria-label="编辑对话标题" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M10.8 2.6l2.6 2.6-7.7 7.7-3.3.7.7-3.3 7.7-7.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+            <path d="M9.5 3.9l2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+          </svg>
+        </button>
         <span class="chat-title" id="chat-title"></span>
         <button class="titlebar-action" id="btn-toggle-changes" type="button" title="本次文件变更" aria-label="本次文件变更" aria-pressed="false">
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -228,7 +234,9 @@ document.querySelector('#app').innerHTML = `
 
   <div id="modal-root"></div>
   <div class="context-menu" id="context-menu" hidden>
-    <button class="context-menu-item" type="button" data-context-action="">移除</button>
+    <button class="context-menu-item" type="button" data-context-action="rename-thread" hidden>重命名</button>
+    <button class="context-menu-item danger" type="button" data-context-action="delete-thread" hidden>删除</button>
+    <button class="context-menu-item danger" type="button" data-context-action="remove-project" hidden>移除</button>
   </div>
     </div>
   </div>
@@ -265,9 +273,10 @@ const btnCollapseRight = document.querySelector('#btn-collapse-right')
 const btnOpenRight = document.querySelector('#btn-open-right')
 const btnToggleChanges = document.querySelector('#btn-toggle-changes')
 const btnCollapseChanges = document.querySelector('#btn-collapse-changes')
+const btnRenameThread = document.querySelector('#btn-rename-thread')
 const modalRoot = document.querySelector('#modal-root')
 const contextMenu = document.querySelector('#context-menu')
-const contextMenuAction = contextMenu.querySelector('.context-menu-item')
+const contextMenuItems = contextMenu.querySelectorAll('.context-menu-item')
 
 const token = document.querySelector('meta[name="codex-token"]')?.content
 const profileHash = document.querySelector('meta[name="codex-profile"]')?.content || null
@@ -1166,6 +1175,10 @@ function handleNotify(method, params) {
     case 'thread/started':
       if (params.thread?.id === state.threadId) syncThreadStatus(params.thread)
       break
+    case 'thread/name/updated':
+      // Codex 自动生成或用户在别处修改标题时同步本地列表与标题栏
+      applyThreadName(params.threadId, params.threadName || '')
+      break
     case 'turn/completed':
       if (isCurrent) {
         setTurnActive(false)
@@ -1548,6 +1561,37 @@ function setThreadListStatus(threadId, status) {
   renderThreadList()
 }
 
+// 会话标题更新后同步左侧列表与收藏快照，并重绘侧边栏与标题栏
+function applyThreadName(threadId, name) {
+  if (!threadId) return
+  const thread = state.threads.find((t) => t.id === threadId)
+  if (thread) thread.name = name || null
+  const favorite = state.favoriteThreads.find((t) => t.id === threadId)
+  if (favorite) {
+    favorite.name = name || ''
+    persistFavoriteThreads()
+  }
+  renderThreadList()
+}
+
+// 重命名会话：空标题跳过；失败由 request() 统一提示，界面保留原标题
+async function renameThread(threadId, name) {
+  const next = String(name ?? '').trim()
+  if (!threadId || !next) return false
+  const thread = state.threads.find((t) => t.id === threadId)
+  const favorite = state.favoriteThreads.find((t) => t.id === threadId)
+  const previous = thread?.name || favorite?.name || ''
+  if (next === previous) return true
+  try {
+    await request('thread/name/set', { threadId, name: next })
+  } catch {
+    return false
+  }
+  // 服务端通知与响应先后顺序不定，这里兜底同步一次，保证界面立即更新
+  applyThreadName(threadId, next)
+  return true
+}
+
 // 按项目（cwd）把会话分成二级折叠组，组顺序跟随最近更新时间
 function groupThreadsByProject(threads) {
   const groups = new Map()
@@ -1578,7 +1622,9 @@ function toggleFavorite(threadId) {
     if (!thread) return
     state.favoriteThreads.unshift({
       id: thread.id,
-      preview: thread.name || thread.preview || '',
+      // 标题与首条消息预览分开保存，改名或清除自定义标题后仍能正确回落
+      name: thread.name || '',
+      preview: thread.preview || '',
       cwd: thread.cwd || '',
       updatedAt: thread.updatedAt || Math.floor(Date.now() / 1000),
     })
@@ -1595,8 +1641,13 @@ function removeFavoriteThread(threadId) {
   persistFavoriteThreads()
 }
 
+// 正在行内编辑会话标题：暂停侧边栏重绘，结束编辑后再统一刷新
+let titleEditing = false
+
 // 右侧收藏栏：优先使用左侧列表里的最新会话信息，缺失时回落到收藏时保存的快照
 function renderFavoriteList() {
+  // 行内编辑标题期间暂停重绘，避免替换掉正在输入的输入框
+  if (titleEditing) return
   favoritesCount.textContent = String(state.favoriteThreads.length)
   if (!state.favoriteThreads.length) {
     favoriteList.innerHTML = '<div class="favorite-empty">点击左侧会话的星标收藏，方便持续跟踪</div>'
@@ -1639,6 +1690,8 @@ function renderFavoriteList() {
 }
 
 function renderThreadList() {
+  // 行内编辑标题期间暂停重绘，避免流式状态通知重建 DOM 打断输入
+  if (titleEditing) return
   // 顶部标题跟随当前会话：切换会话、新建会话、状态变化都会经过这里
   // 从右侧收藏栏打开旧会话时，列表可能没有该记录，回落到收藏快照保持标题正确
   const current =
@@ -1771,12 +1824,90 @@ function collapseAllProjects() {
 function setChatTitle(thread) {
   const titleEl = document.querySelector('#chat-title')
   if (!titleEl) return
+  // 没有会话时隐藏标题编辑入口
+  btnRenameThread.hidden = !state.threadId
   // 启动期间尚未确定要打开的会话，标题先留空，避免闪现「新对话」
   if (!thread && state.booting) {
     titleEl.textContent = ''
+    titleEl.removeAttribute('title')
     return
   }
   titleEl.textContent = thread?.name || thread?.preview || '新对话'
+  if (state.threadId) titleEl.title = '双击编辑标题'
+  else titleEl.removeAttribute('title')
+}
+
+// 行内编辑会话标题：Enter/失焦保存，Esc 取消，空标题视为取消
+function beginTitleEdit(displayEl, threadId, inputClass, { inPlace = false } = {}) {
+  if (!displayEl || !threadId || titleEditing) return
+  const original = displayEl.textContent
+  const editor = document.createElement('input')
+  editor.type = 'text'
+  editor.className = inputClass
+  editor.value = original
+  editor.maxLength = 120
+  editor.spellcheck = false
+  editor.placeholder = '输入对话标题'
+  editor.setAttribute('aria-label', '编辑对话标题')
+
+  titleEditing = true
+  if (inPlace) {
+    displayEl.textContent = ''
+    displayEl.appendChild(editor)
+  } else {
+    displayEl.replaceWith(editor)
+  }
+  editor.focus()
+  editor.select()
+
+  let finished = false
+  const finish = async (commit) => {
+    if (finished) return
+    finished = true
+    const next = editor.value.trim()
+    // 取消、空标题或未修改时直接恢复原标题，不发送请求
+    if (!commit || !next || next === original.trim()) {
+      titleEditing = false
+      renderThreadList()
+      return
+    }
+    editor.disabled = true
+    await renameThread(threadId, next)
+    titleEditing = false
+    renderThreadList()
+  }
+
+  editor.addEventListener('keydown', (e) => {
+    // 中文输入法组合输入期间按 Enter 是确认候选词，不提交标题
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault()
+      e.stopPropagation()
+      finish(true)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      finish(false)
+    }
+  })
+  editor.addEventListener('blur', () => finish(true))
+  editor.addEventListener('click', (e) => e.stopPropagation())
+  editor.addEventListener('dblclick', (e) => e.stopPropagation())
+}
+
+// 顶部标题栏编辑当前会话标题
+function beginChatTitleEdit() {
+  if (!state.threadId || titleEditing) return
+  const titleEl = document.querySelector('#chat-title')
+  if (titleEl) beginTitleEdit(titleEl, state.threadId, 'chat-title-input', { inPlace: true })
+}
+
+// 左侧会话列表行内重命名：优先编辑指定会话项，找不到时回落到标题栏
+function beginSidebarTitleEdit(threadId) {
+  if (!threadId || titleEditing) return
+  const item = threadList.querySelector(`[data-thread="${CSS.escape(threadId)}"]`)
+  const preview = item?.querySelector('.thread-preview')
+  if (preview) beginTitleEdit(preview, threadId, 'thread-title-input')
+  else if (state.threadId === threadId) beginChatTitleEdit()
 }
 
 async function openThread(threadId) {
@@ -1846,11 +1977,12 @@ async function newThread() {
 }
 
 // ---------- 侧边栏右键菜单 ----------
-// 按右键对象切换菜单文案与动作：项目一级为「移除」，历史记录为「删除」
+// 按右键对象切换菜单项：项目一级只显示「移除」，历史记录显示「重命名」「删除」
 function openContextMenu(x, y, { type, value }) {
-  const isProject = type === 'project'
-  contextMenuAction.textContent = isProject ? '移除' : '删除'
-  contextMenuAction.dataset.contextAction = isProject ? 'remove-project' : 'delete-thread'
+  const actions = type === 'project' ? ['remove-project'] : ['rename-thread', 'delete-thread']
+  contextMenuItems.forEach((item) => {
+    item.hidden = !actions.includes(item.dataset.contextAction)
+  })
   contextMenu.dataset.targetType = type
   contextMenu.dataset.target = value
   contextMenu.hidden = false
@@ -2273,6 +2405,10 @@ document.addEventListener('keydown', (e) => {
 applyChangesWidth(state.changesWidth)
 applySidebarCollapsed()
 
+// 标题栏编辑入口：按钮点击与双击标题都进入行内编辑
+btnRenameThread.addEventListener('click', beginChatTitleEdit)
+document.querySelector('#chat-title').addEventListener('dblclick', beginChatTitleEdit)
+
 threadList.addEventListener('click', (e) => {
   // 收藏星标：只切换右侧收藏栏，不打开会话
   const favBtn = e.target.closest('[data-thread-favorite]')
@@ -2304,7 +2440,14 @@ threadList.addEventListener('click', (e) => {
     return
   }
   const item = e.target.closest('[data-thread]')
-  if (item) openThread(item.dataset.thread)
+  if (item) {
+    // 双击标题进入行内重命名；首击打开会话不受影响
+    if (e.detail === 2 && e.target.closest('.thread-preview')) {
+      beginTitleEdit(e.target.closest('.thread-preview'), item.dataset.thread, 'thread-title-input')
+      return
+    }
+    openThread(item.dataset.thread)
+  }
 })
 
 // 右侧收藏栏：点击记录打开会话，点击星标取消收藏
@@ -2316,7 +2459,14 @@ favoriteList.addEventListener('click', (e) => {
     return
   }
   const item = e.target.closest('[data-favorite-thread]')
-  if (item) openThread(item.dataset.favoriteThread)
+  if (item) {
+    // 收藏栏同样支持双击标题行内重命名
+    if (e.detail === 2 && e.target.closest('.thread-preview')) {
+      beginTitleEdit(e.target.closest('.thread-preview'), item.dataset.favoriteThread, 'thread-title-input')
+      return
+    }
+    openThread(item.dataset.favoriteThread)
+  }
 })
 
 // 右侧文件变更栏：点击文件行展开/收起对应 diff
@@ -2332,7 +2482,7 @@ changesList.addEventListener('click', (e) => {
   else state.expandedChanges.add(path)
 })
 
-// 右键项目一级显示「移除」，右键历史记录显示「删除」；空白处保留浏览器默认行为
+// 右键项目一级显示「移除」，右键历史记录显示「重命名」「删除」；空白处保留浏览器默认行为
 threadList.addEventListener('contextmenu', (e) => {
   const item = e.target.closest('[data-thread]')
   if (item) {
@@ -2353,6 +2503,7 @@ contextMenu.addEventListener('click', (e) => {
   closeContextMenu()
   if (action.dataset.contextAction === 'remove-project') removeProject(target)
   else if (action.dataset.contextAction === 'delete-thread') deleteThread(target)
+  else if (action.dataset.contextAction === 'rename-thread') beginSidebarTitleEdit(target)
 })
 
 // 点击菜单外区域、按 Esc、滚动或窗口变化时收起菜单
