@@ -22,6 +22,9 @@ const el = (html) => {
   return node.firstElementChild
 }
 
+// 收藏星标 icon：左侧会话记录与右侧收藏栏共用
+const FAVORITE_STAR_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.98 4.02 4.44.64-3.21 3.13.76 4.42L8 11.62l-3.97 2.09.76-4.42L1.58 6.16l4.44-.64L8 1.5z"/></svg>`
+
 // ---------- 骨架 ----------
 document.querySelector('#app').innerHTML = `
   <div class="app">
@@ -39,6 +42,22 @@ document.querySelector('#app').innerHTML = `
       <button class="btn-new-thread" id="btn-new-thread" type="button">＋ 新对话</button>
 
       <div class="thread-list" id="thread-list"></div>
+
+      <div class="sidebar-footer">
+        <span class="sidebar-footer-label">项目 <span id="sidebar-project-count">0</span></span>
+        <div class="sidebar-footer-actions">
+          <button class="sidebar-icon-btn" id="btn-refresh-threads" type="button" title="刷新" aria-label="刷新">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M15.33 2.67V6.67H11.33M13.66 10a6 6 0 1 1-1.41-6.24L15.33 6.67" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button class="sidebar-icon-btn" id="btn-collapse-projects" type="button" title="折叠全部" aria-label="折叠全部">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4.5 7L8 3.5 11.5 7M4.5 12L8 8.5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
     </aside>
 
     <main class="chat">
@@ -69,6 +88,14 @@ document.querySelector('#app').innerHTML = `
         </div>
       </div>
     </main>
+
+    <aside class="favorites-sidebar" id="favorites-sidebar">
+      <div class="sidebar-head">
+        <span class="brand">收藏</span>
+        <span class="favorites-count" id="favorites-count">0</span>
+      </div>
+      <div class="favorite-list" id="favorite-list"></div>
+    </aside>
   </div>
 
   <div id="modal-root"></div>
@@ -87,6 +114,11 @@ const workState = document.querySelector('#work-state')
 const modelSelect = document.querySelector('#model-select')
 const effortSelect = document.querySelector('#effort-select')
 const threadList = document.querySelector('#thread-list')
+const btnRefreshThreads = document.querySelector('#btn-refresh-threads')
+const btnCollapseProjects = document.querySelector('#btn-collapse-projects')
+const sidebarProjectCount = document.querySelector('#sidebar-project-count')
+const favoriteList = document.querySelector('#favorite-list')
+const favoritesCount = document.querySelector('#favorites-count')
 const modalRoot = document.querySelector('#modal-root')
 const contextMenu = document.querySelector('#context-menu')
 const contextMenuAction = contextMenu.querySelector('.context-menu-item')
@@ -98,6 +130,7 @@ const client = new CodexClient(token)
 // ---------- 会话级模型/强度偏好 ----------
 const THREAD_PREFS_KEY = 'codex-thread-prefs'
 const HIDDEN_PROJECTS_KEY = 'codex-hidden-projects'
+const FAVORITE_THREADS_KEY = 'codex-favorite-threads'
 
 function loadThreadPrefs(profile) {
   try {
@@ -142,6 +175,29 @@ function persistHiddenProjects() {
   }
 }
 
+// 读取当前 profile 下收藏的会话快照，按 profile 隔离避免互相影响
+function loadFavoriteThreads(profile) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FAVORITE_THREADS_KEY) || '{}')
+    const list = raw?.[profile || '']
+    return Array.isArray(list) ? list.filter((thread) => thread?.id) : []
+  } catch {
+    return []
+  }
+}
+
+// 持久化当前 profile 的收藏会话，保存预览/目录快照，旧会话不在最近列表时仍可展示
+function persistFavoriteThreads() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FAVORITE_THREADS_KEY) || '{}')
+    const all = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+    all[state.profileHash || ''] = state.favoriteThreads
+    localStorage.setItem(FAVORITE_THREADS_KEY, JSON.stringify(all))
+  } catch {
+    // 存储不可用时仅保留内存中的收藏状态
+  }
+}
+
 // 把当前模型/强度选择保存到当前会话
 function saveCurrentThreadPref() {
   if (!state.threadId) return
@@ -161,6 +217,8 @@ const state = {
   collapsedProjects: new Set(),
   // 用户从侧边栏移除的项目（cwd），只影响展示，不删除项目下的历史会话
   hiddenProjects: loadHiddenProjects(profileHash),
+  // 用户收藏到右侧栏的会话快照，按收藏时间倒序保存
+  favoriteThreads: loadFavoriteThreads(profileHash),
   threadId: null,
   turnId: null,
   turnActive: false,
@@ -607,6 +665,7 @@ function handleNotify(method, params) {
       // 会话在任意客户端被移除后同步侧边栏，当前正在查看的会话则回到欢迎屏
       if (params.threadId === state.threadId) newThread()
       state.threads = state.threads.filter((t) => t.id !== params.threadId)
+      removeFavoriteThread(params.threadId)
       state.threadPrefs.delete(params.threadId)
       persistThreadPrefs()
       renderThreadList()
@@ -967,18 +1026,98 @@ function groupThreadsByProject(threads) {
   return [...groups.values()]
 }
 
+// 判断会话是否已收藏到右侧栏
+function isFavoriteThread(threadId) {
+  return state.favoriteThreads.some((thread) => thread.id === threadId)
+}
+
+// 切换会话收藏状态：收藏时保存快照，取消时从右侧栏移除
+function toggleFavorite(threadId) {
+  const index = state.favoriteThreads.findIndex((thread) => thread.id === threadId)
+  if (index >= 0) {
+    state.favoriteThreads.splice(index, 1)
+  } else {
+    const thread = state.threads.find((item) => item.id === threadId)
+    if (!thread) return
+    state.favoriteThreads.unshift({
+      id: thread.id,
+      preview: thread.name || thread.preview || '',
+      cwd: thread.cwd || '',
+      updatedAt: thread.updatedAt || Math.floor(Date.now() / 1000),
+    })
+  }
+  persistFavoriteThreads()
+  renderThreadList()
+}
+
+// 会话被删除或归档后，同步清理右侧收藏栏中的记录
+function removeFavoriteThread(threadId) {
+  const next = state.favoriteThreads.filter((thread) => thread.id !== threadId)
+  if (next.length === state.favoriteThreads.length) return
+  state.favoriteThreads = next
+  persistFavoriteThreads()
+}
+
+// 右侧收藏栏：优先使用左侧列表里的最新会话信息，缺失时回落到收藏时保存的快照
+function renderFavoriteList() {
+  favoritesCount.textContent = String(state.favoriteThreads.length)
+  if (!state.favoriteThreads.length) {
+    favoriteList.innerHTML = '<div class="favorite-empty">点击左侧会话的星标收藏，方便持续跟踪</div>'
+    return
+  }
+  favoriteList.innerHTML = state.favoriteThreads
+    .map((fav) => {
+      const live = state.threads.find((thread) => thread.id === fav.id)
+      const preview = live?.name || live?.preview || fav.name || fav.preview || '新对话'
+      const cwd = live?.cwd || fav.cwd || ''
+      const projectName = cwd.split('/').filter(Boolean).pop() || cwd || '未指定项目'
+      const updatedAt = Number(live?.updatedAt || fav.updatedAt) || 0
+      const time = updatedAt
+        ? new Date(updatedAt * 1000).toLocaleString('zh-CN', {
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : ''
+      const active = fav.id === state.threadId ? ' active' : ''
+      const working = live?.status?.type === 'active'
+      return `
+        <div class="thread-item favorite-item${active}" data-favorite-thread="${escapeHtml(fav.id)}">
+          <div class="thread-top">
+            <div class="thread-preview">${escapeHtml(preview)}</div>
+            <button class="thread-favorite active" type="button" data-favorite-remove="${escapeHtml(fav.id)}"
+              title="取消收藏" aria-label="取消收藏" aria-pressed="true">
+              ${FAVORITE_STAR_ICON}
+            </button>
+          </div>
+          <div class="thread-time">
+            <span class="favorite-project">${escapeHtml(projectName)}</span>
+            ${time ? `<span>${time}</span>` : ''}
+            ${working ? '<span class="thread-state working">working</span>' : ''}
+          </div>
+        </div>`
+    })
+    .join('')
+}
+
 function renderThreadList() {
   // 顶部标题跟随当前会话：切换会话、新建会话、状态变化都会经过这里
-  const current = state.threads.find((t) => t.id === state.threadId)
+  // 从右侧收藏栏打开旧会话时，列表可能没有该记录，回落到收藏快照保持标题正确
+  const current =
+    state.threads.find((t) => t.id === state.threadId) ||
+    state.favoriteThreads.find((t) => t.id === state.threadId)
   setChatTitle(current)
-  threadList.innerHTML = groupThreadsByProject(state.threads)
-    .filter((group) => !state.hiddenProjects.has(group.key))
+  const groups = visibleProjectGroups()
+  renderProjectFooter(groups)
+  threadList.innerHTML = groups
     .map((group) => {
       const collapsed = state.collapsedProjects.has(group.key)
       const safeName = escapeHtml(group.name)
       const threads = group.threads
         .map((thread) => {
           const active = thread.id === state.threadId ? ' active' : ''
+          const favorited = isFavoriteThread(thread.id)
           const time = new Date(thread.updatedAt * 1000).toLocaleString('zh-CN', {
             month: '2-digit',
             day: '2-digit',
@@ -989,7 +1128,16 @@ function renderThreadList() {
           const working = thread.status?.type === 'active'
           return `
             <div class="thread-item${active}" data-thread="${escapeHtml(thread.id)}">
-              <div class="thread-preview">${escapeHtml(thread.name || thread.preview || '新对话')}</div>
+              <div class="thread-top">
+                <div class="thread-preview">${escapeHtml(thread.name || thread.preview || '新对话')}</div>
+                <button class="thread-favorite${favorited ? ' active' : ''}" type="button"
+                  data-thread-favorite="${escapeHtml(thread.id)}"
+                  title="${favorited ? '取消收藏' : '收藏'}"
+                  aria-label="${favorited ? '取消收藏' : '收藏'}"
+                  aria-pressed="${favorited}">
+                  ${FAVORITE_STAR_ICON}
+                </button>
+              </div>
               <div class="thread-time">
                 <span>${time}</span>
                 ${working ? '<span class="thread-state working">working</span>' : ''}
@@ -1019,6 +1167,38 @@ function renderThreadList() {
         </div>`
     })
     .join('')
+  renderFavoriteList()
+}
+
+// 当前可见的项目分组：排除右键移除的项目
+function visibleProjectGroups() {
+  return groupThreadsByProject(state.threads).filter(
+    (group) => !state.hiddenProjects.has(group.key),
+  )
+}
+
+// 侧边栏底部栏：左侧显示项目数量，右侧折叠按钮在全部折叠后切换为「展开全部」
+function renderProjectFooter(groups) {
+  sidebarProjectCount.textContent = String(groups.length)
+  const hasGroups = groups.length > 0
+  const allCollapsed = hasGroups && groups.every((group) => state.collapsedProjects.has(group.key))
+  btnCollapseProjects.disabled = !hasGroups
+  btnCollapseProjects.classList.toggle('collapsed-all', allCollapsed)
+  const label = allCollapsed ? '展开全部' : '折叠全部'
+  btnCollapseProjects.title = label
+  btnCollapseProjects.setAttribute('aria-label', label)
+}
+
+// 折叠/展开全部可见项目：已全部折叠时再次点击改为全部展开
+function toggleAllProjects() {
+  const groups = visibleProjectGroups()
+  if (!groups.length) return
+  const allCollapsed = groups.every((group) => state.collapsedProjects.has(group.key))
+  for (const group of groups) {
+    if (allCollapsed) state.collapsedProjects.delete(group.key)
+    else state.collapsedProjects.add(group.key)
+  }
+  renderThreadList()
 }
 
 // 顶部标题栏：显示当前会话标题，没有会话时显示"新对话"
@@ -1119,6 +1299,7 @@ async function deleteThread(threadId) {
     return
   }
   state.threads = state.threads.filter((t) => t.id !== threadId)
+  removeFavoriteThread(threadId)
   // 移除当前会话时回到欢迎屏，避免继续向已移除的会话发送消息
   if (state.threadId === threadId) newThread()
   else renderThreadList()
@@ -1235,6 +1416,8 @@ client.onProfileChange(async ({ hash } = {}) => {
   state.threadPrefs.clear()
   persistThreadPrefs()
   state.hiddenProjects = loadHiddenProjects(state.profileHash)
+  state.favoriteThreads = loadFavoriteThreads(state.profileHash)
+  renderFavoriteList()
   setTurnActive(false)
   await refreshModels()
   if (state.threadId) {
@@ -1281,7 +1464,28 @@ input.addEventListener('input', () => {
 document.querySelector('#btn-cwd').addEventListener('click', openCwdPicker)
 document.querySelector('#btn-new-thread').addEventListener('click', newThread)
 
+// 底部栏刷新：重新拉取会话列表，期间图标旋转提示进行中
+btnRefreshThreads.addEventListener('click', async () => {
+  if (btnRefreshThreads.classList.contains('spinning')) return
+  btnRefreshThreads.classList.add('spinning')
+  try {
+    await refreshThreads()
+  } finally {
+    btnRefreshThreads.classList.remove('spinning')
+  }
+})
+
+// 底部栏折叠全部：全部折叠后再次点击恢复展开
+btnCollapseProjects.addEventListener('click', toggleAllProjects)
+
 threadList.addEventListener('click', (e) => {
+  // 收藏星标：只切换右侧收藏栏，不打开会话
+  const favBtn = e.target.closest('[data-thread-favorite]')
+  if (favBtn) {
+    e.stopPropagation()
+    toggleFavorite(favBtn.dataset.threadFavorite)
+    return
+  }
   // 项目一级的新对话 icon：切到该项目目录再新建会话，不触发折叠
   const newBtn = e.target.closest('[data-project-new]')
   if (newBtn) {
@@ -1306,6 +1510,18 @@ threadList.addEventListener('click', (e) => {
   }
   const item = e.target.closest('[data-thread]')
   if (item) openThread(item.dataset.thread)
+})
+
+// 右侧收藏栏：点击记录打开会话，点击星标取消收藏
+favoriteList.addEventListener('click', (e) => {
+  const removeBtn = e.target.closest('[data-favorite-remove]')
+  if (removeBtn) {
+    e.stopPropagation()
+    toggleFavorite(removeBtn.dataset.favoriteRemove)
+    return
+  }
+  const item = e.target.closest('[data-favorite-thread]')
+  if (item) openThread(item.dataset.favoriteThread)
 })
 
 // 右键项目一级显示「移除」，右键历史记录显示「删除」；空白处保留浏览器默认行为
@@ -1423,6 +1639,7 @@ async function init() {
   // 默认工作目录由 dev server 注入，用户可在侧边栏切换
   setCwd(document.querySelector('meta[name="codex-cwd"]')?.content ?? null)
   renderWelcome()
+  renderFavoriteList()
   await refreshModels()
   const threads = await refreshThreads()
   // 刷新页面时自动打开最近一次历史会话，而不是新建会话
