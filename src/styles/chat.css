@@ -1038,6 +1038,11 @@
   overflow-y: auto;
 }
 
+.favorites-sidebar .sidebar-head {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
 /* 文件变更栏单独滚动列表、保留固定表头，并作为左侧拖拽手柄的定位容器 */
 .changes-sidebar {
   position: relative;
