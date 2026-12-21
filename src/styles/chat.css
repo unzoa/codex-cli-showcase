@@ -316,16 +316,16 @@
 .composer-action.working::after {
   content: '';
   position: absolute;
-  left: calc(50% - 3.5px);
-  top: 50%;
+  inset: 0;
+  margin: auto;
   width: 7px;
   height: 7px;
+  box-sizing: border-box;
   border-radius: 50%;
   pointer-events: none;
 }
 
 .composer-action.working::before {
-  margin-top: -3.5px;
   background: var(--yellow);
   box-shadow: 0 0 6px var(--yellow);
   animation: work-pulse 0.9s ease-in-out infinite;
@@ -356,6 +356,8 @@
 
 /* 输入框下方的工作状态：ready / working */
 .composer-state {
+  /* 等宽字体文字的视觉重心比行盒中心低约 1px，圆点同步下移对齐 */
+  --state-dot-offset: 1px;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -369,6 +371,8 @@
 .composer-state::before {
   content: '';
   flex: none;
+  position: relative;
+  top: var(--state-dot-offset);
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -388,9 +392,11 @@
   content: '';
   position: absolute;
   left: 0;
-  top: 50%;
+  top: calc(50% + var(--state-dot-offset));
+  margin-top: -3.5px;
   width: 7px;
   height: 7px;
+  box-sizing: border-box;
   border-radius: 50%;
   border: 1.5px solid var(--yellow);
   pointer-events: none;
@@ -403,8 +409,8 @@
 }
 
 @keyframes work-ripple {
-  0% { transform: translateY(-50%) scale(1); opacity: 0.9; }
-  100% { transform: translateY(-50%) scale(3); opacity: 0; }
+  0% { transform: scale(1); opacity: 0.9; }
+  100% { transform: scale(3); opacity: 0; }
 }
 
 .composer-hint kbd {
@@ -584,8 +590,107 @@
 .thread-list {
   display: flex;
   flex-direction: column;
+  gap: 6px;
+}
+
+/* 项目分组：一级为项目标题（可折叠 + 新对话 icon），二级为会话列表 */
+.project-group {
+  display: flex;
+  flex-direction: column;
   gap: 2px;
 }
+
+.project-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.project-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 6px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.project-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.project-arrow {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--text-faint);
+  transition: transform 0.15s;
+}
+
+.project-group.collapsed .project-arrow { transform: rotate(-90deg); }
+
+.project-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.project-count {
+  flex: none;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+
+.project-new {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.project-new:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--accent);
+}
+
+.project-new svg {
+  width: 13px;
+  height: 13px;
+}
+
+.project-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-soft);
+}
+
+.project-group.collapsed .project-threads { display: none; }
 
 .thread-item {
   padding: 7px 9px;
@@ -627,6 +732,37 @@
 }
 
 .thread-state.working { color: var(--yellow); }
+
+/* 侧边栏右键菜单：项目一级为「移除」，历史记录为「删除」 */
+.context-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 108px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.context-menu[hidden] { display: none; }
+
+.context-menu-item {
+  width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.context-menu-item:hover {
+  background: rgba(248, 81, 73, 0.14);
+  color: var(--red);
+}
 
 .chat {
   flex: 1;

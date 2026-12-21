@@ -72,6 +72,9 @@ document.querySelector('#app').innerHTML = `
   </div>
 
   <div id="modal-root"></div>
+  <div class="context-menu" id="context-menu" hidden>
+    <button class="context-menu-item" type="button" data-context-action="">移除</button>
+  </div>
     </div>
   </div>
 `
@@ -85,6 +88,8 @@ const modelSelect = document.querySelector('#model-select')
 const effortSelect = document.querySelector('#effort-select')
 const threadList = document.querySelector('#thread-list')
 const modalRoot = document.querySelector('#modal-root')
+const contextMenu = document.querySelector('#context-menu')
+const contextMenuAction = contextMenu.querySelector('.context-menu-item')
 
 const token = document.querySelector('meta[name="codex-token"]')?.content
 const profileHash = document.querySelector('meta[name="codex-profile"]')?.content || null
@@ -92,6 +97,7 @@ const client = new CodexClient(token)
 
 // ---------- 会话级模型/强度偏好 ----------
 const THREAD_PREFS_KEY = 'codex-thread-prefs'
+const HIDDEN_PROJECTS_KEY = 'codex-hidden-projects'
 
 function loadThreadPrefs(profile) {
   try {
@@ -113,6 +119,29 @@ function persistThreadPrefs() {
   }
 }
 
+// 读取当前 profile 下从侧边栏移除的项目 cwd 列表，按 profile 隔离避免互相影响
+function loadHiddenProjects(profile) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HIDDEN_PROJECTS_KEY) || '{}')
+    const list = raw?.[profile || '']
+    return new Set(Array.isArray(list) ? list : [])
+  } catch {
+    return new Set()
+  }
+}
+
+// 持久化当前 profile 的隐藏项目列表，仅隐藏侧边栏分组，不删除底层会话
+function persistHiddenProjects() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HIDDEN_PROJECTS_KEY) || '{}')
+    const all = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+    all[state.profileHash || ''] = [...state.hiddenProjects]
+    localStorage.setItem(HIDDEN_PROJECTS_KEY, JSON.stringify(all))
+  } catch {
+    // 存储不可用时仅保留内存中的隐藏状态
+  }
+}
+
 // 把当前模型/强度选择保存到当前会话
 function saveCurrentThreadPref() {
   if (!state.threadId) return
@@ -128,6 +157,10 @@ const state = {
   // 当前 codex profile 指纹（cx -s 切换后变化）
   profileHash,
   threads: [],
+  // 侧边栏按项目分组的折叠状态，key 为项目 cwd；默认全部展开
+  collapsedProjects: new Set(),
+  // 用户从侧边栏移除的项目（cwd），只影响展示，不删除项目下的历史会话
+  hiddenProjects: loadHiddenProjects(profileHash),
   threadId: null,
   turnId: null,
   turnActive: false,
@@ -550,6 +583,8 @@ function handleNotify(method, params) {
         setTurnActive(false)
         for (const item of params.turn.items ?? []) updateItem(item)
       }
+      // 先就地结束 working 状态，避免 thread/list 尚未收录新会话时列表一直显示运行中
+      setThreadListStatus(params.threadId, { type: 'idle' })
       refreshThreads()
       break
     case 'thread/tokenUsage/updated':
@@ -558,11 +593,23 @@ function handleNotify(method, params) {
     case 'error':
       if (isCurrent) {
         appendError(params.error?.message || 'Codex 发生错误')
-        if (!params.willRetry) setTurnActive(false)
+        if (!params.willRetry) {
+          setTurnActive(false)
+          setThreadListStatus(params.threadId, { type: 'idle' })
+        }
       }
       break
     case 'thread/closed':
       if (params.threadId === state.threadId) appendSystem('会话已被关闭')
+      break
+    case 'thread/archived':
+    case 'thread/deleted':
+      // 会话在任意客户端被移除后同步侧边栏，当前正在查看的会话则回到欢迎屏
+      if (params.threadId === state.threadId) newThread()
+      state.threads = state.threads.filter((t) => t.id !== params.threadId)
+      state.threadPrefs.delete(params.threadId)
+      persistThreadPrefs()
+      renderThreadList()
       break
     case 'model/rerouted':
       appendSystem(`模型已切换为 ${params.model ?? ''}`)
@@ -879,7 +926,17 @@ async function refreshThreads() {
       sortKey: 'updated_at',
       sortDirection: 'desc',
     })
-    state.threads = res.data || []
+    const list = res.data || []
+    // 刚创建的会话可能尚未被 thread/list 收录：保留本地占位，避免被旧列表覆盖
+    const pending = state.threads.filter(
+      (thread) => thread._optimistic && !list.some((item) => item.id === thread.id),
+    )
+    // 刷新期间若当前会话仍在运行，保留 working 状态，避免服务端旧状态覆盖
+    if (state.turnActive && state.threadId) {
+      const current = list.find((thread) => thread.id === state.threadId)
+      if (current && current.status?.type !== 'active') current.status = { type: 'active' }
+    }
+    state.threads = [...pending, ...list]
     renderThreadList()
   } catch {
     // 会话列表失败不阻塞主流程
@@ -895,29 +952,70 @@ function setThreadListStatus(threadId, status) {
   renderThreadList()
 }
 
+// 按项目（cwd）把会话分成二级折叠组，组顺序跟随最近更新时间
+function groupThreadsByProject(threads) {
+  const groups = new Map()
+  for (const thread of threads) {
+    const key = thread.cwd || ''
+    if (!groups.has(key)) {
+      // 项目名取目录最后一段；根目录与缺失目录保留可读名称
+      const name = key.split('/').filter(Boolean).pop() || key || '未指定项目'
+      groups.set(key, { key, cwd: key, name, threads: [] })
+    }
+    groups.get(key).threads.push(thread)
+  }
+  return [...groups.values()]
+}
+
 function renderThreadList() {
   // 顶部标题跟随当前会话：切换会话、新建会话、状态变化都会经过这里
   const current = state.threads.find((t) => t.id === state.threadId)
   setChatTitle(current)
-  threadList.innerHTML = state.threads
-    .map((thread) => {
-      const active = thread.id === state.threadId ? ' active' : ''
-      const time = new Date(thread.updatedAt * 1000).toLocaleString('zh-CN', {
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-      // 目录名跟随会话显示，便于区分不同项目的对话
-      const dirName = thread.cwd?.split('/').filter(Boolean).pop() || thread.cwd || ''
-      const working = thread.status?.type === 'active'
+  threadList.innerHTML = groupThreadsByProject(state.threads)
+    .filter((group) => !state.hiddenProjects.has(group.key))
+    .map((group) => {
+      const collapsed = state.collapsedProjects.has(group.key)
+      const safeName = escapeHtml(group.name)
+      const threads = group.threads
+        .map((thread) => {
+          const active = thread.id === state.threadId ? ' active' : ''
+          const time = new Date(thread.updatedAt * 1000).toLocaleString('zh-CN', {
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+          // 侧边栏只标记运行中的会话，ready 不显示
+          const working = thread.status?.type === 'active'
+          return `
+            <div class="thread-item${active}" data-thread="${escapeHtml(thread.id)}">
+              <div class="thread-preview">${escapeHtml(thread.name || thread.preview || '新对话')}</div>
+              <div class="thread-time">
+                <span>${time}</span>
+                ${working ? '<span class="thread-state working">working</span>' : ''}
+              </div>
+            </div>`
+        })
+        .join('')
       return `
-        <div class="thread-item${active}" data-thread="${thread.id}">
-          <div class="thread-preview">${escapeHtml(thread.name || thread.preview || '新对话')}</div>
-          <div class="thread-time">
-            <span>${time}${dirName ? ` · ${escapeHtml(dirName)}` : ''}</span>
-            ${working ? '<span class="thread-state working">working</span>' : ''}
+        <div class="project-group${collapsed ? ' collapsed' : ''}" data-project="${escapeHtml(group.key)}">
+          <div class="project-header">
+            <button class="project-toggle" type="button" data-project-toggle="${escapeHtml(group.key)}"
+              aria-expanded="${!collapsed}" title="${escapeHtml(group.cwd || '未指定项目')}">
+              <svg class="project-arrow" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span class="project-name">${safeName}</span>
+              <span class="project-count">${group.threads.length}</span>
+            </button>
+            <button class="project-new" type="button" data-project-new="${escapeHtml(group.cwd)}"
+              title="在 ${safeName} 中新对话" aria-label="在 ${safeName} 中新对话">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </button>
           </div>
+          <div class="project-threads">${threads}</div>
         </div>`
     })
     .join('')
@@ -980,19 +1078,85 @@ async function newThread() {
   input.focus()
 }
 
+// ---------- 侧边栏右键菜单 ----------
+// 按右键对象切换菜单文案与动作：项目一级为「移除」，历史记录为「删除」
+function openContextMenu(x, y, { type, value }) {
+  const isProject = type === 'project'
+  contextMenuAction.textContent = isProject ? '移除' : '删除'
+  contextMenuAction.dataset.contextAction = isProject ? 'remove-project' : 'delete-thread'
+  contextMenu.dataset.targetType = type
+  contextMenu.dataset.target = value
+  contextMenu.hidden = false
+  // 先显示再按实际尺寸校正位置，避免菜单超出视口
+  const rect = contextMenu.getBoundingClientRect()
+  const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))
+  const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))
+  contextMenu.style.left = `${left}px`
+  contextMenu.style.top = `${top}px`
+}
+
+function closeContextMenu() {
+  if (contextMenu.hidden) return
+  contextMenu.hidden = true
+  delete contextMenu.dataset.targetType
+  delete contextMenu.dataset.target
+}
+
+// 项目「移除」：仅从侧边栏隐藏该项目分组，底层历史会话保持不变
+function removeProject(cwd) {
+  if (typeof cwd !== 'string') return
+  state.hiddenProjects.add(cwd)
+  persistHiddenProjects()
+  renderThreadList()
+}
+
+// 历史记录「删除」：调用 thread/delete 永久删除会话并同步本地状态
+async function deleteThread(threadId) {
+  if (!threadId || !state.threads.some((t) => t.id === threadId)) return
+  try {
+    await request('thread/delete', { threadId })
+  } catch {
+    return
+  }
+  state.threads = state.threads.filter((t) => t.id !== threadId)
+  // 移除当前会话时回到欢迎屏，避免继续向已移除的会话发送消息
+  if (state.threadId === threadId) newThread()
+  else renderThreadList()
+  // newThread 会先保存当前会话偏好，所以偏好清理放在最后
+  state.threadPrefs.delete(threadId)
+  persistThreadPrefs()
+}
+
 // ---------- 发送与中断 ----------
-async function ensureThread() {
+async function ensureThread(text) {
   if (state.threadId) return
   const res = await request('thread/start', {
     model: state.model,
     approvalPolicy: state.approvalPolicy,
     cwd: state.cwd,
   })
-  state.threadId = res.thread.id
+  const thread = res.thread
+  state.threadId = thread.id
   // 新会话创建后立即记住当前模型/强度选择
   saveCurrentThreadPref()
-  setCwd(res.cwd || state.cwd)
-  refreshThreads()
+  const cwd = res.cwd || thread.cwd || state.cwd || ''
+  setCwd(cwd)
+  // 在被移除的项目里新建会话时恢复该项目分组，避免新会话不可见
+  if (state.hiddenProjects.delete(cwd)) persistHiddenProjects()
+  // 新建会话所在项目自动展开，避免记录落在折叠组里看不见
+  state.collapsedProjects.delete(cwd)
+  // thread/list 可能尚未收录刚创建的会话，先用本地占位立即渲染项目与历史记录
+  const now = Math.floor(Date.now() / 1000)
+  const optimistic = {
+    ...thread,
+    cwd: thread.cwd || cwd,
+    preview: thread.preview || text || '',
+    updatedAt: thread.updatedAt || now,
+    status: { type: 'idle' },
+    _optimistic: true,
+  }
+  state.threads = [optimistic, ...state.threads.filter((item) => item.id !== thread.id)]
+  renderThreadList()
 }
 
 async function send() {
@@ -1006,7 +1170,7 @@ async function send() {
   const userInput = [{ type: 'text', text, text_elements: [] }]
 
   try {
-    await ensureThread()
+    await ensureThread(text)
     // 接管外部发起的对话时可能只知道线程在运行、不知道 turnId，
     // 先从历史里找到进行中的 turn，才能正确走追加指令（steer）分支
     if (state.turnActive && !state.turnId) {
@@ -1025,6 +1189,8 @@ async function send() {
       appendLocalUser(text)
     } else {
       setTurnActive(true)
+      // 立即把当前会话标记为运行中，侧边栏 working 不等服务端通知
+      setThreadListStatus(state.threadId, { type: 'active' })
       await request('turn/start', {
         threadId: state.threadId,
         input: userInput,
@@ -1035,6 +1201,7 @@ async function send() {
     }
   } catch {
     setTurnActive(false)
+    setThreadListStatus(state.threadId, { type: 'idle' })
   }
 }
 
@@ -1067,6 +1234,7 @@ client.onProfileChange(async ({ hash } = {}) => {
   // 旧 profile 下的会话模型偏好失效，清空后统一跟随新 profile
   state.threadPrefs.clear()
   persistThreadPrefs()
+  state.hiddenProjects = loadHiddenProjects(state.profileHash)
   setTurnActive(false)
   await refreshModels()
   if (state.threadId) {
@@ -1114,9 +1282,65 @@ document.querySelector('#btn-cwd').addEventListener('click', openCwdPicker)
 document.querySelector('#btn-new-thread').addEventListener('click', newThread)
 
 threadList.addEventListener('click', (e) => {
+  // 项目一级的新对话 icon：切到该项目目录再新建会话，不触发折叠
+  const newBtn = e.target.closest('[data-project-new]')
+  if (newBtn) {
+    e.stopPropagation()
+    const cwd = newBtn.dataset.projectNew
+    if (cwd) {
+      setCwd(cwd)
+      // 新建后自动展开该项目，避免新会话落在折叠组里看不见
+      state.collapsedProjects.delete(cwd)
+    }
+    newThread()
+    return
+  }
+  // 点击项目标题切换展开/收起
+  const toggle = e.target.closest('[data-project-toggle]')
+  if (toggle) {
+    const key = toggle.dataset.projectToggle || ''
+    if (state.collapsedProjects.has(key)) state.collapsedProjects.delete(key)
+    else state.collapsedProjects.add(key)
+    renderThreadList()
+    return
+  }
   const item = e.target.closest('[data-thread]')
   if (item) openThread(item.dataset.thread)
 })
+
+// 右键项目一级显示「移除」，右键历史记录显示「删除」；空白处保留浏览器默认行为
+threadList.addEventListener('contextmenu', (e) => {
+  const item = e.target.closest('[data-thread]')
+  if (item) {
+    e.preventDefault()
+    openContextMenu(e.clientX, e.clientY, { type: 'thread', value: item.dataset.thread })
+    return
+  }
+  const project = e.target.closest('[data-project]')
+  if (!project) return
+  e.preventDefault()
+  openContextMenu(e.clientX, e.clientY, { type: 'project', value: project.dataset.project })
+})
+
+contextMenu.addEventListener('click', (e) => {
+  const action = e.target.closest('[data-context-action]')
+  if (!action) return
+  const { targetType, target } = contextMenu.dataset
+  closeContextMenu()
+  if (action.dataset.contextAction === 'remove-project') removeProject(target)
+  else if (action.dataset.contextAction === 'delete-thread') deleteThread(target)
+})
+
+// 点击菜单外区域、按 Esc、滚动或窗口变化时收起菜单
+document.addEventListener('pointerdown', (e) => {
+  if (!contextMenu.hidden && !contextMenu.contains(e.target)) closeContextMenu()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeContextMenu()
+})
+document.addEventListener('scroll', closeContextMenu, true)
+window.addEventListener('blur', closeContextMenu)
+window.addEventListener('resize', closeContextMenu)
 
 modelSelect.addEventListener('change', () => {
   state.model = modelSelect.value || null
