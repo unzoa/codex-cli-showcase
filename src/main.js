@@ -34,7 +34,16 @@ document.querySelector('#app').innerHTML = `
     <aside class="sidebar">
       <div class="sidebar-head">
         <span class="brand">codex</span>
-        <span class="conn-state" id="conn-state">connecting…</span>
+        <div class="sidebar-head-actions">
+          <span class="conn-state" id="conn-state">connecting…</span>
+          <button class="sidebar-icon-btn" id="btn-collapse-left" type="button" title="收起侧边栏" aria-label="收起侧边栏">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M6 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M12.2 5.8L10 8l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <button class="cwd-picker" id="btn-cwd" type="button" title="选择工作目录">
@@ -65,7 +74,21 @@ document.querySelector('#app').innerHTML = `
 
     <main class="chat">
       <div class="chat-titlebar">
+        <button class="sidebar-icon-btn" id="btn-open-left" type="button" title="打开侧边栏" aria-label="打开侧边栏" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M6 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M9.8 5.8L12 8l-2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
         <span class="chat-title" id="chat-title"></span>
+        <button class="sidebar-icon-btn" id="btn-open-right" type="button" title="打开收藏栏" aria-label="打开收藏栏" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M6.2 5.8L4 8l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
       </div>
       <div class="conversation" id="conversation"></div>
 
@@ -95,7 +118,16 @@ document.querySelector('#app').innerHTML = `
     <aside class="favorites-sidebar" id="favorites-sidebar">
       <div class="sidebar-head">
         <span class="brand">收藏</span>
-        <span class="favorites-count" id="favorites-count">0</span>
+        <div class="sidebar-head-actions">
+          <span class="favorites-count" id="favorites-count">0</span>
+          <button class="sidebar-icon-btn" id="btn-collapse-right" type="button" title="收起收藏栏" aria-label="收起收藏栏">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M4.8 5.8L7 8l-2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
       </div>
       <div class="favorite-list" id="favorite-list"></div>
     </aside>
@@ -122,6 +154,11 @@ const btnCollapseProjects = document.querySelector('#btn-collapse-projects')
 const sidebarProjectCount = document.querySelector('#sidebar-project-count')
 const favoriteList = document.querySelector('#favorite-list')
 const favoritesCount = document.querySelector('#favorites-count')
+const appEl = document.querySelector('.app')
+const btnCollapseLeft = document.querySelector('#btn-collapse-left')
+const btnOpenLeft = document.querySelector('#btn-open-left')
+const btnCollapseRight = document.querySelector('#btn-collapse-right')
+const btnOpenRight = document.querySelector('#btn-open-right')
 const modalRoot = document.querySelector('#modal-root')
 const contextMenu = document.querySelector('#context-menu')
 const contextMenuAction = contextMenu.querySelector('.context-menu-item')
@@ -134,6 +171,25 @@ const client = new CodexClient(token)
 const THREAD_PREFS_KEY = 'codex-thread-prefs'
 const HIDDEN_PROJECTS_KEY = 'codex-hidden-projects'
 const FAVORITE_THREADS_KEY = 'codex-favorite-threads'
+const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
+
+// 左右侧边栏折叠状态，跨刷新保留
+function loadSidebarCollapsed() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SIDEBAR_STATE_KEY) || '{}')
+    return { left: Boolean(raw.left), right: Boolean(raw.right) }
+  } catch {
+    return { left: false, right: false }
+  }
+}
+
+function persistSidebarCollapsed() {
+  try {
+    localStorage.setItem(SIDEBAR_STATE_KEY, JSON.stringify(state.sidebarCollapsed))
+  } catch {
+    // 存储不可用时仅保留内存中的折叠状态
+  }
+}
 
 function loadThreadPrefs(profile) {
   try {
@@ -217,6 +273,7 @@ const state = {
   booting: true,
   // 当前 codex profile 指纹（cx -s 切换后变化）
   profileHash,
+  sidebarCollapsed: loadSidebarCollapsed(),
   threads: [],
   // 项目 cwd -> 当前 git 分支，由服务端监听 .git/HEAD 推送
   gitBranches: {},
@@ -1559,6 +1616,27 @@ btnRefreshThreads.addEventListener('click', async () => {
 
 // 底部栏折叠全部
 btnCollapseProjects.addEventListener('click', collapseAllProjects)
+
+// 左右侧边栏折叠/打开：收起后对应「打开」icon 出现在标题栏两端
+function applySidebarCollapsed() {
+  const { left, right } = state.sidebarCollapsed
+  appEl.classList.toggle('left-collapsed', left)
+  appEl.classList.toggle('right-collapsed', right)
+  btnOpenLeft.hidden = !left
+  btnOpenRight.hidden = !right
+}
+
+function toggleSidebar(side) {
+  state.sidebarCollapsed[side] = !state.sidebarCollapsed[side]
+  persistSidebarCollapsed()
+  applySidebarCollapsed()
+}
+
+btnCollapseLeft.addEventListener('click', () => toggleSidebar('left'))
+btnOpenLeft.addEventListener('click', () => toggleSidebar('left'))
+btnCollapseRight.addEventListener('click', () => toggleSidebar('right'))
+btnOpenRight.addEventListener('click', () => toggleSidebar('right'))
+applySidebarCollapsed()
 
 threadList.addEventListener('click', (e) => {
   // 收藏星标：只切换右侧收藏栏，不打开会话

@@ -499,6 +499,14 @@
   padding: 2px 4px 4px;
 }
 
+/* 侧边栏标题右侧：状态文字 / 数量 + 收起 icon */
+.sidebar-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
 .brand {
   font-family: var(--mono);
   font-size: 13px;
@@ -655,6 +663,8 @@
   background: transparent;
   color: var(--text-faint);
 }
+
+.sidebar-icon-btn[hidden] { display: none; }
 
 .sidebar-icon-btn svg {
   width: 14px;
@@ -915,6 +925,10 @@
 .thread-state.working { color: var(--yellow); }
 
 /* ============ 右侧收藏栏 ============ */
+/* 侧边栏收起后整体隐藏，由标题栏两端的「打开」icon 恢复 */
+.app.left-collapsed .sidebar,
+.app.right-collapsed .favorites-sidebar { display: none; }
+
 .favorites-sidebar {
   width: 240px;
   flex: none;
@@ -999,12 +1013,17 @@
 /* 顶部标题栏：显示当前会话标题 */
 .chat-titlebar {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 9px 18px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border-soft);
 }
 
 .chat-title {
+  flex: 1;
+  min-width: 0;
   font-family: var(--sans);
   font-size: 14px;
   font-weight: 600;
