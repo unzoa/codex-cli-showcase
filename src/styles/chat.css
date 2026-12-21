@@ -29,24 +29,23 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ---- 用户消息 ---- */
+/* ---- 用户消息：右侧气泡，类似短信里当前用户发送的消息 ---- */
 .msg-user {
   display: flex;
   gap: 10px;
+  width: fit-content;
+  max-width: min(82%, 720px);
+  margin: 0 0 14px auto;
   padding: 12px 14px;
-  margin-bottom: 14px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-soft);
-  border-left: 2px solid var(--accent);
-  border-radius: 8px;
+  background: rgba(88, 166, 255, 0.16);
+  border: 1px solid rgba(88, 166, 255, 0.32);
+  border-radius: 14px 14px 4px 14px;
   font-family: var(--mono);
   font-size: 13.5px;
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
 }
-
-.msg-user .prompt-mark { color: var(--accent); flex: none; user-select: none; }
 
 /* ---- commentary 进度播报 ---- */
 .msg-commentary {
@@ -665,9 +664,6 @@
 
 .sidebar-icon-btn.spinning svg { animation: spin 0.7s linear infinite; }
 
-/* 全部已折叠时图标翻转，提示再次点击可展开全部 */
-.sidebar-icon-btn.collapsed-all svg { transform: rotate(180deg); }
-
 /* 项目分组：一级为项目标题（可折叠 + 新对话 icon），二级为会话列表 */
 .project-group {
   display: flex;
@@ -679,21 +675,28 @@
   display: flex;
   align-items: center;
   gap: 2px;
+  padding: 2px 3px 2px 0;
+  background: var(--bg-window);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  transition: border-color 0.15s;
 }
+
+.project-header:hover { border-color: #3d4652; }
 
 .project-toggle {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 6px;
+  gap: 6px;
+  padding: 6px 6px 6px 7px;
   background: transparent;
   border: none;
-  border-radius: 6px;
-  color: var(--text-dim);
+  border-radius: 7px;
+  color: var(--text);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
@@ -701,18 +704,33 @@
 
 .project-toggle:hover {
   background: var(--bg-hover);
-  color: var(--text);
 }
 
 .project-arrow {
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
   flex: none;
-  color: var(--text-faint);
+  color: var(--text-dim);
   transition: transform 0.15s;
 }
 
 .project-group.collapsed .project-arrow { transform: rotate(-90deg); }
+
+/* 项目标题列：第一行项目名 + 数量，第二行当前 git 分支 */
+.project-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.project-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
 
 .project-name {
   flex: 1;
@@ -720,27 +738,60 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .project-count {
   flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-hover);
   font-size: 10px;
-  color: var(--text-faint);
+  line-height: 1.3;
+  color: var(--text-dim);
+}
+
+.project-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-dim);
+  transition: color 0.15s;
+}
+
+.project-toggle:hover .project-branch { color: var(--text); }
+
+.project-branch-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--accent);
+}
+
+.project-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .project-new {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  margin-right: 1px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  color: var(--text-faint);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  color: var(--text-dim);
   cursor: pointer;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
@@ -752,17 +803,17 @@
 }
 
 .project-new svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 
 .project-threads {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-left: 8px;
-  padding-left: 8px;
-  border-left: 1px solid var(--border-soft);
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
 }
 
 .project-group.collapsed .project-threads { display: none; }
@@ -1090,6 +1141,32 @@
   font-size: 12px;
   color: var(--text-faint);
   font-family: var(--mono);
+}
+
+/* 每轮对话结束分割线：标记本轮结束，区分前后两轮对话 */
+.turn-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 22px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  user-select: none;
+}
+
+.turn-divider::before,
+.turn-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.turn-divider span {
+  flex: none;
+  padding: 0 2px;
 }
 
 .msg-error {

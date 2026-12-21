@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { CodexBridge, codexProfileHash } from './codex-bridge.js'
+import { GitBranchTracker } from './git-branch.js'
 
 export function codexAppServer() {
   const token = randomBytes(24).toString('hex')
@@ -39,6 +40,10 @@ export function codexAppServer() {
       // 改用 noServer 模式，只接管 /codex-ws，其余 upgrade 原样放行。
       wss = new WebSocketServer({ noServer: true })
 
+      // 项目目录的 git 分支跟踪：前端订阅 cwd 列表，.git/HEAD 变化后推送最新分支
+      const gitBranches = new GitBranchTracker()
+      const gitClients = new Map()
+
       server.httpServer?.on('upgrade', (req, socket, head) => {
         const { pathname } = new URL(req.url, 'http://localhost')
         if (pathname !== '/codex-ws') return
@@ -59,6 +64,12 @@ export function codexAppServer() {
         const send = (payload) => {
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload))
         }
+
+        // 每个连接一个监听器：分支变化只推给订阅了该 cwd 的页面
+        const onGitBranch = (cwd, branch) =>
+          send({ t: 'git-branches', branches: { [cwd]: branch } })
+        const gitState = { cwds: new Set(), listener: onGitBranch }
+        gitClients.set(ws, gitState)
 
         const offNotify = codex.onNotification(({ method, params }) =>
           send({ t: 'notify', method, params }),
@@ -91,16 +102,42 @@ export function codexAppServer() {
           if (message.t === 'answer') {
             codex.respond(message.id, message.result)
           }
+
+          // 前端同步当前可见项目的 cwd 列表：退订已消失的项目，订阅新增项目
+          if (message.t === 'git-watch') {
+            const next = new Set(
+              (Array.isArray(message.cwds) ? message.cwds : []).filter(
+                (cwd) => typeof cwd === 'string' && cwd,
+              ),
+            )
+            for (const cwd of gitState.cwds) {
+              if (!next.has(cwd)) gitBranches.unsubscribe(cwd, onGitBranch)
+            }
+            const branches = {}
+            for (const cwd of next) {
+              branches[cwd] = gitState.cwds.has(cwd)
+                ? gitBranches.get(cwd)
+                : gitBranches.subscribe(cwd, onGitBranch)
+            }
+            gitState.cwds = next
+            send({ t: 'git-branches', branches })
+          }
         })
 
         ws.on('close', () => {
           offNotify()
           offRequest()
+          const state = gitClients.get(ws)
+          if (state) {
+            for (const cwd of state.cwds) gitBranches.unsubscribe(cwd, state.listener)
+            gitClients.delete(ws)
+          }
         })
       })
 
       server.httpServer?.on('close', () => {
         wss.close()
+        gitBranches.stop()
         bridge?.stop()
       })
     },

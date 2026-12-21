@@ -9,6 +9,7 @@ export class CodexClient {
     this.notifyHandlers = new Set()
     this.askHandlers = new Set()
     this.profileHandlers = new Set()
+    this.gitBranchHandlers = new Set()
     this.nextId = 1
 
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
@@ -59,6 +60,10 @@ export class CodexClient {
       if (message.t === 'profile-changed') {
         for (const fn of this.profileHandlers) fn({ hash: message.hash })
       }
+
+      if (message.t === 'git-branches') {
+        for (const fn of this.gitBranchHandlers) fn(message.branches || {})
+      }
     }
   }
 
@@ -90,5 +95,19 @@ export class CodexClient {
 
   onProfileChange(fn) {
     this.profileHandlers.add(fn)
+  }
+
+  // 订阅项目目录的 git 分支：服务端监听 .git/HEAD，切换分支后主动推送
+  watchGitBranches(cwds) {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'git-watch', cwds }))
+      })
+      .catch(() => {})
+  }
+
+  onGitBranches(fn) {
+    this.gitBranchHandlers.add(fn)
   }
 }

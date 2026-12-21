@@ -25,6 +25,9 @@ const el = (html) => {
 // 收藏星标 icon：左侧会话记录与右侧收藏栏共用
 const FAVORITE_STAR_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.98 4.02 4.44.64-3.21 3.13.76 4.42L8 11.62l-3.97 2.09.76-4.42L1.58 6.16l4.44-.64L8 1.5z"/></svg>`
 
+// 每个项目下最多展示的历史记录条数（按最近更新时间倒序取前 N 条）
+const MAX_THREADS_PER_PROJECT = 10
+
 // ---------- 骨架 ----------
 document.querySelector('#app').innerHTML = `
   <div class="app">
@@ -62,7 +65,7 @@ document.querySelector('#app').innerHTML = `
 
     <main class="chat">
       <div class="chat-titlebar">
-        <span class="chat-title" id="chat-title">新对话</span>
+        <span class="chat-title" id="chat-title"></span>
       </div>
       <div class="conversation" id="conversation"></div>
 
@@ -210,11 +213,15 @@ function saveCurrentThreadPref() {
 }
 
 const state = {
+  // 启动加载中：先不渲染欢迎屏与默认标题，避免刷新时闪一下「新对话」
+  booting: true,
   // 当前 codex profile 指纹（cx -s 切换后变化）
   profileHash,
   threads: [],
-  // 侧边栏按项目分组的折叠状态，key 为项目 cwd；默认全部展开
-  collapsedProjects: new Set(),
+  // 项目 cwd -> 当前 git 分支，由服务端监听 .git/HEAD 推送
+  gitBranches: {},
+  // 侧边栏默认全部折叠：只记录用户主动展开的项目 cwd
+  expandedProjects: new Set(),
   // 用户从侧边栏移除的项目（cwd），只影响展示，不删除项目下的历史会话
   hiddenProjects: loadHiddenProjects(profileHash),
   // 用户收藏到右侧栏的会话快照，按收藏时间倒序保存
@@ -230,9 +237,14 @@ const state = {
   models: [],
   approvalPolicy: 'on-request',
   items: new Map(),
+  // 已追加结束分割线的 turn id，避免同一轮重复追加
+  finishedTurns: new Set(),
   // 每个会话（threadId）的模型/强度选择，切换会话时恢复，刷新后仍保留
   threadPrefs: loadThreadPrefs(profileHash),
 }
+
+// 上一次同步给服务端的项目 cwd 列表，列表未变时不重复发送订阅消息
+let gitWatchKey = ''
 
 // ---------- 滚动 ----------
 // 自动跟随开关：流式输出时贴底滚动；用户向上翻阅后暂停，滚回底部自动恢复
@@ -335,7 +347,7 @@ function renderUserItem(item) {
     .filter((c) => c.type === 'text')
     .map((c) => c.text)
     .join('\n')
-  const node = el(`<div class="msg-user"><span class="prompt-mark">›</span><span class="msg-text"></span></div>`)
+  const node = el(`<div class="msg-user"><span class="msg-text"></span></div>`)
   node.querySelector('.msg-text').textContent = text
   return node
 }
@@ -640,6 +652,8 @@ function handleNotify(method, params) {
       if (isCurrent) {
         setTurnActive(false)
         for (const item of params.turn.items ?? []) updateItem(item)
+        // 本轮结束追加分割线，标记对话已结束并与下一轮区分
+        appendTurnDivider(params.turn?.id)
       }
       // 先就地结束 working 状态，避免 thread/list 尚未收录新会话时列表一直显示运行中
       setThreadListStatus(params.threadId, { type: 'idle' })
@@ -717,6 +731,18 @@ function appendError(message) {
 
 function appendSystem(message) {
   conversation.appendChild(el(`<div class="msg-system">${escapeHtml(message)}</div>`))
+  maybeScroll()
+}
+
+// 每轮对话结束追加一条分割线，标记本轮已结束并与下一轮对话区分
+function appendTurnDivider(turnId) {
+  if (turnId) {
+    if (state.finishedTurns.has(turnId)) return
+    state.finishedTurns.add(turnId)
+  }
+  conversation.appendChild(
+    el(`<div class="turn-divider" role="separator" aria-label="本轮对话结束"><span>本轮结束</span></div>`),
+  )
   maybeScroll()
 }
 
@@ -980,8 +1006,9 @@ async function openCwdPicker() {
 // ---------- 会话管理 ----------
 async function refreshThreads() {
   try {
+    // 多拉一些历史记录，保证每个项目都能取到最近 10 条（展示时按项目再截断）
     const res = await client.request('thread/list', {
-      limit: 30,
+      limit: 100,
       sortKey: 'updated_at',
       sortDirection: 'desc',
     })
@@ -1110,11 +1137,27 @@ function renderThreadList() {
   setChatTitle(current)
   const groups = visibleProjectGroups()
   renderProjectFooter(groups)
+  syncGitBranches(groups)
   threadList.innerHTML = groups
     .map((group) => {
-      const collapsed = state.collapsedProjects.has(group.key)
+      const collapsed = !state.expandedProjects.has(group.key)
       const safeName = escapeHtml(group.name)
-      const threads = group.threads
+      const branch = state.gitBranches[group.cwd] || ''
+      // 项目名下方展示当前 git 分支；非 git 仓库不显示这一行
+      const branchHtml = branch
+        ? `<span class="project-branch" title="当前分支：${escapeHtml(branch)}">
+            <svg class="project-branch-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="4" cy="3.5" r="1.5"/>
+              <circle cx="4" cy="12.5" r="1.5"/>
+              <circle cx="12" cy="4.5" r="1.5"/>
+              <path d="M4 5v6M12 6c0 2.6-1.6 4.1-4.6 4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <span class="project-branch-name">${escapeHtml(branch)}</span>
+          </span>`
+        : ''
+      // 每个项目只展示最近 10 条历史记录，避免单个项目撑长侧边栏
+      const shownThreads = group.threads.slice(0, MAX_THREADS_PER_PROJECT)
+      const threads = shownThreads
         .map((thread) => {
           const active = thread.id === state.threadId ? ' active' : ''
           const favorited = isFavoriteThread(thread.id)
@@ -1153,8 +1196,13 @@ function renderThreadList() {
               <svg class="project-arrow" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              <span class="project-name">${safeName}</span>
-              <span class="project-count">${group.threads.length}</span>
+              <span class="project-meta">
+                <span class="project-title-row">
+                  <span class="project-name">${safeName}</span>
+                  <span class="project-count">${shownThreads.length}</span>
+                </span>
+                ${branchHtml}
+              </span>
             </button>
             <button class="project-new" type="button" data-project-new="${escapeHtml(group.cwd)}"
               title="在 ${safeName} 中新对话" aria-label="在 ${safeName} 中新对话">
@@ -1170,6 +1218,15 @@ function renderThreadList() {
   renderFavoriteList()
 }
 
+// 把当前可见项目的 cwd 同步给服务端，服务端监听 .git/HEAD 并在切换分支后推送
+function syncGitBranches(groups) {
+  const cwds = groups.map((group) => group.cwd).filter(Boolean)
+  const key = cwds.join('\n')
+  if (key === gitWatchKey) return
+  gitWatchKey = key
+  client.watchGitBranches(cwds)
+}
+
 // 当前可见的项目分组：排除右键移除的项目
 function visibleProjectGroups() {
   return groupThreadsByProject(state.threads).filter(
@@ -1177,27 +1234,26 @@ function visibleProjectGroups() {
   )
 }
 
-// 侧边栏底部栏：左侧显示项目数量，右侧折叠按钮在全部折叠后切换为「展开全部」
+// 侧边栏底部栏：左侧显示项目数量，右侧为「折叠全部」按钮（全部折叠后禁用）
 function renderProjectFooter(groups) {
   sidebarProjectCount.textContent = String(groups.length)
   const hasGroups = groups.length > 0
-  const allCollapsed = hasGroups && groups.every((group) => state.collapsedProjects.has(group.key))
-  btnCollapseProjects.disabled = !hasGroups
-  btnCollapseProjects.classList.toggle('collapsed-all', allCollapsed)
-  const label = allCollapsed ? '展开全部' : '折叠全部'
-  btnCollapseProjects.title = label
-  btnCollapseProjects.setAttribute('aria-label', label)
+  const allCollapsed = hasGroups && groups.every((group) => !state.expandedProjects.has(group.key))
+  btnCollapseProjects.disabled = !hasGroups || allCollapsed
+  btnCollapseProjects.title = '折叠全部'
+  btnCollapseProjects.setAttribute('aria-label', '折叠全部')
 }
 
-// 折叠/展开全部可见项目：已全部折叠时再次点击改为全部展开
-function toggleAllProjects() {
-  const groups = visibleProjectGroups()
-  if (!groups.length) return
-  const allCollapsed = groups.every((group) => state.collapsedProjects.has(group.key))
-  for (const group of groups) {
-    if (allCollapsed) state.collapsedProjects.delete(group.key)
-    else state.collapsedProjects.add(group.key)
-  }
+// 手风琴模式：只展开指定项目，其余项目自动收起
+function expandOnlyProject(cwd) {
+  state.expandedProjects.clear()
+  if (cwd) state.expandedProjects.add(cwd)
+}
+
+// 折叠全部可见项目
+function collapseAllProjects() {
+  if (!state.expandedProjects.size) return
+  state.expandedProjects.clear()
   renderThreadList()
 }
 
@@ -1205,6 +1261,11 @@ function toggleAllProjects() {
 function setChatTitle(thread) {
   const titleEl = document.querySelector('#chat-title')
   if (!titleEl) return
+  // 启动期间尚未确定要打开的会话，标题先留空，避免闪现「新对话」
+  if (!thread && state.booting) {
+    titleEl.textContent = ''
+    return
+  }
   titleEl.textContent = thread?.name || thread?.preview || '新对话'
 }
 
@@ -1214,6 +1275,7 @@ async function openThread(threadId) {
   const res = await request('thread/read', { threadId, includeTurns: true })
   state.threadId = threadId
   state.items.clear()
+  state.finishedTurns.clear()
   state.turnActive = false
   state.turnId = null
   renderComposerAction(false)
@@ -1221,7 +1283,12 @@ async function openThread(threadId) {
 
   setCwd(res.thread.cwd)
   for (const turn of res.thread.turns || []) {
+    const before = conversation.children.length
     for (const item of turn.items || []) renderItem(item)
+    // 已完成/已中断的历史轮次补上结束分割线；进行中的轮次等 turn/completed 再补
+    if (conversation.children.length > before && turn.status && turn.status !== 'inProgress') {
+      appendTurnDivider(turn.id)
+    }
   }
   syncThreadStatus(res.thread)
   if (!conversation.children.length) renderWelcome()
@@ -1252,6 +1319,7 @@ async function newThread() {
   state.turnId = null
   state.turnActive = false
   state.items.clear()
+  state.finishedTurns.clear()
   renderComposerAction(false)
   renderWelcome()
   renderThreadList()
@@ -1324,8 +1392,8 @@ async function ensureThread(text) {
   setCwd(cwd)
   // 在被移除的项目里新建会话时恢复该项目分组，避免新会话不可见
   if (state.hiddenProjects.delete(cwd)) persistHiddenProjects()
-  // 新建会话所在项目自动展开，避免记录落在折叠组里看不见
-  state.collapsedProjects.delete(cwd)
+  // 新建会话所在项目自动展开（同时收起其他项目），避免记录落在折叠组里看不见
+  expandOnlyProject(cwd)
   // thread/list 可能尚未收录刚创建的会话，先用本地占位立即渲染项目与历史记录
   const now = Math.floor(Date.now() / 1000)
   const optimistic = {
@@ -1387,7 +1455,7 @@ async function send() {
 }
 
 function appendLocalUser(text) {
-  const node = el(`<div class="msg-user"><span class="prompt-mark">›</span><span class="msg-text"></span></div>`)
+  const node = el(`<div class="msg-user"><span class="msg-text"></span></div>`)
   node.querySelector('.msg-text').textContent = text
   conversation.appendChild(node)
   maybeScroll(true)
@@ -1405,6 +1473,20 @@ async function stop() {
 // ---------- 事件绑定 ----------
 client.onNotify(handleNotify)
 client.onAsk(handleAsk)
+
+// 服务端监听项目 .git/HEAD：分支切换后立即合并新分支并重绘侧边栏
+client.onGitBranches((branches) => {
+  let changed = false
+  for (const [cwd, branch] of Object.entries(branches)) {
+    const prev = state.gitBranches[cwd] || null
+    const next = branch || null
+    if (prev === next) continue
+    if (next) state.gitBranches[cwd] = next
+    else delete state.gitBranches[cwd]
+    changed = true
+  }
+  if (changed) renderThreadList()
+})
 
 // 终端 cx -s 切换 profile 后，桥接器会重启 app-server 并广播新 profile 指纹
 client.onProfileChange(async ({ hash } = {}) => {
@@ -1475,8 +1557,8 @@ btnRefreshThreads.addEventListener('click', async () => {
   }
 })
 
-// 底部栏折叠全部：全部折叠后再次点击恢复展开
-btnCollapseProjects.addEventListener('click', toggleAllProjects)
+// 底部栏折叠全部
+btnCollapseProjects.addEventListener('click', collapseAllProjects)
 
 threadList.addEventListener('click', (e) => {
   // 收藏星标：只切换右侧收藏栏，不打开会话
@@ -1493,18 +1575,18 @@ threadList.addEventListener('click', (e) => {
     const cwd = newBtn.dataset.projectNew
     if (cwd) {
       setCwd(cwd)
-      // 新建后自动展开该项目，避免新会话落在折叠组里看不见
-      state.collapsedProjects.delete(cwd)
+      // 新建后只展开该项目（其余项目收起），避免新会话落在折叠组里看不见
+      expandOnlyProject(cwd)
     }
     newThread()
     return
   }
-  // 点击项目标题切换展开/收起
+  // 点击项目标题切换展开/收起：手风琴模式，每次只展开一个项目
   const toggle = e.target.closest('[data-project-toggle]')
   if (toggle) {
     const key = toggle.dataset.projectToggle || ''
-    if (state.collapsedProjects.has(key)) state.collapsedProjects.delete(key)
-    else state.collapsedProjects.add(key)
+    if (state.expandedProjects.has(key)) state.expandedProjects.delete(key)
+    else expandOnlyProject(key)
     renderThreadList()
     return
   }
@@ -1638,17 +1720,22 @@ async function refreshModels() {
 async function init() {
   // 默认工作目录由 dev server 注入，用户可在侧边栏切换
   setCwd(document.querySelector('meta[name="codex-cwd"]')?.content ?? null)
-  renderWelcome()
   renderFavoriteList()
-  await refreshModels()
-  const threads = await refreshThreads()
+  // 模型与会话列表并行加载，缩短启动空白时间
+  const [, threads] = await Promise.all([refreshModels(), refreshThreads()])
   // 刷新页面时自动打开最近一次历史会话，而不是新建会话
   if (threads.length) {
     try {
       await openThread(threads[0].id)
     } catch {
-      // 历史会话加载失败时保留欢迎屏，不阻塞输入
+      // 历史会话加载失败时回落到欢迎屏，不阻塞输入
     }
+  }
+  state.booting = false
+  // 只有没有可打开的历史会话时才显示新对话欢迎屏
+  if (!state.threadId) {
+    renderWelcome()
+    setChatTitle(null)
   }
   input.focus()
 }
