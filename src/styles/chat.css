@@ -246,6 +246,35 @@
 
 .tool-card.open .tool-output { display: block; }
 
+/* 命令执行小卡片：多个卡片从左到右排列，放不下时自动换行 */
+.cmd-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.cmd-grid .cmd-card {
+  margin: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.cmd-grid .cmd-card .tool-head {
+  padding: 6px 10px;
+  gap: 8px;
+}
+
+.cmd-grid .cmd-card .tool-name {
+  flex: none;
+}
+
+/* 点击展开输出时占满整行，避免把同一行的小卡片挤变形 */
+.cmd-grid .cmd-card.open {
+  flex-basis: 100%;
+}
+
 .tool-output .line-dim { color: var(--text-faint); }
 .tool-output .line-ok { color: var(--green); }
 .tool-output .line-err { color: var(--red); }

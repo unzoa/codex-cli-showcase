@@ -746,12 +746,24 @@ function renderItem(item) {
   }
 
   if (entry.el) {
-    conversation.appendChild(entry.el)
+    // 连续的命令执行卡片放进同一个网格容器，从左到右排列并自动换行
+    if (item.type === 'commandExecution') appendToCommandGrid(entry.el)
+    else conversation.appendChild(entry.el)
     maybeScroll()
   }
   // 文件变更条目会改变当前会话的变更汇总，实时与历史回放都同步到右侧栏
   if (item.type === 'fileChange') renderFileChanges()
   return entry
+}
+
+// 命令执行小卡片容器：紧跟在对话流末尾时复用，遇到其他消息后重新开一组
+function appendToCommandGrid(node) {
+  let grid = conversation.lastElementChild
+  if (!grid?.classList.contains('cmd-grid')) {
+    grid = el('<div class="cmd-grid"></div>')
+    conversation.appendChild(grid)
+  }
+  grid.appendChild(node)
 }
 
 /**
@@ -820,7 +832,7 @@ function renderAgentItem(item) {
 
 function renderCommandItem(item) {
   const node = el(`
-    <div class="tool-card">
+    <div class="tool-card cmd-card">
       <div class="tool-head">
         <span class="tool-icon exec">$</span>
         <span class="tool-name"></span>
@@ -975,7 +987,8 @@ function flushUi() {
   for (const entry of dirtyOutput) {
     dirtyOutput.delete(entry)
     if (!entry.outputEl || !entry.outputNode) continue
-    entry.el?.classList.add('open')
+    // 命令执行保持小卡片形态，输出只在用户点击展开时显示
+    if (entry.item?.type !== 'commandExecution') entry.el?.classList.add('open')
     if (entry.pendingOutput) {
       const next = entry.output + entry.pendingOutput
       if (next.length > MAX_RENDERED_OUTPUT) {
