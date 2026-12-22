@@ -20,8 +20,8 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  /* 右侧留出空间给滚动条与轮次书签轨道，避免刻度压到用户气泡上 */
-  padding: 20px 38px 12px 24px;
+  /* 右侧留出空间给滚动条与轮次书签轨道，避免刻度压到用户气泡上；底部预留给悬浮的等待提示 */
+  padding: 20px 38px 44px 24px;
 }
 
 .conversation::-webkit-scrollbar { width: 10px; }
@@ -1533,6 +1533,31 @@
   font-size: 12px;
   color: var(--text-faint);
   font-family: var(--mono);
+}
+
+/* 发送后等待首条反馈的占位提示：悬浮在会话底部预留区，不参与对话流布局，显隐时内容不会跳动 */
+.msg-pending {
+  position: absolute;
+  left: 24px;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+.msg-pending .spinner {
+  width: 11px;
+  height: 11px;
+  flex: none;
 }
 
 /* 每轮对话结束分割线：标记本轮结束，区分前后两轮对话 */

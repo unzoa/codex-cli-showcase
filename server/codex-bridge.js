@@ -13,8 +13,9 @@ import { join } from 'node:path'
 // codex 配置目录：优先 CODEX_HOME，否则 ~/.codex
 const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex')
 
-// 当前 profile 指纹：auth.json 软链指向 + auth.json/config.toml 内容
-// cx -s 会同时改软链和 config.toml，用内容哈希能覆盖两种切换方式
+// 当前 profile 指纹：只看 auth.json（软链指向 + 文件内容）
+// 不能把 config.toml 算进来：codex 会往里写项目信任等无关配置，文件一变指纹就变，
+// 会被误判成 profile 切换，前端按新 key 读收藏/隐藏项目时就读到空
 export function codexProfileHash() {
   const dir = codexHome()
   const hash = createHash('sha1')
@@ -23,12 +24,10 @@ export function codexProfileHash() {
   } catch {
     // auth.json 不存在时仍用剩余内容计算
   }
-  for (const name of ['auth.json', 'config.toml']) {
-    try {
-      hash.update(readFileSync(join(dir, name)))
-    } catch {
-      // 文件缺失或不可读时忽略
-    }
+  try {
+    hash.update(readFileSync(join(dir, 'auth.json')))
+  } catch {
+    // auth.json 缺失或不可读时忽略
   }
   return hash.digest('hex')
 }
@@ -97,6 +96,7 @@ export class CodexBridge {
   }
 
   // 监听 ~/.codex 目录，仅关心 auth.json / config.toml；防抖合并 cx -s 的连续改动
+  // 指纹只算 auth.json，config.toml 变动会在 ensureFresh 里发现指纹没变，不会重启
   #watchProfile() {
     if (this.profileWatcher) return
     try {

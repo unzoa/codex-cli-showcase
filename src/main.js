@@ -448,6 +448,52 @@ function persistFavoriteThreads() {
   }
 }
 
+// 旧版 profile 指纹把整个 config.toml 也算了进去，codex 写项目信任等配置时会误判成切换。
+// 指纹改为只看 auth.json 后，把旧指纹 key 下的收藏/隐藏项目一次性并入当前 profile，避免升级后读空
+const PROFILE_STORAGE_VERSION_KEY = 'codex-profile-storage-version'
+function migrateLegacyProfileStorage(profile) {
+  try {
+    if (localStorage.getItem(PROFILE_STORAGE_VERSION_KEY) === '2') return
+    // 收藏：把各旧 key 下的列表按 id 合并去重，同一会话保留 updatedAt 较新的快照
+    const favorites = JSON.parse(localStorage.getItem(FAVORITE_THREADS_KEY) || '{}')
+    if (favorites && typeof favorites === 'object' && !Array.isArray(favorites)) {
+      const merged = new Map()
+      for (const list of Object.values(favorites)) {
+        if (!Array.isArray(list)) continue
+        for (const thread of list) {
+          if (!thread?.id) continue
+          const prev = merged.get(thread.id)
+          if (!prev || Number(thread.updatedAt) > Number(prev.updatedAt)) merged.set(thread.id, thread)
+        }
+      }
+      if (merged.size) {
+        favorites[profile || ''] = [...merged.values()]
+        localStorage.setItem(FAVORITE_THREADS_KEY, JSON.stringify(favorites))
+      }
+    }
+    // 隐藏项目：同样把各旧 key 下的 cwd 去重合并到当前 profile
+    const hidden = JSON.parse(localStorage.getItem(HIDDEN_PROJECTS_KEY) || '{}')
+    if (hidden && typeof hidden === 'object' && !Array.isArray(hidden)) {
+      const merged = new Set()
+      for (const list of Object.values(hidden)) {
+        if (!Array.isArray(list)) continue
+        for (const cwd of list) {
+          if (cwd) merged.add(cwd)
+        }
+      }
+      if (merged.size) {
+        hidden[profile || ''] = [...merged]
+        localStorage.setItem(HIDDEN_PROJECTS_KEY, JSON.stringify(hidden))
+      }
+    }
+    localStorage.setItem(PROFILE_STORAGE_VERSION_KEY, '2')
+  } catch {
+    // localStorage 不可用或内容损坏时跳过迁移，不影响正常加载
+  }
+}
+
+migrateLegacyProfileStorage(profileHash)
+
 // 把当前模型/强度/权限选择保存到当前会话
 function saveCurrentThreadPref() {
   if (!state.threadId) return
@@ -688,6 +734,7 @@ async function request(method, params) {
 
 // ---------- 欢迎屏 ----------
 function renderWelcome() {
+  clearPendingIndicator()
   conversation.innerHTML = `
     <div class="welcome">
       <div class="ascii">╭──────────────────────────────╮
@@ -706,13 +753,21 @@ function renderWelcome() {
     </div>
   `
   refreshTurnRail()
+  // 运行中的会话没有历史条目时，欢迎屏下方仍保留等待反馈提示
+  if (state.turnActive) syncPendingIndicator()
 }
 
 // ---------- item 渲染 ----------
+// 按服务端 item id 或发送时生成的 clientId 查找条目：乐观插入的用户气泡由后者与服务端事件对齐
+function findItemEntry(item) {
+  if (!item) return null
+  return state.items.get(item.id) || (item.clientId ? state.items.get(item.clientId) : null)
+}
+
 function renderItem(item) {
   // 思考过程不在对话流中展示，直接忽略 reasoning 条目及其后续增量
   if (item.type === 'reasoning') return null
-  if (state.items.has(item.id)) return updateItem(item)
+  if (findItemEntry(item)) return updateItem(item)
   const entry = { item, turnId: null, el: null, text: '', parts: [], output: '', raf: 0 }
   state.items.set(item.id, entry)
 
@@ -747,6 +802,9 @@ function renderItem(item) {
   }
 
   if (entry.el) {
+    // 新条目出现后延迟判断是否收起“正在思考”占位：
+    // 秒回成功的小命令会瞬间 started → completed 并被移除，立即收起再恢复会让占位闪一下
+    if (item.type !== 'userMessage') schedulePendingIndicatorSync()
     // 命令执行与文件变更卡片放进同一个网格容器，从左到右排列并自动换行
     if (item.type === 'commandExecution' || item.type === 'fileChange') appendToToolGrid(entry.el)
     else conversation.appendChild(entry.el)
@@ -1101,7 +1159,7 @@ function appendOutput(entry, delta) {
 }
 
 function updateItem(item, turnId = null) {
-  const entry = state.items.get(item.id)
+  const entry = findItemEntry(item)
   if (!entry) {
     const created = renderItem(item)
     if (created && turnId) created.turnId = turnId
@@ -1115,7 +1173,7 @@ function updateItem(item, turnId = null) {
   switch (item.type) {
     case 'userMessage':
       // 用户消息可能在 item/completed 才带齐图片内容，这里同步重建气泡
-      fillUserMessage(entry.el, item.content || [])
+      if (entry.el) fillUserMessage(entry.el, item.content || [])
       // 内容变化后刷新书签预览文案（若该消息由 updateItem 首次渲染，也会在这里补上刻度）
       refreshTurnRail()
       break
@@ -1150,6 +1208,9 @@ function updateItem(item, turnId = null) {
       scheduleMarkdown(entry, true)
       break
   }
+
+  // 条目完成或状态变化后，若本轮仍在运行且没有可见活动，稍后重新显示等待占位（延迟避免步骤切换时闪烁）
+  if (state.turnActive && item.type !== 'userMessage') schedulePendingIndicatorSync()
 }
 
 // ---------- 状态展示 ----------
@@ -1431,10 +1492,16 @@ function updateCachedItem(cached, item) {
   }
 }
 
+// 与实时条目相同，按 id 或发送时的 clientId 命中缓存，避免乐观用户气泡切走后被服务端回包重复追加
+function findCachedItem(session, item) {
+  if (!session || !item) return null
+  return session.items.get(item.id) || (item.clientId ? session.items.get(item.clientId) : null)
+}
+
 function cacheItemStarted(threadId, turnId, item) {
   const session = getCachedThreadSession(threadId)
   if (!session || !item) return
-  const existing = session.items.get(item.id)
+  const existing = findCachedItem(session, item)
   if (existing) {
     if (turnId) existing.turnId = turnId
     updateCachedItem(existing, item)
@@ -1446,7 +1513,7 @@ function cacheItemStarted(threadId, turnId, item) {
 function cacheItemCompleted(threadId, turnId, item) {
   const session = getCachedThreadSession(threadId)
   if (!session || !item) return
-  const existing = session.items.get(item.id)
+  const existing = findCachedItem(session, item)
   if (!existing) {
     session.items.set(item.id, createCachedItem(item, turnId))
     return
@@ -1553,6 +1620,9 @@ function handleNotify(method, params) {
   switch (method) {
     case 'item/started': {
       if (isCurrent) {
+        // 服务端可能延迟回推用户消息；先按 clientId 找回乐观气泡并同步 turnId，避免重复插入
+        const existing = findItemEntry(params.item)
+        if (existing && params.turnId) existing.turnId = params.turnId
         const entry = renderItem(params.item)
         if (entry && params.turnId) entry.turnId = params.turnId
         // 实时到达的用户消息会新增一轮，立即补一个书签刻度
@@ -1567,21 +1637,38 @@ function handleNotify(method, params) {
       else cacheItemCompleted(threadId, params.turnId, params.item)
       break
     case 'item/agentMessage/delta':
-      if (isCurrent) appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
-      else appendCachedText(threadId, params.itemId, params.delta, 'agentMessage', params.turnId)
+      if (isCurrent) {
+        const entry = state.items.get(params.itemId)
+        // 已有可见流式内容时延迟收起等待占位，避免与回复光标并存
+        if (entry?.md) schedulePendingIndicatorSync()
+        appendDelta(entry, params.delta, { markdown: true })
+      } else {
+        appendCachedText(threadId, params.itemId, params.delta, 'agentMessage', params.turnId)
+      }
       break
     case 'item/commandExecution/outputDelta':
-      if (isCurrent) appendOutput(state.items.get(params.itemId), params.delta)
-      else appendCachedOutput(threadId, params.itemId, params.delta)
+      if (isCurrent) {
+        const entry = state.items.get(params.itemId)
+        if (entry?.el) schedulePendingIndicatorSync()
+        appendOutput(entry, params.delta)
+      } else {
+        appendCachedOutput(threadId, params.itemId, params.delta)
+      }
       break
     case 'item/fileChange/outputDelta':
-      if (isCurrent) appendOutput(state.items.get(params.itemId), params.delta)
-      else appendCachedOutput(threadId, params.itemId, params.delta)
+      if (isCurrent) {
+        const entry = state.items.get(params.itemId)
+        if (entry?.el) schedulePendingIndicatorSync()
+        appendOutput(entry, params.delta)
+      } else {
+        appendCachedOutput(threadId, params.itemId, params.delta)
+      }
       break
     case 'item/fileChange/patchUpdated':
       if (isCurrent) {
         const entry = state.items.get(params.itemId)
         if (entry) {
+          schedulePendingIndicatorSync()
           entry.item.changes = params.changes
           dirtyFileLists.add(entry)
           fileChangesDirty = true
@@ -1592,12 +1679,22 @@ function handleNotify(method, params) {
       }
       break
     case 'item/plan/delta':
-      if (isCurrent) appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
-      else appendCachedText(threadId, params.itemId, params.delta, 'plan', params.turnId)
+      if (isCurrent) {
+        const entry = state.items.get(params.itemId)
+        if (entry?.md) schedulePendingIndicatorSync()
+        appendDelta(entry, params.delta, { markdown: true })
+      } else {
+        appendCachedText(threadId, params.itemId, params.delta, 'plan', params.turnId)
+      }
       break
     case 'item/mcpToolCall/progress':
-      if (isCurrent) appendOutput(state.items.get(params.itemId), `${params.message}\n`)
-      else appendCachedOutput(threadId, params.itemId, `${params.message}\n`)
+      if (isCurrent) {
+        const entry = state.items.get(params.itemId)
+        if (entry?.el) schedulePendingIndicatorSync()
+        appendOutput(entry, `${params.message}\n`)
+      } else {
+        appendCachedOutput(threadId, params.itemId, `${params.message}\n`)
+      }
       break
     case 'turn/started':
       // 状态通知可能稍后才到，先就地标记会话为运行中，列表立即反馈
@@ -1672,13 +1769,81 @@ function setTurnActive(active, turnId = null) {
   // 切回已完成会话或服务端校准为空闲时，移除可能残留的流式光标
   if (!active) {
     conversation.querySelectorAll('.markdown.streaming').forEach((node) => node.classList.remove('streaming'))
+    clearPendingIndicator()
   } else {
     markActiveTurnStreaming()
+    // 进入运行中但尚无可见内容时（例如接管外部会话），立即给出等待反馈
+    syncPendingIndicator()
   }
   renderComposerAction(active)
   // 对话流工作状态显示在输入框下方：working 表示 turn 进行中，ready 表示可接收新任务
   workState.textContent = active ? 'working' : 'ready'
   workState.parentElement.classList.toggle('working', active)
+}
+
+// ---------- 等待反馈占位 ----------
+// 用户发出问题后，服务端可能要过一段时间才推送首条消息或思考事件；
+// 用一条轻量的“正在思考”占位填补这段空白，首条可见反馈到达后自动收起。
+let pendingIndicator = null
+let pendingIndicatorTimer = 0
+
+// 当前 turn 是否已有正在进行的可见反馈（流式回复或运行中的工具卡片）
+function hasActiveTurnFeedback() {
+  if (!state.turnId) return false
+  for (const entry of state.items.values()) {
+    if (entry.turnId !== state.turnId || !entry.el) continue
+    const item = entry.item
+    if (!item) continue
+    if (item.type === 'agentMessage' && entry.md?.classList.contains('streaming')) return true
+    if (
+      (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall') &&
+      item.status === 'inProgress'
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function showPendingIndicator() {
+  if (!pendingIndicator) {
+    pendingIndicator = el(`
+    <div class="msg-pending" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <span>Codex 正在思考…</span>
+    </div>`)
+  }
+  // 挂在会话容器上而不是对话流里：悬浮在底部预留区，显隐不改变 scrollHeight，回复内容不会跟着跳动
+  if (pendingIndicator.parentElement !== conversationWrap) {
+    conversationWrap.appendChild(pendingIndicator)
+    maybeScroll()
+  }
+}
+
+function clearPendingIndicator() {
+  if (pendingIndicatorTimer) {
+    clearTimeout(pendingIndicatorTimer)
+    pendingIndicatorTimer = 0
+  }
+  pendingIndicator?.remove()
+  pendingIndicator = null
+}
+
+function syncPendingIndicator() {
+  if (!state.turnActive || hasActiveTurnFeedback()) clearPendingIndicator()
+  else showPendingIndicator()
+}
+
+// 条目开始、流式增量或完成时调用：延迟一小段时间再按“当前是否仍有进行中的可见反馈”决定显隐。
+// 秒回的小命令会瞬间 started → completed 并被移除，若立即收起占位再恢复会闪一下；
+// 延迟窗口内仍有进行中的反馈就收起，否则保持或恢复占位，避免步骤切换时闪烁。
+function schedulePendingIndicatorSync(delay = 180) {
+  if (!state.turnActive || pendingIndicatorTimer) return
+  pendingIndicatorTimer = setTimeout(() => {
+    pendingIndicatorTimer = 0
+    if (hasActiveTurnFeedback()) pendingIndicator?.remove()
+    else showPendingIndicator()
+  }, delay)
 }
 
 // 只在当前进行中的 turn 最后一条 agent 消息上显示流式光标，历史消息不参与
@@ -2706,6 +2871,11 @@ async function send() {
   if (text) userInput.push({ type: 'text', text, text_elements: [] })
   for (const image of images) userInput.push({ type: 'image', url: image.dataUrl })
 
+  // 不等 thread/start 或 turn/start 返回，先把用户气泡和等待提示放进对话流，避免发送后长时间无反馈
+  const userMessageId = nextLocalUserMessageId()
+  const localUserEntry = appendLocalUser(userInput, userMessageId)
+  showPendingIndicator()
+
   try {
     await ensureThread(text || '[图片]')
     // 接管外部发起的对话时可能只知道线程在运行、不知道 turnId，
@@ -2713,30 +2883,40 @@ async function send() {
     if (state.turnActive && !state.turnId) {
       const res = await request('thread/read', { threadId: state.threadId, includeTurns: true })
       const running = res.thread?.turns?.find((turn) => turn.status === 'inProgress')
-      if (running) state.turnId = running.id
+      if (running) {
+        state.turnId = running.id
+        if (localUserEntry) localUserEntry.turnId = running.id
+      }
       else setTurnActive(false)
     }
     if (state.turnActive && state.turnId) {
-      // 运行中发送：作为追加指令注入当前 turn
+      // 运行中发送：作为追加指令注入当前 turn；服务端不回推 userMessage，乐观气泡已在发送时插入
       await request('turn/steer', {
         threadId: state.threadId,
+        clientUserMessageId: userMessageId,
         expectedTurnId: state.turnId,
         input: userInput,
       })
-      appendLocalUser(userInput)
     } else {
       setTurnActive(true)
       // 立即把当前会话标记为运行中，侧边栏 working 不等服务端通知
       setThreadListStatus(state.threadId, { type: 'active' })
       const permission = getPermissionPreset(state.permissionMode)
-      await request('turn/start', {
+      const res = await request('turn/start', {
         threadId: state.threadId,
+        clientUserMessageId: userMessageId,
         input: userInput,
         model: state.model,
         effort: state.effort,
         approvalPolicy: permission.approvalPolicy,
         sandboxPolicy: permission.sandboxPolicy,
       })
+      // 服务端回传的 turnId 用于后续轮次书签与缓存对齐；若通知先到，以已有 turnId 为准
+      const turnId = res?.turn?.id || state.turnId
+      if (turnId) {
+        if (!state.turnId) state.turnId = turnId
+        if (localUserEntry) localUserEntry.turnId = turnId
+      }
     }
   } catch {
     setTurnActive(false)
@@ -2744,20 +2924,26 @@ async function send() {
   }
 }
 
-// 运行中追加指令（turn/steer）服务端不回推 userMessage 事件，本地补一条气泡并纳入会话数据
+// 发送时先在本地生成用户消息 id，并作为 clientUserMessageId 传给服务端；
+// 服务端后续回推的 userMessage 会带上同一 clientId，用于去重而不必等它到达才显示气泡
 let localUserSeq = 0
 
-function appendLocalUser(content) {
+function nextLocalUserMessageId() {
+  return `local-user-${Date.now()}-${++localUserSeq}`
+}
+
+function appendLocalUser(content, id = nextLocalUserMessageId()) {
   const item = {
     type: 'userMessage',
-    id: `local-user-${Date.now()}-${++localUserSeq}`,
-    clientId: null,
+    id,
+    clientId: id,
     content,
   }
   const entry = renderItem(item)
   if (entry) entry.turnId = state.turnId
   refreshTurnRail()
   maybeScroll(true)
+  return entry
 }
 
 async function stop() {
