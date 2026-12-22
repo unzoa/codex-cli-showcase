@@ -697,7 +697,7 @@ function renderWelcome() {
       <p>当前页面通过 <code>codex app-server</code> 协议驱动本机 Codex，提供以下常用能力：</p>
       <ul>
         <li>新建 / 续聊 / 切换历史会话</li>
-        <li>实时查看回复、命令执行、文件变更、MCP 调用</li>
+        <li>实时查看回复、运行中/失败的命令、文件变更、MCP 调用</li>
         <li>命令与补丁的审批弹窗（允许 / 拒绝 / 本会话允许）</li>
         <li>运行中发送消息即追加指令，随时可中断</li>
       </ul>
@@ -724,7 +724,8 @@ function renderItem(item) {
       entry.el = renderAgentItem(item)
       break
     case 'commandExecution':
-      entry.el = renderCommandItem(item)
+      // 只保留运行中与失败/被拒绝的命令卡片；成功完成的命令不占用对话流
+      entry.el = isSuccessfulCommand(item) ? null : renderCommandItem(item)
       break
     case 'fileChange':
       entry.el = renderFileChangeItem(item)
@@ -746,8 +747,8 @@ function renderItem(item) {
   }
 
   if (entry.el) {
-    // 连续的命令执行卡片放进同一个网格容器，从左到右排列并自动换行
-    if (item.type === 'commandExecution') appendToCommandGrid(entry.el)
+    // 命令执行与文件变更卡片放进同一个网格容器，从左到右排列并自动换行
+    if (item.type === 'commandExecution' || item.type === 'fileChange') appendToToolGrid(entry.el)
     else conversation.appendChild(entry.el)
     maybeScroll()
   }
@@ -756,11 +757,11 @@ function renderItem(item) {
   return entry
 }
 
-// 命令执行小卡片容器：紧跟在对话流末尾时复用，遇到其他消息后重新开一组
-function appendToCommandGrid(node) {
+// 工具小卡片容器（命令执行 / 文件变更）：紧跟在对话流末尾时复用，遇到其他消息后重新开一组
+function appendToToolGrid(node) {
   let grid = conversation.lastElementChild
-  if (!grid?.classList.contains('cmd-grid')) {
-    grid = el('<div class="cmd-grid"></div>')
+  if (!grid?.classList.contains('tool-grid')) {
+    grid = el('<div class="tool-grid"></div>')
     conversation.appendChild(grid)
   }
   grid.appendChild(node)
@@ -828,6 +829,24 @@ function renderAgentItem(item) {
   if (state.turnActive) entry.md.classList.add('streaming')
   scheduleMarkdown(entry)
   return node
+}
+
+// 命令是否已成功结束：成功完成的命令不在对话流中保留卡片
+function isSuccessfulCommand(item) {
+  return item.type === 'commandExecution' && item.status === 'completed' && (item.exitCode ?? 0) === 0
+}
+
+// 从对话流移除命令卡片，同时清掉空网格，避免留下空白间距
+function removeCommandCard(entry) {
+  if (!entry.el) return
+  const grid = entry.el.parentElement
+  entry.el.remove()
+  entry.el = null
+  entry.nameEl = null
+  entry.outputEl = null
+  entry.outputNode = null
+  dirtyOutput.delete(entry)
+  if (grid?.classList.contains('tool-grid') && !grid.children.length) grid.remove()
 }
 
 function renderCommandItem(item) {
@@ -1106,6 +1125,11 @@ function updateItem(item, turnId = null) {
       scheduleMarkdown(entry, true)
       break
     case 'commandExecution':
+      // 运行中的卡片在命令成功完成后移除；失败/被拒绝的卡片保留供展开查看输出
+      if (isSuccessfulCommand(item)) {
+        removeCommandCard(entry)
+        break
+      }
       if (item.aggregatedOutput) setOutput(entry, item.aggregatedOutput)
       else if (entry.pendingOutput) {
         dirtyOutput.add(entry)
@@ -1142,10 +1166,10 @@ function updateCommandStatus(entry) {
   updateCommandName(entry)
   if (status === 'inProgress') {
     setToolStatus(entry, 'running', '<span class="spinner"></span>running')
-  } else if (status === 'completed') {
-    setToolStatus(entry, 'done', `✓ exit ${exitCode ?? 0}${duration}`)
-  } else if (status === 'failed') {
-    setToolStatus(entry, 'err', `✗ exit ${exitCode}${duration}`)
+  } else if (status === 'completed' && (exitCode ?? 0) === 0) {
+    setToolStatus(entry, 'done', `✓ exit 0${duration}`)
+  } else if (status === 'completed' || status === 'failed') {
+    setToolStatus(entry, 'err', `✗ exit ${exitCode ?? 1}${duration}`)
   } else {
     setToolStatus(entry, 'err', `已拒绝${duration}`)
   }
