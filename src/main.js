@@ -1226,7 +1226,8 @@ function updateCommandStatus(entry) {
   const duration = durationMs ? ` · ${(durationMs / 1000).toFixed(1)}s` : ''
   updateCommandName(entry)
   if (status === 'inProgress') {
-    setToolStatus(entry, 'running', '<span class="spinner"></span>running')
+    // 左侧名称区已有“正在运行”动画，右侧不再重复显示 running
+    setToolStatus(entry, 'running', '')
   } else if (status === 'completed' && (exitCode ?? 0) === 0) {
     setToolStatus(entry, 'done', `✓ exit 0${duration}`)
   } else if (status === 'completed' || status === 'failed') {
