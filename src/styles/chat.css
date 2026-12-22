@@ -839,6 +839,10 @@
 }
 
 .project-header {
+  /* 展开项目后向下滚动时，项目标题吸附在会话列表容器顶部，避免看不到当前所属项目 */
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -854,7 +858,8 @@
 /* 当前会话所在项目：高亮标题，与选中的会话行呼应 */
 .project-group.active .project-header {
   border-color: var(--accent-border);
-  background: var(--accent-soft);
+  /* 用不透明底色叠加高亮色，避免吸顶时透出下方滚动的会话行 */
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-window);
 }
 
 .project-group.active .project-name { color: var(--accent); }
@@ -1002,8 +1007,13 @@
 
 .thread-item:hover { background: var(--bg-hover); }
 
+/* 当前会话行吸顶在项目标题下方，滚动该项目记录时始终可见 */
 .thread-item.active {
-  background: var(--accent-soft);
+  position: sticky;
+  top: calc(var(--project-header-height, 44px) + 2px);
+  z-index: 1;
+  /* 用不透明底色叠加高亮色，避免吸顶时透出下方滚动的会话行 */
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-elevated);
   border-color: var(--accent-border);
 }
 

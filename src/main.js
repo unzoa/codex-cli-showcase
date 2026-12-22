@@ -2252,7 +2252,18 @@ function renderThreadList() {
         </div>`
     })
     .join('')
+  syncProjectHeaderHeights()
   renderFavoriteList()
+}
+
+// 项目标题高度会因是否展示分支行而不同，测量后写入 CSS 变量，供吸顶的当前会话行定位
+function syncProjectHeaderHeights() {
+  for (const group of threadList.querySelectorAll('.project-group')) {
+    const header = group.querySelector('.project-header')
+    const height = header?.offsetHeight || 0
+    // 侧边栏收起时高度为 0，保留上一次测量值或 CSS 兜底值
+    if (height > 0) group.style.setProperty('--project-header-height', `${height}px`)
+  }
 }
 
 // 把当前可见项目的 cwd 同步给服务端，服务端监听 .git/HEAD 并在切换分支后推送
@@ -2872,6 +2883,8 @@ function applySidebarCollapsed() {
   // 标题栏的文件变更 icon 常驻，用激活态表示侧栏当前已展开
   btnToggleChanges.classList.toggle('active', !changes)
   btnToggleChanges.setAttribute('aria-pressed', String(!changes))
+  // 左侧边栏从收起恢复时重新测量项目标题高度，保证吸顶偏移正确
+  if (!left) syncProjectHeaderHeights()
 }
 
 function toggleSidebar(side) {
