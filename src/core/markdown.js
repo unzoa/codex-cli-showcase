@@ -60,13 +60,43 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   }
 })
 
-export function renderMarkdown(raw, { highlight = true } = {}) {
+// 流式光标需要放在最后一个文本块内部：如果挂在块级 .markdown 容器上，
+// 浏览器会为伪元素额外生成一个匿名行盒，光标显隐时整段高度会跳动。
+const STREAM_CURSOR_SELECTOR = 'p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre'
+
+function appendStreamCursor(html) {
+  if (!html) return html
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const roots = [...template.content.children]
+  for (let i = roots.length - 1; i >= 0; i--) {
+    const root = roots[i]
+    // 同时收集根节点和内部文本块，优先取文档顺序里最后一个：
+    // blockquote > p、嵌套 li、td > p 都会落到最深处的文本块，而不是块级容器本身
+    const candidates = [...root.querySelectorAll(STREAM_CURSOR_SELECTOR)]
+    if (root.matches(STREAM_CURSOR_SELECTOR)) candidates.unshift(root)
+    const target = candidates[candidates.length - 1]
+    if (!target) continue
+    // 代码块优先把光标放进 code 内，避免 pre 的块级排版把光标挤到下一行
+    const holder = target.tagName === 'PRE' ? target.querySelector('code') || target : target
+    const cursor = document.createElement('span')
+    cursor.className = 'stream-cursor'
+    cursor.setAttribute('aria-hidden', 'true')
+    holder.appendChild(cursor)
+    return template.innerHTML
+  }
+  // 纯图片、分割线等没有可承载文本的节点时不强行插入光标，避免额外撑高布局
+  return html
+}
+
+export function renderMarkdown(raw, { highlight = true, streaming = false } = {}) {
   const previous = highlightEnabled
   highlightEnabled = highlight
   try {
-    return DOMPurify.sanitize(marked.parse(raw ?? ''), {
+    const html = DOMPurify.sanitize(marked.parse(raw ?? ''), {
       ADD_ATTR: ['target', 'rel', 'disabled', 'type'],
     })
+    return streaming ? appendStreamCursor(html) : html
   } finally {
     highlightEnabled = previous
   }

@@ -22,8 +22,90 @@ const el = (html) => {
   return node.firstElementChild
 }
 
+// HTML 增量同步：流式回复与侧边栏都用它替换 innerHTML，避免整棵子树重建导致闪动
+const htmlSyncTemplate = document.createElement('template')
+
+function syncHtmlInto(container, html) {
+  htmlSyncTemplate.innerHTML = html
+  syncChildren(container, htmlSyncTemplate.content)
+}
+
+function syncChildren(currentParent, nextParent) {
+  const currentNodes = [...currentParent.childNodes]
+  const nextNodes = [...nextParent.childNodes]
+  const count = Math.max(currentNodes.length, nextNodes.length)
+  for (let i = 0; i < count; i++) {
+    const current = currentNodes[i]
+    const next = nextNodes[i]
+    if (!next) {
+      current.remove()
+      continue
+    }
+    if (!current) {
+      currentParent.appendChild(next.cloneNode(true))
+      continue
+    }
+    const synced = syncDomNode(current, next)
+    if (synced !== current) currentParent.replaceChild(synced, current)
+  }
+}
+
+function syncDomNode(current, next) {
+  // 节点类型或标签不同无法原地更新，直接克隆新节点替换
+  if (current.nodeType !== next.nodeType) return next.cloneNode(true)
+  if (current.nodeType === Node.TEXT_NODE || current.nodeType === Node.COMMENT_NODE) {
+    if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue
+    return current
+  }
+  if (current.nodeType === Node.ELEMENT_NODE) {
+    if (current.tagName !== next.tagName) return next.cloneNode(true)
+    syncAttributes(current, next)
+    syncChildren(current, next)
+  }
+  return current
+}
+
+function syncAttributes(current, next) {
+  // 先移除多余属性，再同步新增或变化的属性，属性值相同不触发写入
+  for (const attr of [...current.attributes]) {
+    if (!next.hasAttribute(attr.name)) current.removeAttribute(attr.name)
+  }
+  for (const attr of next.attributes) {
+    if (current.getAttribute(attr.name) !== attr.value) current.setAttribute(attr.name, attr.value)
+  }
+}
+
+// 同步滚动容器的 HTML，同时保留用户当前滚动位置，避免列表重绘后跳回顶部
+function syncHtmlKeepingScroll(container, html, scrollContainer = container) {
+  const scrollTop = scrollContainer?.scrollTop || 0
+  syncHtmlInto(container, html)
+  if (scrollContainer && scrollContainer.scrollTop !== scrollTop) {
+    scrollContainer.scrollTop = scrollTop
+  }
+}
+
+// 只有类名状态变化时才写入 classList，避免无意义的重绘
+function setClassFlag(node, className, enabled) {
+  if (!node) return
+  const next = Boolean(enabled)
+  if (node.classList.contains(className) !== next) node.classList.toggle(className, next)
+}
+
 // 收藏星标 icon：左侧会话记录与右侧收藏栏共用
 const FAVORITE_STAR_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.98 4.02 4.44.64-3.21 3.13.76 4.42L8 11.62l-3.97 2.09.76-4.42L1.58 6.16l4.44-.64L8 1.5z"/></svg>`
+
+// 对话流只渲染明确支持的 ThreadItem 类型；reasoning 以及协议新增/隐藏类型直接忽略，
+// 不创建 DOM、不写入会话缓存，避免出现“事件：xxx”节点撑开布局造成闪动。
+const SUPPORTED_ITEM_TYPES = new Set([
+  'userMessage',
+  'agentMessage',
+  'commandExecution',
+  'fileChange',
+  'mcpToolCall',
+  'webSearch',
+  'plan',
+  'contextCompaction',
+])
 
 // 每个项目下最多展示的历史记录条数（按最近更新时间倒序取前 N 条）
 const MAX_THREADS_PER_PROJECT = 10
@@ -262,6 +344,7 @@ const btnCollapseProjects = document.querySelector('#btn-collapse-projects')
 const sidebarProjectCount = document.querySelector('#sidebar-project-count')
 const favoriteList = document.querySelector('#favorite-list')
 const favoritesCount = document.querySelector('#favorites-count')
+const favoritesSidebar = document.querySelector('#favorites-sidebar')
 const changesSidebar = document.querySelector('#changes-sidebar')
 const changesList = document.querySelector('#changes-list')
 const changesCount = document.querySelector('#changes-count')
@@ -513,8 +596,10 @@ const state = {
   profileHash,
   sidebarCollapsed: loadSidebarCollapsed(),
   threads: [],
-  // 项目 cwd -> 当前 git 分支，由服务端监听 .git/HEAD 推送
+  // 项目 cwd -> 当前 git 分支，由服务端监听 .git 推送
   gitBranches: {},
+  // 项目 cwd -> 未提交文件绝对路径 Set；null 表示非 git 仓库（无法判断提交状态）
+  gitUncommitted: {},
   // 侧边栏默认全部折叠：只记录用户主动展开的项目 cwd
   expandedProjects: new Set(),
   // 用户从侧边栏移除的项目（cwd），只影响展示，不删除项目下的历史会话
@@ -552,6 +637,8 @@ permissionSelect.value = state.permissionMode
 
 // 上一次同步给服务端的项目 cwd 列表，列表未变时不重复发送订阅消息
 let gitWatchKey = ''
+let gitWatchCwds = []
+let gitRefreshTimer = 0
 
 // ---------- 滚动 ----------
 // 自动跟随开关：流式输出时贴底滚动；用户向上翻阅后暂停，滚回底部自动恢复
@@ -561,8 +648,19 @@ function nearBottom() {
   return conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 120
 }
 
+// 把可滚动容器贴到底部；已经在底部时跳过赋值，避免触发多余 scroll 事件与重排
+function scrollOutputToBottom(node) {
+  if (!node || !node.clientHeight) return
+  const target = Math.max(0, node.scrollHeight - node.clientHeight)
+  if (Math.abs(node.scrollTop - target) <= 1) return
+  node.scrollTop = target
+}
+
 function maybeScroll(force = false) {
-  if (force || autoFollow.on) conversation.scrollTop = conversation.scrollHeight
+  if (!force && !autoFollow.on) return
+  const target = Math.max(0, conversation.scrollHeight - conversation.clientHeight)
+  if (Math.abs(conversation.scrollTop - target) <= 1) return
+  conversation.scrollTop = target
 }
 
 // 滚动时同步跟随状态：回到底部附近恢复跟随，向上离开底部则暂停
@@ -635,9 +733,14 @@ function updateActiveTurnMark() {
   // 更新刻度高亮与无障碍状态
   marks.forEach((mark, i) => {
     const isActive = i === active
-    mark.btn?.classList.toggle('active', isActive)
-    if (isActive) mark.btn?.setAttribute('aria-current', 'true')
-    else mark.btn?.removeAttribute('aria-current')
+    setClassFlag(mark.btn, 'active', isActive)
+    if (isActive) {
+      if (mark.btn && mark.btn.getAttribute('aria-current') !== 'true') {
+        mark.btn.setAttribute('aria-current', 'true')
+      }
+    } else if (mark.btn?.hasAttribute('aria-current')) {
+      mark.btn.removeAttribute('aria-current')
+    }
   })
 
   // 轮次过多导致轨道溢出时，把当前刻度滚入轨道可视区
@@ -647,7 +750,8 @@ function updateActiveTurnMark() {
     (btn.offsetTop < turnRail.scrollTop ||
       btn.offsetTop + btn.offsetHeight > turnRail.scrollTop + turnRail.clientHeight)
   ) {
-    turnRail.scrollTop = btn.offsetTop - turnRail.clientHeight / 2
+    const nextScrollTop = Math.max(0, btn.offsetTop - turnRail.clientHeight / 2)
+    if (Math.abs(turnRail.scrollTop - nextScrollTop) > 1) turnRail.scrollTop = nextScrollTop
   }
 }
 
@@ -683,7 +787,9 @@ function refreshTurnRail() {
   if (unchanged) {
     state.turnMarks.forEach((mark, i) => {
       const label = `跳转到第 ${i + 1} 轮：${truncatePreview(getTurnPreview(mark.el))}`
-      mark.btn?.setAttribute('aria-label', label)
+      if (mark.btn && mark.btn.getAttribute('aria-label') !== label) {
+        mark.btn.setAttribute('aria-label', label)
+      }
     })
     updateActiveTurnMark()
     return
@@ -694,7 +800,8 @@ function refreshTurnRail() {
   state.activeTurnMark = -1
   turnRail.innerHTML = ''
   hideTurnTip()
-  turnRail.hidden = userEls.length < 2
+  const hideRail = userEls.length < 2
+  if (turnRail.hidden !== hideRail) turnRail.hidden = hideRail
   if (turnRail.hidden) {
     return
   }
@@ -734,7 +841,6 @@ async function request(method, params) {
 
 // ---------- 欢迎屏 ----------
 function renderWelcome() {
-  clearPendingIndicator()
   conversation.innerHTML = `
     <div class="welcome">
       <div class="ascii">╭──────────────────────────────╮
@@ -753,8 +859,6 @@ function renderWelcome() {
     </div>
   `
   refreshTurnRail()
-  // 运行中的会话没有历史条目时，欢迎屏下方仍保留等待反馈提示
-  if (state.turnActive) syncPendingIndicator()
 }
 
 // ---------- item 渲染 ----------
@@ -764,9 +868,9 @@ function findItemEntry(item) {
   return state.items.get(item.id) || (item.clientId ? state.items.get(item.clientId) : null)
 }
 
-function renderItem(item) {
-  // 思考过程不在对话流中展示，直接忽略 reasoning 条目及其后续增量
-  if (item.type === 'reasoning') return null
+function renderItem(item, { scroll = true, syncChanges = true } = {}) {
+  // 白名单之外的条目（reasoning、协议新增类型等）不创建任何 DOM，也不进入 state.items
+  if (!item || !SUPPORTED_ITEM_TYPES.has(item.type)) return null
   if (findItemEntry(item)) return updateItem(item)
   const entry = { item, turnId: null, el: null, text: '', parts: [], output: '', raf: 0 }
   state.items.set(item.id, entry)
@@ -779,8 +883,8 @@ function renderItem(item) {
       entry.el = renderAgentItem(item)
       break
     case 'commandExecution':
-      // 只保留运行中与失败/被拒绝的命令卡片；成功完成的命令不占用对话流
-      entry.el = isSuccessfulCommand(item) ? null : renderCommandItem(item)
+      // 命令卡片从运行中到结束始终保留、原地更新状态，避免卡片出现后又消失把下方内容顶动
+      entry.el = renderCommandItem(item)
       break
     case 'fileChange':
       entry.el = renderFileChangeItem(item)
@@ -798,20 +902,18 @@ function renderItem(item) {
       entry.el = el(`<div class="msg-system">上下文已压缩（compaction）</div>`)
       break
     default:
-      entry.el = el(`<div class="msg-system">事件：${escapeHtml(item.type)}</div>`)
+      entry.el = null
   }
 
   if (entry.el) {
-    // 新条目出现后延迟判断是否收起“正在思考”占位：
-    // 秒回成功的小命令会瞬间 started → completed 并被移除，立即收起再恢复会让占位闪一下
-    if (item.type !== 'userMessage') schedulePendingIndicatorSync()
     // 命令执行与文件变更卡片放进同一个网格容器，从左到右排列并自动换行
     if (item.type === 'commandExecution' || item.type === 'fileChange') appendToToolGrid(entry.el)
     else conversation.appendChild(entry.el)
-    maybeScroll()
+    if (scroll) maybeScroll()
   }
   // 文件变更条目会改变当前会话的变更汇总，实时与历史回放都同步到右侧栏
-  if (item.type === 'fileChange') renderFileChanges()
+  // 批量回放历史时由调用方在全部条目渲染完后统一刷新，避免逐条重绘右侧栏
+  if (item.type === 'fileChange' && syncChanges) renderFileChanges()
   return entry
 }
 
@@ -840,6 +942,10 @@ function renderUserItem(item) {
  * image 项（本页粘贴）用 data URL 直接展示；localImage 项（终端 TUI 粘贴）浏览器读不到本机文件，只展示路径。
  */
 function fillUserMessage(node, content) {
+  // 内容未变化时跳过重建，避免 item/completed 重复触发气泡闪动
+  const signature = userContentSignature(content)
+  if (node._userContentSignature === signature) return
+  node._userContentSignature = signature
   // 清空后重建，供 updateItem 在 item/completed 携带完整内容时复用
   node.innerHTML = ''
 
@@ -874,6 +980,22 @@ function fillUserMessage(node, content) {
   if (imagesEl.children.length) node.appendChild(imagesEl)
 }
 
+// 生成用户消息内容指纹：图片只取 URL 长度与首尾片段，避免反复拼接超长 data URL
+function userContentSignature(content) {
+  return (content || [])
+    .map((part) => {
+      if (!part) return ''
+      if (part.type === 'text') return `text:${part.text ?? ''}`
+      if (part.type === 'image') {
+        const url = part.url || ''
+        return `image:${url.length}:${url.slice(0, 32)}:${url.slice(-32)}`
+      }
+      if (part.type === 'localImage') return `localImage:${part.path ?? ''}`
+      return `${part.type || 'unknown'}:${part.text ?? part.path ?? ''}`
+    })
+    .join('\u0000')
+}
+
 function renderAgentItem(item) {
   const node = el(`
     <div class="msg-final">
@@ -883,28 +1005,9 @@ function renderAgentItem(item) {
   const entry = state.items.get(item.id)
   entry.text = item.text || ''
   entry.md = node.querySelector('.markdown')
-  // 历史回放时不显示流式光标
-  if (state.turnActive) entry.md.classList.add('streaming')
+  // 流式光标统一由 markActiveTurnStreaming 根据当前 turnId 和完成状态挂载
   scheduleMarkdown(entry)
   return node
-}
-
-// 命令是否已成功结束：成功完成的命令不在对话流中保留卡片
-function isSuccessfulCommand(item) {
-  return item.type === 'commandExecution' && item.status === 'completed' && (item.exitCode ?? 0) === 0
-}
-
-// 从对话流移除命令卡片，同时清掉空网格，避免留下空白间距
-function removeCommandCard(entry) {
-  if (!entry.el) return
-  const grid = entry.el.parentElement
-  entry.el.remove()
-  entry.el = null
-  entry.nameEl = null
-  entry.outputEl = null
-  entry.outputNode = null
-  dirtyOutput.delete(entry)
-  if (grid?.classList.contains('tool-grid') && !grid.children.length) grid.remove()
 }
 
 function renderCommandItem(item) {
@@ -925,7 +1028,9 @@ function renderCommandItem(item) {
   entry.outputEl = node.querySelector('.tool-output')
   entry.output = item.aggregatedOutput || ''
   initOutputNode(entry)
-  node.querySelector('.tool-head').addEventListener('click', () => node.classList.toggle('open'))
+  node.querySelector('.tool-head').addEventListener('click', () => {
+    if (node.classList.toggle('open')) scrollOutputToBottom(entry.outputEl)
+  })
   updateCommandStatus(entry)
   return node
 }
@@ -942,12 +1047,35 @@ function renderFileChangeItem(item) {
       <pre class="tool-output"></pre>
     </div>`)
   const entry = state.items.get(item.id)
+  entry.el = node
   entry.fileList = node.querySelector('.file-list')
   entry.outputEl = node.querySelector('.tool-output')
   entry.output = ''
   initOutputNode(entry)
-  node.querySelector('.tool-head').addEventListener('click', () => node.classList.toggle('open'))
+  node.querySelector('.tool-head').addEventListener('click', () => {
+    if (node.classList.toggle('open')) scrollOutputToBottom(entry.outputEl)
+  })
+  // 文件行用事件委托绑定一次；列表结构不变时只更新节点，点击时始终读取最新 changes
+  entry.fileList.addEventListener('click', (e) => {
+    const row = e.target.closest('.file-row')
+    if (!row || !entry.fileList.contains(row)) return
+    const path = row.dataset.path
+    const diffEl = row.nextElementSibling
+    const isOpen = row.classList.contains('open')
+    row.classList.toggle('open', !isOpen)
+    if (diffEl) diffEl.classList.toggle('open', !isOpen)
+    if (isOpen) {
+      entry.expanded.delete(path)
+      return
+    }
+    entry.expanded.add(path)
+    const changes = entry.item.changes || []
+    const index = Number(row.dataset.index)
+    const change = changes[index]?.path === path ? changes[index] : changes.find((item) => item.path === path)
+    if (diffEl && change) renderDiffInto(diffEl, change.diff)
+  })
   renderFileList(entry)
+  updateFileStatus(entry)
   return node
 }
 
@@ -962,10 +1090,14 @@ function renderMcpItem(item) {
       <pre class="tool-output"></pre>
     </div>`)
   const entry = state.items.get(item.id)
+  entry.el = node
   node.querySelector('.tool-name').textContent = `${item.server} · ${item.tool}`
   entry.outputEl = node.querySelector('.tool-output')
   entry.output = item.result?.content?.map((c) => c.text ?? '').join('\n') ?? ''
   initOutputNode(entry)
+  node.querySelector('.tool-head').addEventListener('click', () => {
+    if (node.classList.toggle('open')) scrollOutputToBottom(entry.outputEl)
+  })
   updateMcpStatus(entry)
   return node
 }
@@ -990,13 +1122,15 @@ const STREAM_PLAIN_TEXT_LIMIT = 60_000
 const MAX_MARKDOWN_CHARS = 200_000
 const MAX_RENDERED_OUTPUT = 200_000
 const FRAME_BUDGET_MS = 10
-
 const dirtyMarkdown = new Set()
 const dirtyOutput = new Set()
 const dirtyFileLists = new Set()
 let fileChangesDirty = false
+let changesListSignature = null
 let flushRaf = 0
 let scrollAfterFlush = false
+// 待追加的本轮结束分割线：turn/completed 时先记下，等本帧 UI 刷新和滚动完成后再插入
+let pendingDividerTurnId = null
 
 function scheduleFlush() {
   if (flushRaf) return
@@ -1005,6 +1139,7 @@ function scheduleFlush() {
 
 // 切换会话时丢弃上一会话尚未刷新的流式任务，避免继续渲染已脱离文档的旧节点
 function resetPendingRender() {
+  pendingDividerTurnId = null
   dirtyMarkdown.clear()
   dirtyOutput.clear()
   dirtyFileLists.clear()
@@ -1042,13 +1177,15 @@ function restoreOutput(entry, output, omitted) {
     entry.outputNode = document.createTextNode('')
     entry.outputEl.replaceChildren(entry.outputNode)
   }
-  entry.outputNode.data = formatOutput(entry.output, entry.outputOmitted)
-  entry.outputEl.scrollTop = entry.outputEl.scrollHeight
+  const next = formatOutput(entry.output, entry.outputOmitted)
+  if (entry.outputNode.data !== next) entry.outputNode.data = next
+  scrollOutputToBottom(entry.outputEl)
 }
 
 function setOutput(entry, text) {
   const full = text || ''
   const omitted = Math.max(0, full.length - MAX_RENDERED_OUTPUT)
+  dirtyOutput.delete(entry)
   restoreOutput(entry, omitted ? full.slice(-MAX_RENDERED_OUTPUT) : full, omitted)
 }
 
@@ -1064,21 +1201,19 @@ function flushUi() {
   for (const entry of dirtyOutput) {
     dirtyOutput.delete(entry)
     if (!entry.outputEl || !entry.outputNode) continue
-    // 命令执行保持小卡片形态，输出只在用户点击展开时显示
-    if (entry.item?.type !== 'commandExecution') entry.el?.classList.add('open')
-    if (entry.pendingOutput) {
-      const next = entry.output + entry.pendingOutput
-      if (next.length > MAX_RENDERED_OUTPUT) {
-        const overflow = next.length - MAX_RENDERED_OUTPUT
-        entry.outputOmitted = (entry.outputOmitted || 0) + overflow
-        entry.output = next.slice(-MAX_RENDERED_OUTPUT)
-        entry.outputNode.data = formatOutput(entry.output, entry.outputOmitted)
-      } else {
-        entry.output = next
-        entry.outputNode.appendData(entry.pendingOutput)
-      }
-      entry.pendingOutput = ''
+    // 所有工具卡片的展开都由用户点击控制，输出到达时不再自动展开，避免高度突然变化
+    if (!entry.pendingOutput) continue
+    const next = entry.output + entry.pendingOutput
+    if (next.length > MAX_RENDERED_OUTPUT) {
+      const overflow = next.length - MAX_RENDERED_OUTPUT
+      entry.outputOmitted = (entry.outputOmitted || 0) + overflow
+      entry.output = next.slice(-MAX_RENDERED_OUTPUT)
+      entry.outputNode.data = formatOutput(entry.output, entry.outputOmitted)
+    } else {
+      entry.output = next
+      entry.outputNode.appendData(entry.pendingOutput)
     }
+    entry.pendingOutput = ''
     scrolledOutputs.push(entry)
     changed = true
   }
@@ -1087,7 +1222,7 @@ function flushUi() {
   const now = performance.now()
   let renderedMarkdown = 0
   for (const entry of dirtyMarkdown) {
-    if (!entry.md) {
+    if (!entry.md || !entry.md.isConnected) {
       dirtyMarkdown.delete(entry)
       continue
     }
@@ -1099,21 +1234,44 @@ function flushUi() {
     entry.markdownImmediate = false
     entry.lastMarkdownAt = now
     dirtyMarkdown.delete(entry)
-    if (entry.text.length > MAX_MARKDOWN_CHARS || (streaming && entry.text.length > STREAM_PLAIN_TEXT_LIMIT)) {
-      // 超长内容降级为纯文本，至少保证界面还能滚动、点击和输入
-      entry.md.textContent = entry.text
-    } else {
-      entry.md.innerHTML = renderMarkdown(entry.text, { highlight: !streaming })
+    // 文本与流式状态都没变时不重复解析；即使输入变了，最终 HTML 相同也不重写 DOM
+    if (entry.lastMarkdownText === entry.text && entry.lastMarkdownStreaming === streaming) {
+      renderedMarkdown++
+      continue
     }
+    const plain =
+      entry.text.length > MAX_MARKDOWN_CHARS || (streaming && entry.text.length > STREAM_PLAIN_TEXT_LIMIT)
+    if (plain) {
+      // 超长内容降级为纯文本，至少保证界面还能滚动、点击和输入
+      if (entry.lastMarkdownPlain !== entry.text) {
+        entry.md.textContent = entry.text
+        entry.lastMarkdownPlain = entry.text
+        entry.lastMarkdownOutput = null
+        changed = true
+      }
+    } else {
+      const nextHtml = renderMarkdown(entry.text, { highlight: !streaming, streaming })
+      if (entry.lastMarkdownOutput !== nextHtml) {
+        // 增量同步 Markdown 节点：文本只变长时原地更新文本节点，避免整块重建造成滚动和排版跳动
+        syncHtmlInto(entry.md, nextHtml)
+        entry.lastMarkdownOutput = nextHtml
+        entry.lastMarkdownPlain = null
+        changed = true
+      }
+    }
+    entry.lastMarkdownText = entry.text
+    entry.lastMarkdownStreaming = streaming
     renderedMarkdown++
-    changed = true
   }
 
   // 3. 文件变更：patchUpdated 高频到达时每帧只重绘一次，且只渲染已展开的 diff
   if (dirtyFileLists.size) {
-    for (const entry of dirtyFileLists) renderFileList(entry)
+    let fileListChanged = false
+    for (const entry of dirtyFileLists) {
+      if (renderFileList(entry)) fileListChanged = true
+    }
     dirtyFileLists.clear()
-    changed = true
+    if (fileListChanged) changed = true
   }
   if (fileChangesDirty) {
     fileChangesDirty = false
@@ -1122,12 +1280,15 @@ function flushUi() {
 
   // 4. 所有 DOM 写入完成后再统一滚动，避免每个 delta 都强制同步布局
   for (const entry of scrolledOutputs) {
-    entry.outputEl.scrollTop = entry.outputEl.scrollHeight
+    scrollOutputToBottom(entry.outputEl)
   }
   if (changed) maybeScroll()
 
   if (dirtyOutput.size || dirtyMarkdown.size || dirtyFileLists.size || fileChangesDirty) {
     scheduleFlush()
+  } else {
+    // 分割线不参与滚动：此时内容已贴底，插入后让它在视口下方，避免整段回答被顶起
+    flushPendingTurnDivider()
   }
 }
 
@@ -1153,22 +1314,33 @@ function appendDelta(entry, delta, { markdown = false } = {}) {
 function appendOutput(entry, delta) {
   if (!entry?.outputEl) return
   entry.pendingOutput += delta
-  // 有实时输出时自动展开卡片，模拟终端里可见的执行过程
+  // 有实时输出时只追加文本，展开与否由用户点击卡片头部决定
   dirtyOutput.add(entry)
   scheduleFlush()
 }
 
-function updateItem(item, turnId = null) {
+function updateItem(item, turnId = null, { completed = false } = {}) {
+  if (!item || !SUPPORTED_ITEM_TYPES.has(item.type)) return null
   const entry = findItemEntry(item)
   if (!entry) {
     const created = renderItem(item)
-    if (created && turnId) created.turnId = turnId
+    if (created) {
+      if (turnId) created.turnId = turnId
+      if (state.turnActive && !state.turnId && turnId) state.turnId = turnId
+      if (completed) {
+        created.completed = true
+        if (item.type === 'agentMessage') setEntryStreaming(created, false)
+      }
+      if (state.turnActive) markActiveTurnStreaming()
+    }
     // 首次由 updateItem 补渲染的用户消息（如 turn/completed 才带回完整 items）也要补上书签刻度
     if (item.type === 'userMessage') refreshTurnRail()
     return created
   }
   entry.item = item
   if (turnId) entry.turnId = turnId
+  if (state.turnActive && !state.turnId && turnId) state.turnId = turnId
+  if (completed) entry.completed = true
 
   switch (item.type) {
     case 'userMessage':
@@ -1177,17 +1349,22 @@ function updateItem(item, turnId = null) {
       // 内容变化后刷新书签预览文案（若该消息由 updateItem 首次渲染，也会在这里补上刻度）
       refreshTurnRail()
       break
-    case 'agentMessage':
+    case 'agentMessage': {
       entry.text = item.text || entry.text
-      entry.md?.classList.remove('streaming')
-      scheduleMarkdown(entry, true)
-      break
-    case 'commandExecution':
-      // 运行中的卡片在命令成功完成后移除；失败/被拒绝的卡片保留供展开查看输出
-      if (isSuccessfulCommand(item)) {
-        removeCommandCard(entry)
-        break
+      // commentary / final 阶段可能随完成事件变化，只同步标签文案，不重建回答节点
+      const labelEl = entry.el?.querySelector('.final-label')
+      if (labelEl) {
+        const label = item.phase === 'commentary' ? 'commentary' : 'final'
+        if (labelEl.textContent !== label) labelEl.textContent = label
       }
+      // 只有真正完成时才收起光标，重复的 item/started 不应把运行中的光标闪掉
+      if (completed) setEntryStreaming(entry, false)
+      scheduleMarkdown(entry, true)
+      if (state.turnActive) markActiveTurnStreaming()
+      break
+    }
+    case 'commandExecution':
+      // 命令卡片始终保留，成功/失败都只原地更新状态与输出，不删除节点造成高度回缩
       if (item.aggregatedOutput) setOutput(entry, item.aggregatedOutput)
       else if (entry.pendingOutput) {
         dirtyOutput.add(entry)
@@ -1199,6 +1376,8 @@ function updateItem(item, turnId = null) {
       renderFileList(entry)
       updateFileStatus(entry)
       renderFileChanges()
+      // 文件落盘后重新读取 git 状态，新增文件可能还未进入未提交列表
+      scheduleGitRefresh()
       break
     case 'mcpToolCall':
       updateMcpStatus(entry)
@@ -1208,17 +1387,19 @@ function updateItem(item, turnId = null) {
       scheduleMarkdown(entry, true)
       break
   }
-
-  // 条目完成或状态变化后，若本轮仍在运行且没有可见活动，稍后重新显示等待占位（延迟避免步骤切换时闪烁）
-  if (state.turnActive && item.type !== 'userMessage') schedulePendingIndicatorSync()
 }
 
 // ---------- 状态展示 ----------
 function setToolStatus(entry, cls, text) {
   const statusEl = entry.el?.querySelector('.tool-status')
   if (!statusEl) return
-  statusEl.className = `tool-status ${cls}`
-  statusEl.innerHTML = text
+  const signature = `${cls}\u0000${text}`
+  if (statusEl._statusSignature === signature) return
+  statusEl._statusSignature = signature
+  const nextClass = `tool-status ${cls}`
+  if (statusEl.className !== nextClass) statusEl.className = nextClass
+  // 文本未变时不重写 innerHTML，避免里面的 spinner 动画每次从头播放
+  if (statusEl.innerHTML !== text) statusEl.innerHTML = text
 }
 
 function updateCommandStatus(entry) {
@@ -1242,9 +1423,11 @@ function updateCommandName(entry) {
   const nameEl = entry.nameEl
   if (!nameEl) return
   if (entry.item.status === 'inProgress') {
+    // 已经显示运行动画时不重建节点，避免动画每次更新都从头开始
+    if (nameEl.querySelector('.cmd-activity')) return
     nameEl.innerHTML =
       '<span class="cmd-activity" role="status" aria-label="命令运行中"><i></i><i></i><i></i><span class="cmd-activity-text">正在运行</span></span>'
-  } else {
+  } else if (nameEl.textContent !== '命令执行') {
     nameEl.textContent = '命令执行'
   }
 }
@@ -1270,54 +1453,120 @@ function updateMcpStatus(entry) {
   setToolStatus(entry, cls, text)
 }
 
-function renderFileList(entry) {
-  if (!entry.fileList) return
-  // 记录每个文件行的展开状态，patchUpdated 重建列表后仍能保留已展开的文件
-  if (!entry.expanded) entry.expanded = new Set()
-  const changes = entry.item.changes || []
-  entry.fileList.innerHTML = changes
-    .map((change, index) => {
-      const kind = change.kind?.type ?? 'update'
-      const label = { add: 'A', delete: 'D', update: 'M' }[kind] || 'M'
-      const open = entry.expanded.has(change.path) ? ' open' : ''
-      return `
-        <div class="file-row${open}" data-path="${escapeHtml(change.path)}" data-index="${index}">
-          <span class="file-kind ${label.toLowerCase()}">${label}</span>
-          <span class="file-path">${escapeHtml(change.path)}</span>
-          <span class="file-chevron">▸</span>
-        </div>
-        <div class="file-diff${open}" data-index="${index}"></div>`
-    })
-    .join('')
-  // 点击文件行展开/收起该文件的 diff
-  entry.fileList.querySelectorAll('.file-row').forEach((row) => {
-    row.addEventListener('click', () => {
-      const path = row.getAttribute('data-path')
-      const index = Number(row.dataset.index)
-      const diffEl = row.nextElementSibling
-      const isOpen = row.classList.contains('open')
-      row.classList.toggle('open', !isOpen)
-      if (diffEl) diffEl.classList.toggle('open', !isOpen)
-      if (isOpen) entry.expanded.delete(path)
-      else {
-        entry.expanded.add(path)
-        // diff 默认不渲染，首次展开时再生成行高亮
-        if (diffEl) renderDiffInto(diffEl, changes[index]?.diff)
-      }
-    })
-  })
-  // 只填充已展开文件的 diff，收起的文件保持空节点，避免大 diff 白白占用主线程
-  entry.fileList.querySelectorAll('.file-diff').forEach((diffEl, i) => {
-    if (entry.expanded.has(changes[i]?.path)) renderDiffInto(diffEl, changes[i]?.diff)
+// 生成文件列表的结构指纹：只有文件顺序或类型变化时才重建节点，diff 增量只更新已展开项
+function fileStructureSignature(changes) {
+  return (changes || [])
+    .map((change) => `${change.kind?.type ?? change.kind ?? 'update'}\u0000${change.path ?? ''}`)
+    .join('\u0001')
+}
+
+// 复用已存在的 .file-row / .file-diff，只同步展开状态、索引和已展开的 diff
+function syncFileRows(container, changes, expanded) {
+  let changed = false
+  for (let index = 0; index < changes.length; index++) {
+    const change = changes[index]
+    const row = container.children[index * 2]
+    const diffEl = container.children[index * 2 + 1]
+    if (!row || !diffEl) continue
+    const shouldOpen = expanded.has(change.path)
+    if (row.classList.contains('open') !== shouldOpen) {
+      setClassFlag(row, 'open', shouldOpen)
+      changed = true
+    }
+    if (diffEl.classList.contains('open') !== shouldOpen) {
+      setClassFlag(diffEl, 'open', shouldOpen)
+      changed = true
+    }
+    const indexText = String(index)
+    if (row.dataset.index !== indexText) {
+      row.dataset.index = indexText
+      changed = true
+    }
+    if (diffEl.dataset.index !== indexText) {
+      diffEl.dataset.index = indexText
+      changed = true
+    }
+    if (shouldOpen && renderDiffInto(diffEl, change.diff)) changed = true
+  }
+  return changed
+}
+
+// 文件列表结构同步可能复用旧的 .file-diff 节点，必须清掉 diff 指纹，避免展开项仍沿用旧内容
+function resetDiffTextCache(container) {
+  container.querySelectorAll('.file-diff').forEach((node) => {
+    node._diffText = null
   })
 }
 
+function renderFileList(entry) {
+  if (!entry.fileList) return false
+  // 记录每个文件行的展开状态，patchUpdated 重建列表后仍能保留已展开的文件
+  if (!entry.expanded) entry.expanded = new Set()
+  const changes = entry.item.changes || []
+  const signature = fileStructureSignature(changes)
+  let changed = false
+  const needsRebuild =
+    entry.fileListSignature !== signature || entry.fileList.children.length !== changes.length * 2
+  if (needsRebuild) {
+    const html = changes
+      .map((change, index) => {
+        const kind = change.kind?.type ?? 'update'
+        const label = { add: 'A', delete: 'D', update: 'M' }[kind] || 'M'
+        const open = entry.expanded.has(change.path) ? ' open' : ''
+        return `
+          <div class="file-row${open}" data-path="${escapeHtml(change.path)}" data-index="${index}">
+            <span class="file-kind ${label.toLowerCase()}">${label}</span>
+            <span class="file-path">${escapeHtml(change.path)}</span>
+            <span class="file-chevron">▸</span>
+          </div>
+          <div class="file-diff${open}" data-index="${index}"></div>`
+      })
+      .join('')
+    syncHtmlInto(entry.fileList, html)
+    resetDiffTextCache(entry.fileList)
+    entry.fileListSignature = signature
+    changed = true
+  }
+  // 只填充已展开文件的 diff，收起的文件保持空节点，避免大 diff 白白占用主线程
+  if (syncFileRows(entry.fileList, changes, entry.expanded)) changed = true
+  return changed
+}
+
+// 把 fileChange 返回的路径统一为绝对路径，兼容绝对路径与相对 cwd 的写法
+function toAbsolutePath(path) {
+  if (!path) return ''
+  const raw = path.startsWith('/') ? path : `${state.cwd || ''}/${path}`
+  const parts = []
+  for (const part of raw.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return `/${parts.join('/')}`
+}
+
+// 当前会话工作目录的未提交文件集合；null 表示无法判断（非 git 仓库或状态尚未返回）
+function currentUncommittedFiles() {
+  const cwd = state.cwd
+  if (!cwd || !Object.hasOwn(state.gitUncommitted, cwd)) return null
+  return state.gitUncommitted[cwd]
+}
+
+// 比较两个未提交文件集合是否一致（任一为 null 时只认同为 null）
+function sameFileSet(a, b) {
+  if (a === b) return true
+  if (!a || !b || a.size !== b.size) return false
+  for (const file of a) if (!b.has(file)) return false
+  return true
+}
+
 /**
- * 汇总当前会话里所有 fileChange 条目的文件变更。
+ * 汇总当前会话里所有 fileChange 条目的文件变更，只保留尚未提交的文件。
  * 同一路径多次修改时以最后一次的 kind/diff 为准，按首次出现顺序展示。
  * 返回 [{ path, kind, diff }]，供右侧「本次文件变更」侧栏渲染。
  */
 function collectSessionFileChanges() {
+  const uncommitted = currentUncommittedFiles()
   const byPath = new Map()
   // 遍历已渲染条目，历史回放与实时增量共用同一份数据源
   for (const entry of state.items.values()) {
@@ -1325,6 +1574,8 @@ function collectSessionFileChanges() {
     if (item?.type !== 'fileChange') continue
     for (const change of item.changes || []) {
       if (!change?.path) continue
+      // 只保留尚未提交的文件；非 git 仓库无法判断提交状态时保留全部
+      if (uncommitted && !uncommitted.has(toAbsolutePath(change.path))) continue
       byPath.set(change.path, {
         path: change.path,
         kind: change.kind?.type ?? 'update',
@@ -1341,45 +1592,64 @@ function collectSessionFileChanges() {
  */
 function renderFileChanges() {
   const changes = collectSessionFileChanges()
-  // 侧栏数量与标题栏 icon 提示同步，收起时也能看到本次变更了多少文件
-  changesCount.textContent = String(changes.length)
-  btnToggleChanges.title = `本次文件变更（${changes.length}）`
-  btnToggleChanges.setAttribute('aria-label', `文件变更，共 ${changes.length} 个文件`)
-
-  // 空状态：没有文件变更时给出可执行提示
-  if (!changes.length) {
-    changesList.innerHTML = '<div class="favorite-empty">本次会话暂无文件变更</div>'
-    return
+  // 侧栏数量与标题栏 icon 提示同步，收起时也能看到还有多少未提交文件
+  const countText = String(changes.length)
+  if (changesCount.textContent !== countText) changesCount.textContent = countText
+  const title = `未提交文件变更（${changes.length}）`
+  if (btnToggleChanges.title !== title) btnToggleChanges.title = title
+  const ariaLabel = `文件变更，共 ${changes.length} 个未提交文件`
+  if (btnToggleChanges.getAttribute('aria-label') !== ariaLabel) {
+    btnToggleChanges.setAttribute('aria-label', ariaLabel)
   }
 
-  // 每个文件一行，用 expandedChanges 保留用户已展开的 diff
-  changesList.innerHTML = changes
-    .map((change, index) => {
-      const label = { add: 'A', delete: 'D', update: 'M' }[change.kind] || 'M'
-      const open = state.expandedChanges.has(change.path) ? ' open' : ''
-      return `
-        <div class="file-row${open}" data-change-path="${escapeHtml(change.path)}" data-index="${index}">
-          <span class="file-kind ${label.toLowerCase()}">${label}</span>
-          <span class="file-path" title="${escapeHtml(change.path)}">${escapeHtml(change.path)}</span>
-          <span class="file-chevron">▸</span>
-        </div>
-        <div class="file-diff${open}" data-index="${index}"></div>`
-    })
-    .join('')
+  // 空状态：没有未提交文件变更时给出可执行提示
+  if (!changes.length) {
+    if (changesListSignature === 'empty' && changesList.children.length === 1) return false
+    syncHtmlKeepingScroll(changesList, '<div class="favorite-empty">暂无未提交的文件变更</div>')
+    changesListSignature = 'empty'
+    return true
+  }
 
+  const signature = fileStructureSignature(changes)
+  let changed = false
+  const needsRebuild =
+    changesListSignature !== signature || changesList.children.length !== changes.length * 2
+  if (needsRebuild) {
+    // 每个文件一行，用 expandedChanges 保留用户已展开的 diff
+    const html = changes
+      .map((change, index) => {
+        const label = { add: 'A', delete: 'D', update: 'M' }[change.kind] || 'M'
+        const open = state.expandedChanges.has(change.path) ? ' open' : ''
+        return `
+          <div class="file-row${open}" data-change-path="${escapeHtml(change.path)}" data-index="${index}">
+            <span class="file-kind ${label.toLowerCase()}">${label}</span>
+            <span class="file-path" title="${escapeHtml(change.path)}">${escapeHtml(change.path)}</span>
+            <span class="file-chevron">▸</span>
+          </div>
+          <div class="file-diff${open}" data-index="${index}"></div>`
+      })
+      .join('')
+    syncHtmlKeepingScroll(changesList, html)
+    resetDiffTextCache(changesList)
+    changesListSignature = signature
+    changed = true
+  }
   // 只渲染已展开文件的 diff；收起项等用户点击展开时再按需渲染
-  changesList.querySelectorAll('.file-diff').forEach((diffEl, i) => {
-    if (state.expandedChanges.has(changes[i]?.path)) renderDiffInto(diffEl, changes[i]?.diff)
-  })
+  if (syncFileRows(changesList, changes, state.expandedChanges)) changed = true
+  return changed
 }
 
 // 把 unified diff 文本渲染成带高亮的行（+ 新增 / - 删除 / @@ 块头）
 function renderDiffInto(el, diff) {
-  if (!diff) {
-    el.innerHTML = '<div class="dl dim">（diff 尚未到达）</div>'
-    return
+  if (!el) return false
+  const text = diff || ''
+  if (el._diffText === text) return false
+  el._diffText = text
+  if (!text) {
+    syncHtmlKeepingScroll(el, '<div class="dl dim">（diff 尚未到达）</div>')
+    return true
   }
-  el.innerHTML = diff
+  const html = text
     .replace(/\n+$/, '')
     .split('\n')
     .map((line) => {
@@ -1391,6 +1661,8 @@ function renderDiffInto(el, diff) {
       return `<div class="dl ${cls}">${escapeHtml(line || ' ')}</div>`
     })
     .join('')
+  syncHtmlKeepingScroll(el, html)
+  return true
 }
 
 // ---------- 会话缓存 ----------
@@ -1428,6 +1700,7 @@ function snapshotCurrentThread() {
       outputOmitted: entry.outputOmitted || 0,
       pendingOutput: entry.pendingOutput || '',
       expanded: new Set(entry.expanded || []),
+      completed: Boolean(entry.completed),
     })
   }
   session.items = items
@@ -1469,6 +1742,7 @@ function createCachedItem(item, turnId = null) {
     outputOmitted: 0,
     pendingOutput: '',
     expanded: new Set(),
+    completed: false,
   }
   if (item.type === 'commandExecution' && item.aggregatedOutput) {
     setCachedOutput(cached, item.aggregatedOutput)
@@ -1500,8 +1774,9 @@ function findCachedItem(session, item) {
 }
 
 function cacheItemStarted(threadId, turnId, item) {
+  if (!item || !SUPPORTED_ITEM_TYPES.has(item.type)) return
   const session = getCachedThreadSession(threadId)
-  if (!session || !item) return
+  if (!session) return
   const existing = findCachedItem(session, item)
   if (existing) {
     if (turnId) existing.turnId = turnId
@@ -1512,14 +1787,18 @@ function cacheItemStarted(threadId, turnId, item) {
 }
 
 function cacheItemCompleted(threadId, turnId, item) {
+  if (!item || !SUPPORTED_ITEM_TYPES.has(item.type)) return
   const session = getCachedThreadSession(threadId)
-  if (!session || !item) return
+  if (!session) return
   const existing = findCachedItem(session, item)
   if (!existing) {
-    session.items.set(item.id, createCachedItem(item, turnId))
+    const cached = createCachedItem(item, turnId)
+    cached.completed = true
+    session.items.set(item.id, cached)
     return
   }
   if (turnId) existing.turnId = turnId
+  existing.completed = true
   updateCachedItem(existing, item)
 }
 
@@ -1576,15 +1855,18 @@ function cacheThreadStatus(threadId, status) {
 
 // 从缓存条目重建一条消息：先把流式文本同步给渲染函数，再补回输出与展开状态
 function renderCachedItem(cached) {
-  if (!cached?.item) return null
+  if (!cached?.item || !SUPPORTED_ITEM_TYPES.has(cached.item.type)) return null
   // 渲染时用浅拷贝，避免把流式文本回写到共享的缓存对象上
   const item = { ...cached.item }
   if (item.type === 'agentMessage' || item.type === 'plan') {
     item.text = cached.text || item.text || ''
   }
-  const entry = renderItem(item)
+  // 批量回放期间不逐条滚动和刷新文件变更栏，由调用方统一处理
+  const entry = renderItem(item, { scroll: false, syncChanges: false })
   if (!entry) return null
   entry.turnId = cached.turnId || null
+  entry.completed = Boolean(cached.completed)
+  if (item.type === 'agentMessage' && entry.completed) setEntryStreaming(entry, false)
   if (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall') {
     normalizeCachedOutput(cached)
     restoreOutput(entry, cached.output, cached.outputOmitted)
@@ -1598,19 +1880,23 @@ function renderCachedItem(cached) {
 
 // 按缓存顺序重建对话流，并在后台已完成的轮次末尾补回结束分割线
 function renderCachedThreadSession(session) {
-  const cachedItems = [...session.items.values()]
+  const cachedItems = [...session.items.values()].filter(
+    (cached) => cached?.item && SUPPORTED_ITEM_TYPES.has(cached.item.type),
+  )
   for (let i = 0; i < cachedItems.length; i++) {
     renderCachedItem(cachedItems[i])
     const turnId = cachedItems[i].turnId
     const nextTurnId = cachedItems[i + 1]?.turnId
     if (turnId && session.finishedTurns.has(turnId) && nextTurnId !== turnId) {
-      appendTurnDivider(turnId)
+      appendTurnDivider(turnId, { scroll: false })
     }
   }
   // 已完成但没有条目的轮次也记入去重集合，避免重复收到 turn/completed 时再补线
   for (const turnId of session.finishedTurns) {
     if (!state.finishedTurns.has(turnId)) state.finishedTurns.add(turnId)
   }
+  // 重建后统一按当前 turn 状态恢复唯一的光标归属
+  markActiveTurnStreaming()
 }
 
 // ---------- 通知分发 ----------
@@ -1620,47 +1906,47 @@ function handleNotify(method, params) {
 
   switch (method) {
     case 'item/started': {
+      const item = params.item
+      // 白名单之外的协议类型（reasoning、hookPrompt、subAgentActivity 等）不渲染、不缓存
+      if (!item || !SUPPORTED_ITEM_TYPES.has(item.type)) break
       if (isCurrent) {
+        // 通知里的 turnId 比 turn/start 响应更早到达时，先补上当前 turnId 再挂光标
+        if (state.turnActive && !state.turnId && params.turnId) state.turnId = params.turnId
         // 服务端可能延迟回推用户消息；先按 clientId 找回乐观气泡并同步 turnId，避免重复插入
-        const existing = findItemEntry(params.item)
+        const existing = findItemEntry(item)
         if (existing && params.turnId) existing.turnId = params.turnId
-        const entry = renderItem(params.item)
+        const entry = renderItem(item)
         if (entry && params.turnId) entry.turnId = params.turnId
         // 实时到达的用户消息会新增一轮，立即补一个书签刻度
-        if (params.item.type === 'userMessage') refreshTurnRail()
+        if (item.type === 'userMessage') refreshTurnRail()
+        // 新的 agent 条目或 turnId 补齐后，统一重算唯一的光标归属
+        if (state.turnActive) markActiveTurnStreaming()
       } else {
-        cacheItemStarted(threadId, params.turnId, params.item)
+        cacheItemStarted(threadId, params.turnId, item)
       }
       break
     }
     case 'item/completed':
-      if (isCurrent) updateItem(params.item, params.turnId)
+      if (isCurrent) updateItem(params.item, params.turnId, { completed: true })
       else cacheItemCompleted(threadId, params.turnId, params.item)
       break
     case 'item/agentMessage/delta':
       if (isCurrent) {
-        const entry = state.items.get(params.itemId)
-        // 已有可见流式内容时延迟收起等待占位，避免与回复光标并存
-        if (entry?.md) schedulePendingIndicatorSync()
-        appendDelta(entry, params.delta, { markdown: true })
+        appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
       } else {
         appendCachedText(threadId, params.itemId, params.delta, 'agentMessage', params.turnId)
       }
       break
     case 'item/commandExecution/outputDelta':
       if (isCurrent) {
-        const entry = state.items.get(params.itemId)
-        if (entry?.el) schedulePendingIndicatorSync()
-        appendOutput(entry, params.delta)
+        appendOutput(state.items.get(params.itemId), params.delta)
       } else {
         appendCachedOutput(threadId, params.itemId, params.delta)
       }
       break
     case 'item/fileChange/outputDelta':
       if (isCurrent) {
-        const entry = state.items.get(params.itemId)
-        if (entry?.el) schedulePendingIndicatorSync()
-        appendOutput(entry, params.delta)
+        appendOutput(state.items.get(params.itemId), params.delta)
       } else {
         appendCachedOutput(threadId, params.itemId, params.delta)
       }
@@ -1669,11 +1955,11 @@ function handleNotify(method, params) {
       if (isCurrent) {
         const entry = state.items.get(params.itemId)
         if (entry) {
-          schedulePendingIndicatorSync()
           entry.item.changes = params.changes
           dirtyFileLists.add(entry)
           fileChangesDirty = true
           scheduleFlush()
+          scheduleGitRefresh()
         }
       } else {
         cachePatchUpdated(threadId, params.itemId, params.changes)
@@ -1681,18 +1967,14 @@ function handleNotify(method, params) {
       break
     case 'item/plan/delta':
       if (isCurrent) {
-        const entry = state.items.get(params.itemId)
-        if (entry?.md) schedulePendingIndicatorSync()
-        appendDelta(entry, params.delta, { markdown: true })
+        appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
       } else {
         appendCachedText(threadId, params.itemId, params.delta, 'plan', params.turnId)
       }
       break
     case 'item/mcpToolCall/progress':
       if (isCurrent) {
-        const entry = state.items.get(params.itemId)
-        if (entry?.el) schedulePendingIndicatorSync()
-        appendOutput(entry, `${params.message}\n`)
+        appendOutput(state.items.get(params.itemId), `${params.message}\n`)
       } else {
         appendCachedOutput(threadId, params.itemId, `${params.message}\n`)
       }
@@ -1723,9 +2005,13 @@ function handleNotify(method, params) {
     case 'turn/completed':
       if (isCurrent) {
         setTurnActive(false)
-        for (const item of params.turn.items ?? []) updateItem(item, params.turn?.id)
-        // 本轮结束追加分割线，标记对话已结束并与下一轮区分
-        appendTurnDivider(params.turn?.id)
+        for (const item of params.turn.items ?? []) {
+          updateItem(item, params.turn?.id, { completed: true })
+        }
+        // 本轮结束分割线延后到本帧刷新完成后再插入，避免结束瞬间把对话流向上顶动
+        scheduleTurnDivider(params.turn?.id)
+        // 本轮可能执行过 git commit / restore，结束后刷新未提交文件列表
+        scheduleGitRefresh()
       } else {
         cacheTurnCompleted(threadId, params.turn)
       }
@@ -1767,104 +2053,54 @@ function handleNotify(method, params) {
 function setTurnActive(active, turnId = null) {
   state.turnActive = active
   state.turnId = active ? turnId ?? state.turnId : null
-  // 切回已完成会话或服务端校准为空闲时，移除可能残留的流式光标
-  if (!active) {
-    conversation.querySelectorAll('.markdown.streaming').forEach((node) => node.classList.remove('streaming'))
-    clearPendingIndicator()
-  } else {
-    markActiveTurnStreaming()
-    // 进入运行中但尚无可见内容时（例如接管外部会话），立即给出等待反馈
-    syncPendingIndicator()
-  }
+  // 统一由光标归属逻辑处理：结束时收起光标，开始时挂到最后一条未完成的 agent 消息
+  markActiveTurnStreaming()
   renderComposerAction(active)
   // 对话流工作状态显示在输入框下方：working 表示 turn 进行中，ready 表示可接收新任务
-  workState.textContent = active ? 'working' : 'ready'
-  workState.parentElement.classList.toggle('working', active)
+  const nextWorkState = active ? 'working' : 'ready'
+  if (workState.textContent !== nextWorkState) workState.textContent = nextWorkState
+  const workStateEl = workState.parentElement
+  setClassFlag(workStateEl, 'working', active)
 }
 
-// ---------- 等待反馈占位 ----------
-// 用户发出问题后，服务端可能要过一段时间才推送首条消息或思考事件；
-// 用一条轻量的“正在思考”占位填补这段空白，首条可见反馈到达后自动收起。
-let pendingIndicator = null
-let pendingIndicatorTimer = 0
-
-// 当前 turn 是否已有正在进行的可见反馈（流式回复或运行中的工具卡片）
-function hasActiveTurnFeedback() {
-  if (!state.turnId) return false
-  for (const entry of state.items.values()) {
-    if (entry.turnId !== state.turnId || !entry.el) continue
-    const item = entry.item
-    if (!item) continue
-    if (item.type === 'agentMessage' && entry.md?.classList.contains('streaming')) return true
-    if (
-      (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall') &&
-      item.status === 'inProgress'
-    ) {
-      return true
-    }
-  }
-  return false
-}
-
-function showPendingIndicator() {
-  if (!pendingIndicator) {
-    pendingIndicator = el(`
-    <div class="msg-pending" role="status" aria-live="polite">
-      <span class="spinner" aria-hidden="true"></span>
-      <span>Codex 正在思考…</span>
-    </div>`)
-  }
-  // 挂在会话容器上而不是对话流里：悬浮在底部预留区，显隐不改变 scrollHeight，回复内容不会跟着跳动
-  if (pendingIndicator.parentElement !== conversationWrap) {
-    conversationWrap.appendChild(pendingIndicator)
-    maybeScroll()
-  }
-}
-
-function clearPendingIndicator() {
-  if (pendingIndicatorTimer) {
-    clearTimeout(pendingIndicatorTimer)
-    pendingIndicatorTimer = 0
-  }
-  pendingIndicator?.remove()
-  pendingIndicator = null
-}
-
-function syncPendingIndicator() {
-  if (!state.turnActive || hasActiveTurnFeedback()) clearPendingIndicator()
-  else showPendingIndicator()
-}
-
-// 条目开始、流式增量或完成时调用：延迟一小段时间再按“当前是否仍有进行中的可见反馈”决定显隐。
-// 秒回的小命令会瞬间 started → completed 并被移除，若立即收起占位再恢复会闪一下；
-// 延迟窗口内仍有进行中的反馈就收起，否则保持或恢复占位，避免步骤切换时闪烁。
-function schedulePendingIndicatorSync(delay = 180) {
-  if (!state.turnActive || pendingIndicatorTimer) return
-  pendingIndicatorTimer = setTimeout(() => {
-    pendingIndicatorTimer = 0
-    if (hasActiveTurnFeedback()) pendingIndicator?.remove()
-    else showPendingIndicator()
-  }, delay)
+// 切换某条消息的流式状态；类名真正变化时才触发 Markdown 重渲染，避免光标反复重建
+function setEntryStreaming(entry, streaming) {
+  const md = entry?.md
+  if (!md) return false
+  const next = Boolean(streaming)
+  if (md.classList.contains('streaming') === next) return false
+  md.classList.toggle('streaming', next)
+  scheduleMarkdown(entry, true)
+  return true
 }
 
 // 只在当前进行中的 turn 最后一条 agent 消息上显示流式光标，历史消息不参与
 function markActiveTurnStreaming() {
-  conversation.querySelectorAll('.markdown.streaming').forEach((node) => node.classList.remove('streaming'))
-  if (!state.turnActive || !state.turnId) return
   let target = null
-  for (const entry of state.items.values()) {
-    if (entry.item?.type !== 'agentMessage') continue
-    if (entry.turnId !== state.turnId) continue
-    target = entry.md
+  if (state.turnActive) {
+    const activeTurnId = state.turnId || null
+    for (const entry of state.items.values()) {
+      if (entry.item?.type !== 'agentMessage') continue
+      if (entry.completed || !entry.md?.isConnected) continue
+      // 当前 turnId 已知时只认同一 turn；协议偶尔先到 item/started 再补 turnId，允许 turnId 暂缺的条目
+      if (activeTurnId && entry.turnId && entry.turnId !== activeTurnId) continue
+      if (!activeTurnId && entry.turnId) continue
+      target = entry
+    }
   }
-  target?.classList.add('streaming')
+  // 只切换有差异的节点，避免每次状态通知都把光标移除后重加导致闪烁
+  for (const entry of state.items.values()) {
+    if (entry.item?.type !== 'agentMessage' || !entry.md) continue
+    setEntryStreaming(entry, entry === target)
+  }
 }
 
 // 输入框右侧图标按钮：ready 显示向上箭头（发送），working 显示圆圈内闪烁圆点（停止）
 function renderComposerAction(active) {
-  btnAction.classList.toggle('working', active)
-  btnAction.title = active ? '停止' : '发送'
-  btnAction.setAttribute('aria-label', active ? '停止' : '发送')
+  if (btnAction.classList.contains('working') !== active) btnAction.classList.toggle('working', active)
+  const label = active ? '停止' : '发送'
+  if (btnAction.title !== label) btnAction.title = label
+  if (btnAction.getAttribute('aria-label') !== label) btnAction.setAttribute('aria-label', label)
 }
 
 // 用服务端线程状态校准工作状态：
@@ -1890,8 +2126,23 @@ function appendSystem(message) {
   maybeScroll()
 }
 
+// 标记本轮结束：先记录 turnId，等本帧的 Markdown 同步与滚动结束后再插入分割线
+function scheduleTurnDivider(turnId) {
+  if (!turnId || state.finishedTurns.has(turnId)) return
+  pendingDividerTurnId = turnId
+  scheduleFlush()
+}
+
+// 在 flushUi 末尾调用：此时对话已滚动到旧底部，插入分割线不触发新的滚动
+function flushPendingTurnDivider() {
+  if (!pendingDividerTurnId) return
+  const turnId = pendingDividerTurnId
+  pendingDividerTurnId = null
+  appendTurnDivider(turnId, { scroll: false })
+}
+
 // 每轮对话结束追加一条分割线，标记本轮已结束并与下一轮对话区分
-function appendTurnDivider(turnId) {
+function appendTurnDivider(turnId, { scroll = true } = {}) {
   if (turnId) {
     if (state.finishedTurns.has(turnId)) return
     state.finishedTurns.add(turnId)
@@ -1899,7 +2150,7 @@ function appendTurnDivider(turnId) {
   conversation.appendChild(
     el(`<div class="turn-divider" role="separator" aria-label="本轮对话结束"><span>本轮结束</span></div>`),
   )
-  maybeScroll()
+  if (scroll) maybeScroll()
 }
 
 // ---------- 服务端请求：审批与用户输入 ----------
@@ -2082,11 +2333,18 @@ function askUserInput(id, params) {
 function setCwd(path) {
   state.cwd = path || null
   const cwdEl = document.querySelector('#cwd')
-  cwdEl.textContent = state.cwd || '—'
-  cwdEl.title = state.cwd || ''
+  if (cwdEl) {
+    const nextText = state.cwd || '—'
+    if (cwdEl.textContent !== nextText) cwdEl.textContent = nextText
+    const nextTitle = state.cwd || ''
+    if (cwdEl.title !== nextTitle) cwdEl.title = nextTitle
+  }
   // 欢迎屏上的目录同步刷新，避免切换后仍显示旧路径
   const welcomeCwd = conversation.querySelector('.welcome code')
-  if (welcomeCwd) welcomeCwd.textContent = state.cwd || '未选择'
+  if (welcomeCwd) {
+    const next = state.cwd || '未选择'
+    if (welcomeCwd.textContent !== next) welcomeCwd.textContent = next
+  }
 }
 
 function parentDir(path) {
@@ -2190,7 +2448,10 @@ async function refreshThreads() {
 function setThreadListStatus(threadId, status) {
   const thread = state.threads.find((t) => t.id === threadId)
   if (!thread || !status) return
+  const previousType = thread.status?.type
   thread.status = status
+  // 运行状态类型未变化时不重绘列表，避免高频状态通知造成侧边栏闪动
+  if (previousType === status.type) return
   renderThreadList()
 }
 
@@ -2276,34 +2537,42 @@ function removeFavoriteThread(threadId) {
 
 // 正在行内编辑会话标题：暂停侧边栏重绘，结束编辑后再统一刷新
 let titleEditing = false
+// 左侧会话列表与右侧收藏栏最近一次渲染的 HTML，内容未变时不触碰 DOM
+let threadListHtml = null
+let favoriteListHtml = null
+
+// 行内编辑会临时替换 DOM 节点，进入/退出编辑时清掉缓存，确保下一次渲染能真正写回
+function invalidateSidebarRenderCaches() {
+  threadListHtml = null
+  favoriteListHtml = null
+}
 
 // 右侧收藏栏：优先使用左侧列表里的最新会话信息，缺失时回落到收藏时保存的快照
 function renderFavoriteList() {
   // 行内编辑标题期间暂停重绘，避免替换掉正在输入的输入框
   if (titleEditing) return
-  favoritesCount.textContent = String(state.favoriteThreads.length)
-  if (!state.favoriteThreads.length) {
-    favoriteList.innerHTML = '<div class="favorite-empty">点击左侧会话的星标收藏，方便持续跟踪</div>'
-    return
-  }
-  favoriteList.innerHTML = state.favoriteThreads
-    .map((fav) => {
-      const live = state.threads.find((thread) => thread.id === fav.id)
-      const preview = live?.name || live?.preview || fav.name || fav.preview || '新对话'
-      const cwd = live?.cwd || fav.cwd || ''
-      const projectName = cwd.split('/').filter(Boolean).pop() || cwd || '未指定项目'
-      const updatedAt = Number(live?.updatedAt || fav.updatedAt) || 0
-      const time = updatedAt
-        ? new Date(updatedAt * 1000).toLocaleString('zh-CN', {
-            month: '2-digit',
-            day: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-          })
-        : ''
-      const active = fav.id === state.threadId ? ' active' : ''
-      const working = live?.status?.type === 'active'
-      return `
+  const countText = String(state.favoriteThreads.length)
+  if (favoritesCount.textContent !== countText) favoritesCount.textContent = countText
+  const html = !state.favoriteThreads.length
+    ? '<div class="favorite-empty">点击左侧会话的星标收藏，方便持续跟踪</div>'
+    : state.favoriteThreads
+        .map((fav) => {
+          const live = state.threads.find((thread) => thread.id === fav.id)
+          const preview = live?.name || live?.preview || fav.name || fav.preview || '新对话'
+          const cwd = live?.cwd || fav.cwd || ''
+          const projectName = cwd.split('/').filter(Boolean).pop() || cwd || '未指定项目'
+          const updatedAt = Number(live?.updatedAt || fav.updatedAt) || 0
+          const time = updatedAt
+            ? new Date(updatedAt * 1000).toLocaleString('zh-CN', {
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : ''
+          const active = fav.id === state.threadId ? ' active' : ''
+          const working = live?.status?.type === 'active'
+          return `
         <div class="thread-item favorite-item${active}" data-favorite-thread="${escapeHtml(fav.id)}">
           <div class="thread-top">
             <div class="thread-preview">${escapeHtml(preview)}</div>
@@ -2318,8 +2587,12 @@ function renderFavoriteList() {
             ${working ? '<span class="thread-state working">working</span>' : ''}
           </div>
         </div>`
-    })
-    .join('')
+        })
+        .join('')
+  // HTML 未变化时不触碰 DOM，避免收藏栏在流式状态通知时整体重建
+  if (favoriteListHtml === html) return
+  favoriteListHtml = html
+  syncHtmlKeepingScroll(favoriteList, html, favoritesSidebar)
 }
 
 function renderThreadList() {
@@ -2333,8 +2606,8 @@ function renderThreadList() {
   setChatTitle(current)
   const groups = visibleProjectGroups()
   renderProjectFooter(groups)
-  syncGitBranches(groups)
-  threadList.innerHTML = groups
+  syncGitWatch(groups)
+  const html = groups
     .map((group) => {
       const collapsed = !state.expandedProjects.has(group.key)
       // 当前打开的会话属于该项目时，高亮项目标题作为会话页面的归属提示
@@ -2418,7 +2691,12 @@ function renderThreadList() {
         </div>`
     })
     .join('')
-  syncProjectHeaderHeights()
+  // HTML 未变化时不碰 DOM，流式状态通知不会重建左侧列表
+  if (threadListHtml !== html) {
+    threadListHtml = html
+    syncHtmlKeepingScroll(threadList, html, threadList)
+    syncProjectHeaderHeights()
+  }
   renderFavoriteList()
 }
 
@@ -2428,17 +2706,31 @@ function syncProjectHeaderHeights() {
     const header = group.querySelector('.project-header')
     const height = header?.offsetHeight || 0
     // 侧边栏收起时高度为 0，保留上一次测量值或 CSS 兜底值
-    if (height > 0) group.style.setProperty('--project-header-height', `${height}px`)
+    if (height <= 0) continue
+    const next = `${height}px`
+    if (group.style.getPropertyValue('--project-header-height') !== next) {
+      group.style.setProperty('--project-header-height', next)
+    }
   }
 }
 
-// 把当前可见项目的 cwd 同步给服务端，服务端监听 .git/HEAD 并在切换分支后推送
-function syncGitBranches(groups) {
-  const cwds = groups.map((group) => group.cwd).filter(Boolean)
+// 把可见项目与当前会话的 cwd 同步给服务端，服务端监听 .git 并推送分支与未提交文件状态
+function syncGitWatch(groups) {
+  const cwds = [...new Set([...groups.map((group) => group.cwd), state.cwd].filter(Boolean))]
   const key = cwds.join('\n')
   if (key === gitWatchKey) return
   gitWatchKey = key
-  client.watchGitBranches(cwds)
+  gitWatchCwds = cwds
+  client.watchGit(cwds)
+}
+
+// 主动让服务端重新读取 git 状态：新增未跟踪文件不会改动 .git，需要前端触发刷新
+function scheduleGitRefresh(delay = 300) {
+  if (gitRefreshTimer) clearTimeout(gitRefreshTimer)
+  gitRefreshTimer = setTimeout(() => {
+    gitRefreshTimer = 0
+    if (gitWatchCwds.length) client.watchGit(gitWatchCwds)
+  }, delay)
 }
 
 // 当前可见的项目分组：排除右键移除的项目
@@ -2450,12 +2742,16 @@ function visibleProjectGroups() {
 
 // 侧边栏底部栏：左侧显示项目数量，右侧为「折叠全部」按钮（全部折叠后禁用）
 function renderProjectFooter(groups) {
-  sidebarProjectCount.textContent = String(groups.length)
+  const countText = String(groups.length)
+  if (sidebarProjectCount.textContent !== countText) sidebarProjectCount.textContent = countText
   const hasGroups = groups.length > 0
   const allCollapsed = hasGroups && groups.every((group) => !state.expandedProjects.has(group.key))
-  btnCollapseProjects.disabled = !hasGroups || allCollapsed
-  btnCollapseProjects.title = '折叠全部'
-  btnCollapseProjects.setAttribute('aria-label', '折叠全部')
+  const disabled = !hasGroups || allCollapsed
+  if (btnCollapseProjects.disabled !== disabled) btnCollapseProjects.disabled = disabled
+  if (btnCollapseProjects.title !== '折叠全部') btnCollapseProjects.title = '折叠全部'
+  if (btnCollapseProjects.getAttribute('aria-label') !== '折叠全部') {
+    btnCollapseProjects.setAttribute('aria-label', '折叠全部')
+  }
 }
 
 // 手风琴模式：只展开指定项目，其余项目自动收起
@@ -2503,17 +2799,22 @@ async function revealThreadInSidebar(threadId) {
 function setChatTitle(thread) {
   const titleEl = document.querySelector('#chat-title')
   if (!titleEl) return
-  // 没有会话时隐藏标题编辑入口
-  btnRenameThread.hidden = !state.threadId
+  // 没有会话时隐藏标题编辑入口；只在状态变化时写入，避免高频状态刷新触发重排
+  const hideRename = !state.threadId
+  if (btnRenameThread.hidden !== hideRename) btnRenameThread.hidden = hideRename
   // 启动期间尚未确定要打开的会话，标题先留空，避免闪现「新对话」
   if (!thread && state.booting) {
-    titleEl.textContent = ''
-    titleEl.removeAttribute('title')
+    if (titleEl.textContent) titleEl.textContent = ''
+    if (titleEl.hasAttribute('title')) titleEl.removeAttribute('title')
     return
   }
-  titleEl.textContent = thread?.name || thread?.preview || '新对话'
-  if (state.threadId) titleEl.title = '双击编辑标题'
-  else titleEl.removeAttribute('title')
+  const nextTitle = thread?.name || thread?.preview || '新对话'
+  if (titleEl.textContent !== nextTitle) titleEl.textContent = nextTitle
+  if (state.threadId) {
+    if (titleEl.title !== '双击编辑标题') titleEl.title = '双击编辑标题'
+  } else if (titleEl.hasAttribute('title')) {
+    titleEl.removeAttribute('title')
+  }
 }
 
 // 行内编辑会话标题：Enter/失焦保存，Esc 取消，空标题视为取消
@@ -2547,12 +2848,15 @@ function beginTitleEdit(displayEl, threadId, inputClass, { inPlace = false } = {
     // 取消、空标题或未修改时直接恢复原标题，不发送请求
     if (!commit || !next || next === original.trim()) {
       titleEditing = false
+      // 行内编辑直接改过 DOM，必须让侧边栏缓存失效，renderThreadList 才会把输入框还原成标题
+      invalidateSidebarRenderCaches()
       renderThreadList()
       return
     }
     editor.disabled = true
     await renameThread(threadId, next)
     titleEditing = false
+    invalidateSidebarRenderCaches()
     renderThreadList()
   }
 
@@ -2619,15 +2923,18 @@ async function openThread(threadId) {
     for (const turn of res.thread.turns || []) {
       const before = conversation.children.length
       for (const item of turn.items || []) {
-        const entry = renderItem(item)
+        // 历史回放关闭逐条滚动与逐条文件变更刷新，全部渲染完再统一处理
+        const entry = renderItem(item, { scroll: false, syncChanges: false })
         if (entry) entry.turnId = turn.id
       }
       // 已完成/已中断的历史轮次补上结束分割线；进行中的轮次等 turn/completed 再补
       if (conversation.children.length > before && turn.status && turn.status !== 'inProgress') {
-        appendTurnDivider(turn.id)
+        appendTurnDivider(turn.id, { scroll: false })
       }
     }
   }
+  // 历史回放期间跳过了逐条刷新，整屏渲染完成后统一刷新一次右侧文件变更栏
+  renderFileChanges()
   refreshTurnRail()
   syncThreadStatus(res.thread)
   // read 来自磁盘历史，可能尚未包含正在运行的 turn；以缓存里的运行状态兜底，等 resume 再校准
@@ -2636,7 +2943,7 @@ async function openThread(threadId) {
   renderThreadList()
   // 历史渲染完贴到底部，并恢复自动跟随
   autoFollow.on = true
-  conversation.scrollTop = conversation.scrollHeight
+  maybeScroll(true)
 
   // 重新加入该 thread，后续事件才会继续推送
   const resumed = await request('thread/resume', { threadId })
@@ -2872,10 +3179,9 @@ async function send() {
   if (text) userInput.push({ type: 'text', text, text_elements: [] })
   for (const image of images) userInput.push({ type: 'image', url: image.dataUrl })
 
-  // 不等 thread/start 或 turn/start 返回，先把用户气泡和等待提示放进对话流，避免发送后长时间无反馈
+  // 不等 thread/start 或 turn/start 返回，先把用户气泡放进对话流，避免发送后长时间无反馈
   const userMessageId = nextLocalUserMessageId()
   const localUserEntry = appendLocalUser(userInput, userMessageId)
-  showPendingIndicator()
 
   try {
     await ensureThread(text || '[图片]')
@@ -2887,6 +3193,8 @@ async function send() {
       if (running) {
         state.turnId = running.id
         if (localUserEntry) localUserEntry.turnId = running.id
+        // turnId 从历史补齐后，重新计算当前轮次的流式光标归属
+        markActiveTurnStreaming()
       }
       else setTurnActive(false)
     }
@@ -2917,6 +3225,8 @@ async function send() {
       if (turnId) {
         if (!state.turnId) state.turnId = turnId
         if (localUserEntry) localUserEntry.turnId = turnId
+        // turn/start 返回 turnId 后重算光标归属，让后续 agent 条目挂到当前轮次
+        markActiveTurnStreaming()
       }
     }
   } catch {
@@ -2960,18 +3270,27 @@ async function stop() {
 client.onNotify(handleNotify)
 client.onAsk(handleAsk)
 
-// 服务端监听项目 .git/HEAD：分支切换后立即合并新分支并重绘侧边栏
-client.onGitBranches((branches) => {
-  let changed = false
-  for (const [cwd, branch] of Object.entries(branches)) {
-    const prev = state.gitBranches[cwd] || null
-    const next = branch || null
-    if (prev === next) continue
-    if (next) state.gitBranches[cwd] = next
-    else delete state.gitBranches[cwd]
-    changed = true
+// 服务端监听项目 .git：分支切换或未提交文件变化后合并新状态并重绘对应界面
+client.onGitState((states) => {
+  let branchesChanged = false
+  let uncommittedChanged = false
+  for (const [cwd, snapshot] of Object.entries(states)) {
+    const prevBranch = state.gitBranches[cwd] || null
+    const nextBranch = snapshot?.branch || null
+    if (prevBranch !== nextBranch) {
+      if (nextBranch) state.gitBranches[cwd] = nextBranch
+      else delete state.gitBranches[cwd]
+      branchesChanged = true
+    }
+    const nextFiles = Array.isArray(snapshot?.uncommitted) ? new Set(snapshot.uncommitted) : null
+    const hasPrev = Object.hasOwn(state.gitUncommitted, cwd)
+    if (!hasPrev || !sameFileSet(state.gitUncommitted[cwd], nextFiles)) {
+      state.gitUncommitted[cwd] = nextFiles
+      uncommittedChanged = true
+    }
   }
-  if (changed) renderThreadList()
+  if (branchesChanged) renderThreadList()
+  if (uncommittedChanged && state.cwd && Object.hasOwn(states, state.cwd)) renderFileChanges()
 })
 
 // 终端 cx -s 切换 profile 后，桥接器会重启 app-server 并广播新 profile 指纹
@@ -2986,6 +3305,8 @@ client.onProfileChange(async ({ hash } = {}) => {
   state.threadSessions.clear()
   state.hiddenProjects = loadHiddenProjects(state.profileHash)
   state.favoriteThreads = loadFavoriteThreads(state.profileHash)
+  // 收藏与运行状态都随 profile 切换，必须让侧边栏渲染缓存失效
+  invalidateSidebarRenderCaches()
   renderFavoriteList()
   setTurnActive(false)
   await refreshModels()
@@ -3010,6 +3331,12 @@ client.ws.addEventListener('close', () => {
   document.querySelector('#conn-state').textContent = 'disconnected'
   document.querySelector('#conn-state').classList.remove('ok')
   appendError('与本地 Codex 服务的连接已断开，请确认 npm run dev 正在运行后刷新页面')
+})
+
+// 切回页面时刷新 git 状态：在终端里提交或还原文件后，文件变更栏能立即同步
+window.addEventListener('focus', () => scheduleGitRefresh(0))
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) scheduleGitRefresh(0)
 })
 
 // ready 点击发送；working 点击停止。working 时按 Enter 追加指令不会改变图标
@@ -3062,14 +3389,20 @@ btnCollapseProjects.addEventListener('click', collapseAllProjects)
 // 左右侧边栏与文件变更栏折叠/打开：收藏栏收起后「打开」icon 出现在标题栏右侧
 function applySidebarCollapsed() {
   const { left, right, changes } = state.sidebarCollapsed
-  appEl.classList.toggle('left-collapsed', left)
-  appEl.classList.toggle('right-collapsed', right)
-  appEl.classList.toggle('changes-collapsed', changes)
-  btnOpenLeft.hidden = !left
-  btnOpenRight.hidden = !right
+  setClassFlag(appEl, 'left-collapsed', left)
+  setClassFlag(appEl, 'right-collapsed', right)
+  setClassFlag(appEl, 'changes-collapsed', changes)
+  const hideLeftOpen = !left
+  if (btnOpenLeft.hidden !== hideLeftOpen) btnOpenLeft.hidden = hideLeftOpen
+  const hideRightOpen = !right
+  if (btnOpenRight.hidden !== hideRightOpen) btnOpenRight.hidden = hideRightOpen
   // 标题栏的文件变更 icon 常驻，用激活态表示侧栏当前已展开
-  btnToggleChanges.classList.toggle('active', !changes)
-  btnToggleChanges.setAttribute('aria-pressed', String(!changes))
+  const changesActive = !changes
+  setClassFlag(btnToggleChanges, 'active', changesActive)
+  const pressed = String(changesActive)
+  if (btnToggleChanges.getAttribute('aria-pressed') !== pressed) {
+    btnToggleChanges.setAttribute('aria-pressed', pressed)
+  }
   // 左侧边栏从收起恢复时重新测量项目标题高度，保证吸顶偏移正确
   if (!left) syncProjectHeaderHeights()
 }
@@ -3084,7 +3417,11 @@ btnCollapseLeft.addEventListener('click', () => toggleSidebar('left'))
 btnOpenLeft.addEventListener('click', () => toggleSidebar('left'))
 btnCollapseRight.addEventListener('click', () => toggleSidebar('right'))
 btnOpenRight.addEventListener('click', () => toggleSidebar('right'))
-btnToggleChanges.addEventListener('click', () => toggleSidebar('changes'))
+btnToggleChanges.addEventListener('click', () => {
+  toggleSidebar('changes')
+  // 打开文件变更栏时主动刷新一次，避免展示提交前的旧列表
+  if (!state.sidebarCollapsed.changes) scheduleGitRefresh(0)
+})
 btnCollapseChanges.addEventListener('click', () => toggleSidebar('changes'))
 
 // 文件变更栏宽度拖拽：手柄贴在左侧边，向左拖变宽、向右拖变窄

@@ -9,7 +9,7 @@ export class CodexClient {
     this.notifyHandlers = new Set()
     this.askHandlers = new Set()
     this.profileHandlers = new Set()
-    this.gitBranchHandlers = new Set()
+    this.gitStateHandlers = new Set()
     this.nextId = 1
 
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
@@ -61,8 +61,8 @@ export class CodexClient {
         for (const fn of this.profileHandlers) fn({ hash: message.hash })
       }
 
-      if (message.t === 'git-branches') {
-        for (const fn of this.gitBranchHandlers) fn(message.branches || {})
+      if (message.t === 'git-state') {
+        for (const fn of this.gitStateHandlers) fn(message.states || {})
       }
     }
   }
@@ -97,8 +97,9 @@ export class CodexClient {
     this.profileHandlers.add(fn)
   }
 
-  // 订阅项目目录的 git 分支：服务端监听 .git/HEAD，切换分支后主动推送
-  watchGitBranches(cwds) {
+  // 订阅项目目录的 git 状态：服务端监听 .git，分支或未提交文件变化后主动推送；
+  // 重复发送同一列表会触发服务端重新读取一次状态
+  watchGit(cwds) {
     this.opened
       .then(() => {
         if (this.ws.readyState !== WebSocket.OPEN) return
@@ -107,7 +108,7 @@ export class CodexClient {
       .catch(() => {})
   }
 
-  onGitBranches(fn) {
-    this.gitBranchHandlers.add(fn)
+  onGitState(fn) {
+    this.gitStateHandlers.add(fn)
   }
 }

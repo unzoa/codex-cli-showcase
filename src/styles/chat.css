@@ -20,8 +20,10 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  /* 右侧留出空间给滚动条与轮次书签轨道，避免刻度压到用户气泡上；底部预留给悬浮的等待提示 */
-  padding: 20px 38px 44px 24px;
+  /* 滚动条出现/消失时保持内容宽度不变，避免 Markdown 重新排版造成闪动 */
+  scrollbar-gutter: stable;
+  /* 右侧留出空间给滚动条与轮次书签轨道，避免刻度压到用户气泡上 */
+  padding: 20px 38px 12px 24px;
 }
 
 .conversation::-webkit-scrollbar { width: 10px; }
@@ -183,9 +185,9 @@
   white-space: nowrap;
 }
 
-.tool-status { font-family: var(--mono); font-size: 11px; flex: none; }
+.tool-status { font-family: var(--mono); font-size: 11px; flex: none; font-variant-numeric: tabular-nums; }
 
-.tool-status.running { color: var(--yellow); display: flex; align-items: center; gap: 6px; }
+.tool-status.running { color: var(--yellow); display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .tool-status.done { color: var(--green); }
 
 /* 命令运行中：用跳动的条形动画代替 /bin/zsh ... 原始命令文本 */
@@ -242,6 +244,7 @@
   word-break: break-word;
   max-height: 260px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .tool-card.open .tool-output { display: block; }
@@ -270,6 +273,16 @@
   flex: none;
 }
 
+/* 状态文案从运行中变为完成时会变长，固定最小宽度避免相邻卡片重新换行 */
+.tool-grid > .tool-card .tool-status {
+  min-width: 86px;
+  text-align: right;
+}
+
+/* 命令卡片左侧「正在运行」动画与「命令执行」宽度不同，右侧退出码/耗时也预留固定宽度 */
+.tool-grid > .cmd-card .tool-name { min-width: 72px; }
+.tool-grid > .cmd-card .tool-status { min-width: 108px; }
+
 /* 点击展开输出时占满整行，避免把同一行的小卡片挤变形 */
 .tool-grid > .tool-card.open {
   flex-basis: 100%;
@@ -283,7 +296,6 @@
 .msg-final {
   margin-top: 14px;
   padding: 4px 2px;
-  animation: turn-in 0.3s ease;
 }
 
 .msg-final .final-label {
@@ -306,14 +318,24 @@
   background: var(--accent);
 }
 
-/* 流式光标 */
+/* 流式光标：锚点本身不占宽度，竖条用绝对定位绘制，避免把行尾文字挤到下一行 */
 .stream-cursor {
+  position: relative;
   display: inline-block;
-  width: 7px;
-  height: 14px;
-  margin-left: 2px;
-  background: var(--accent);
+  width: 0;
+  height: 1em;
   vertical-align: text-bottom;
+  pointer-events: none;
+}
+
+.stream-cursor::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.05em;
+  width: 7px;
+  height: 0.95em;
+  background: var(--accent);
   animation: blink 0.9s steps(1) infinite;
 }
 
@@ -515,6 +537,8 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  /* ready 与 working 长度不同，预留宽度避免输入区下方的选择器左右移动 */
+  min-width: 68px;
   font-family: var(--mono);
   font-size: 12px;
   font-weight: 600;
@@ -755,6 +779,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1132,6 +1157,7 @@
   padding: 12px 10px;
   gap: 10px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .favorites-sidebar .sidebar-head {
@@ -1163,6 +1189,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 /* 左侧边缘拖拽手柄：6px 热区覆盖在边框内侧，悬停/拖拽时显示强调色竖线 */
@@ -1535,31 +1562,6 @@
   font-family: var(--mono);
 }
 
-/* 发送后等待首条反馈的占位提示：悬浮在会话底部预留区，不参与对话流布局，显隐时内容不会跳动 */
-.msg-pending {
-  position: absolute;
-  left: 24px;
-  bottom: 12px;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 10px;
-  border: 1px solid var(--border-soft);
-  border-radius: 999px;
-  background: var(--bg-elevated);
-  font-family: var(--mono);
-  font-size: 12.5px;
-  color: var(--text-dim);
-  pointer-events: none;
-}
-
-.msg-pending .spinner {
-  width: 11px;
-  height: 11px;
-  flex: none;
-}
-
 /* 每轮对话结束分割线：标记本轮结束，区分前后两轮对话 */
 .turn-divider {
   display: flex;
@@ -1699,18 +1701,6 @@
   border: 1px solid var(--red-border);
   border-radius: 7px;
   white-space: pre-wrap;
-}
-
-/* Markdown 流式光标 */
-.markdown.streaming::after {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 14px;
-  margin-left: 2px;
-  background: var(--accent);
-  vertical-align: text-bottom;
-  animation: blink 0.9s steps(1) infinite;
 }
 
 /* ============ 审批弹窗 ============ */

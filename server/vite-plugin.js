@@ -40,8 +40,8 @@ export function codexAppServer() {
       // 改用 noServer 模式，只接管 /codex-ws，其余 upgrade 原样放行。
       wss = new WebSocketServer({ noServer: true })
 
-      // 项目目录的 git 分支跟踪：前端订阅 cwd 列表，.git/HEAD 变化后推送最新分支
-      const gitBranches = new GitBranchTracker()
+      // 项目目录的 git 状态跟踪：前端订阅 cwd 列表，分支或未提交文件变化后推送最新快照
+      const gitTracker = new GitBranchTracker()
       const gitClients = new Map()
 
       server.httpServer?.on('upgrade', (req, socket, head) => {
@@ -65,10 +65,10 @@ export function codexAppServer() {
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload))
         }
 
-        // 每个连接一个监听器：分支变化只推给订阅了该 cwd 的页面
-        const onGitBranch = (cwd, branch) =>
-          send({ t: 'git-branches', branches: { [cwd]: branch } })
-        const gitState = { cwds: new Set(), listener: onGitBranch }
+        // 每个连接一个监听器：状态变化只推给订阅了该 cwd 的页面
+        const onGitState = (cwd, snapshot) =>
+          send({ t: 'git-state', states: { [cwd]: snapshot } })
+        const gitState = { cwds: new Set(), listener: onGitState }
         gitClients.set(ws, gitState)
 
         const offNotify = codex.onNotification(({ method, params }) =>
@@ -103,7 +103,8 @@ export function codexAppServer() {
             codex.respond(message.id, message.result)
           }
 
-          // 前端同步当前可见项目的 cwd 列表：退订已消失的项目，订阅新增项目
+          // 前端同步当前可见项目的 cwd 列表：退订已消失的项目，订阅新增项目并返回最新状态；
+          // 列表未变时重复发送等价于主动刷新（新增未跟踪文件不会改动 .git）
           if (message.t === 'git-watch') {
             const next = new Set(
               (Array.isArray(message.cwds) ? message.cwds : []).filter(
@@ -111,16 +112,16 @@ export function codexAppServer() {
               ),
             )
             for (const cwd of gitState.cwds) {
-              if (!next.has(cwd)) gitBranches.unsubscribe(cwd, onGitBranch)
-            }
-            const branches = {}
-            for (const cwd of next) {
-              branches[cwd] = gitState.cwds.has(cwd)
-                ? gitBranches.get(cwd)
-                : gitBranches.subscribe(cwd, onGitBranch)
+              if (!next.has(cwd)) gitTracker.unsubscribe(cwd, onGitState)
             }
             gitState.cwds = next
-            send({ t: 'git-branches', branches })
+            const states = {}
+            await Promise.all(
+              [...next].map(async (cwd) => {
+                states[cwd] = await gitTracker.subscribe(cwd, onGitState)
+              }),
+            )
+            send({ t: 'git-state', states })
           }
         })
 
@@ -129,7 +130,7 @@ export function codexAppServer() {
           offRequest()
           const state = gitClients.get(ws)
           if (state) {
-            for (const cwd of state.cwds) gitBranches.unsubscribe(cwd, state.listener)
+            for (const cwd of state.cwds) gitTracker.unsubscribe(cwd, state.listener)
             gitClients.delete(ws)
           }
         })
@@ -137,7 +138,7 @@ export function codexAppServer() {
 
       server.httpServer?.on('close', () => {
         wss.close()
-        gitBranches.stop()
+        gitTracker.stop()
         bridge?.stop()
       })
     },
