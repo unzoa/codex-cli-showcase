@@ -10,6 +10,7 @@ export class CodexClient {
     this.askHandlers = new Set()
     this.profileHandlers = new Set()
     this.gitStateHandlers = new Set()
+    this.favoriteHandlers = new Set()
     this.nextId = 1
 
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
@@ -64,6 +65,10 @@ export class CodexClient {
       if (message.t === 'git-state') {
         for (const fn of this.gitStateHandlers) fn(message.states || {})
       }
+
+      if (message.t === 'favorites') {
+        for (const fn of this.favoriteHandlers) fn(message)
+      }
     }
   }
 
@@ -110,5 +115,28 @@ export class CodexClient {
 
   onGitState(fn) {
     this.gitStateHandlers.add(fn)
+  }
+
+  // 收藏同步：通过本地 Vite 服务共享存储，跨 Chrome PWA 与原生 WKWebView
+  loadFavorites(profile) {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'favorites-get', profile }))
+      })
+      .catch(() => {})
+  }
+
+  saveFavorites(profile, favorites) {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'favorites-save', profile, favorites }))
+      })
+      .catch(() => {})
+  }
+
+  onFavorites(fn) {
+    this.favoriteHandlers.add(fn)
   }
 }

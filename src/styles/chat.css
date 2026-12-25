@@ -1047,6 +1047,13 @@
 
 .project-group.collapsed .project-threads { display: none; }
 
+/* 项目分组下方的「最近记录」：跨项目按时间展示，与上方项目列表用分隔线区分 */
+.recent-group {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
 .thread-item {
   padding: 7px 9px;
   border-radius: 7px;

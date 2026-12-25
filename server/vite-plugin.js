@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { CodexBridge, codexProfileHash } from './codex-bridge.js'
+import { readProfileFavorites, writeProfileFavorites } from './favorites-store.js'
 import { GitBranchTracker } from './git-branch.js'
 
 export function codexAppServer() {
@@ -12,17 +13,18 @@ export function codexAppServer() {
   let bridge = null
   let wss = null
 
+  const broadcast = (payload) => {
+    const data = JSON.stringify(payload)
+    for (const client of wss?.clients ?? []) {
+      if (client.readyState === WebSocket.OPEN) client.send(data)
+    }
+  }
+
   const getBridge = () => {
     if (!bridge) {
       bridge = new CodexBridge()
       // profile 切换导致 app-server 重启后，通知所有页面刷新模型与配置
-      bridge.onProfileChange((hash) => {
-        for (const client of wss?.clients ?? []) {
-          if (client.readyState === WebSocket.OPEN) {
-            client.send(JSON.stringify({ t: 'profile-changed', hash }))
-          }
-        }
-      })
+      bridge.onProfileChange((hash) => broadcast({ t: 'profile-changed', hash }))
       bridge.start().catch((error) => console.error('[codex]', error))
     }
     return bridge
@@ -101,6 +103,18 @@ export function codexAppServer() {
 
           if (message.t === 'answer') {
             codex.respond(message.id, message.result)
+          }
+
+          // 收藏由本地服务共享存储：Chrome PWA 与原生 WKWebView 读写同一份数据
+          if (message.t === 'favorites-get') {
+            const profile = typeof message.profile === 'string' ? message.profile : ''
+            send({ t: 'favorites', profile, favorites: readProfileFavorites(profile) })
+          }
+
+          if (message.t === 'favorites-save') {
+            const profile = typeof message.profile === 'string' ? message.profile : ''
+            const favorites = writeProfileFavorites(profile, message.favorites)
+            broadcast({ t: 'favorites', profile, favorites })
           }
 
           // 前端同步当前可见项目的 cwd 列表：退订已消失的项目，订阅新增项目并返回最新状态；

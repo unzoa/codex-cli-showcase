@@ -114,6 +114,28 @@ const SUPPORTED_ITEM_TYPES = new Set([
 
 // 每个项目下最多展示的历史记录条数（按最近更新时间倒序取前 N 条）
 const MAX_THREADS_PER_PROJECT = 10
+// 项目分组下方「最近记录」跨项目展示的条数，同样按最近更新时间倒序
+const MAX_RECENT_THREADS = 10
+
+// 上下文超限自动处理：最多连续自动恢复 1 次，防止压缩无效时无限循环
+const MAX_CONTEXT_RECOVERIES = 1
+// 服务商实际的上下文窗口上限（tokens），用于展示用量与百分比
+const CONTEXT_WINDOW_TOKENS = 1048568
+// 常见模型服务商的上下文超限报错文案（含 InvalidParameter 包装的英文报错）
+const CONTEXT_LIMIT_PATTERNS = [
+  /exceeds the context limit/i,
+  /context[_ -]?(?:window|length)[^\n]{0,60}(?:exceed|limit|too (?:long|large|many))/i,
+  /(?:exceed|over)[^\n]{0,30}context[_ -]?(?:window|length)/i,
+  /context[_ -]?(?:window|length)[^\n]{0,40}(?:full|exhausted)/i,
+  /maximum context length/i,
+  /prompt is too long/i,
+  /input (?:is )?too long/i,
+  /too many tokens/i,
+  /token limit/i,
+  /超出.{0,6}上下文/,
+  /上下文.{0,10}(?:超限|超出|超过|过长|已满)/,
+  /输入.{0,10}过长/,
+]
 
 // 权限模式预设：默认全部权限；thread/start 用 sandbox，turn/start 用 sandboxPolicy
 const PERMISSION_MODES = {
@@ -550,16 +572,39 @@ function loadFavoriteThreads(profile) {
   }
 }
 
-// 持久化当前 profile 的收藏会话，保存预览/目录快照，旧会话不在最近列表时仍可展示
-function persistFavoriteThreads() {
+// 只写浏览器本地缓存，供服务端收藏同步时静默更新
+function writeFavoriteThreadsLocal(profile, favorites) {
   try {
     const raw = JSON.parse(localStorage.getItem(FAVORITE_THREADS_KEY) || '{}')
     const all = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
-    all[state.profileHash || ''] = state.favoriteThreads
+    all[profile || ''] = favorites
     localStorage.setItem(FAVORITE_THREADS_KEY, JSON.stringify(all))
   } catch {
     // 存储不可用时仅保留内存中的收藏状态
   }
+}
+
+// 持久化当前 profile 的收藏会话：本地缓存 + 共享服务端，Chrome PWA 与原生 App 保持一致
+function persistFavoriteThreads() {
+  writeFavoriteThreadsLocal(state.profileHash, state.favoriteThreads)
+  client.saveFavorites(state.profileHash, state.favoriteThreads)
+}
+
+// 接收服务端共享收藏：服务端无记录时把当前 Chrome 本地收藏迁移上去，有记录时以服务端为准
+function applyFavoriteThreadsFromServer(profile, favorites) {
+  if ((profile || '') !== (state.profileHash || '')) return
+  if (favorites === null) {
+    if (state.favoriteThreads.length) {
+      client.saveFavorites(state.profileHash, state.favoriteThreads)
+    }
+    return
+  }
+  const next = Array.isArray(favorites) ? favorites.filter((thread) => thread?.id) : []
+  writeFavoriteThreadsLocal(state.profileHash, next)
+  if (JSON.stringify(state.favoriteThreads) === JSON.stringify(next)) return
+  state.favoriteThreads = next
+  renderFavoriteList()
+  renderThreadList()
 }
 
 // 旧版 profile 指纹把整个 config.toml 也算了进去，codex 写项目信任等配置时会误判成切换。
@@ -633,6 +678,8 @@ const state = {
   gitUncommitted: {},
   // 侧边栏默认全部折叠：只记录用户主动展开的项目 cwd
   expandedProjects: new Set(),
+  // 项目分组下方的「最近记录」是否折叠，默认展开，方便不展开项目也能直接看最近 10 条
+  recentCollapsed: false,
   // 用户从侧边栏移除的项目（cwd），只影响展示，不删除项目下的历史会话
   hiddenProjects: loadHiddenProjects(profileHash),
   // 用户收藏到右侧栏的会话快照，按收藏栏当前展示顺序保存，支持拖拽调整
@@ -664,6 +711,8 @@ const state = {
   threadPrefs: loadThreadPrefs(profileHash),
   // 按 threadId 缓存会话数据：切走后后台流式事件继续写入，切回时据此重建对话流
   threadSessions: new Map(),
+  // 最近一次发送内容（输入、模型参数），上下文超限后用于自动重试
+  lastTurnRequest: null,
 }
 
 permissionSelect.value = state.permissionMode
@@ -2042,8 +2091,18 @@ function handleNotify(method, params) {
     case 'turn/started':
       // 状态通知可能稍后才到，先就地标记会话为运行中，列表立即反馈
       setThreadListStatus(threadId, { type: 'active' })
-      if (isCurrent) setTurnActive(true, params.turn.id)
-      else cacheTurnStarted(threadId, params.turn?.id)
+      if (isCurrent) {
+        // 记录自动压缩/自动重试产生的 turn，供失败时识别与降级
+        if (contextRecovery.active && contextRecovery.phase === 'compacting' && contextRecovery.compactStarted && !contextRecovery.compactTurnId) {
+          contextRecovery.compactTurnId = params.turn?.id || null
+        }
+        if (contextRecovery.active && contextRecovery.phase === 'retrying' && !contextRecovery.retryTurnId) {
+          contextRecovery.retryTurnId = params.turn?.id || null
+        }
+        setTurnActive(true, params.turn.id)
+      } else {
+        cacheTurnStarted(threadId, params.turn?.id)
+      }
       break
     case 'thread/status/changed':
       // 以服务端线程状态为准，覆盖外部发起或刷新后接管的运行中对话
@@ -2086,13 +2145,41 @@ function handleNotify(method, params) {
       // 先就地结束 working 状态，避免 thread/list 尚未收录新会话时列表一直显示运行中
       setThreadListStatus(threadId, { type: 'idle' })
       refreshThreads()
+      // 轮次收尾后推进上下文超限自动恢复（压缩完成重试 / 压缩失败新建会话 / 重试失败停止）
+      if (isCurrent) handleTurnCompletedRecovery(params.turn)
+      // 当前轮次已结束，清掉对应的发送载荷，避免后续外部 turn 报错时误重发
+      if (
+        isCurrent &&
+        state.lastTurnRequest?.threadId === threadId &&
+        (!state.lastTurnRequest.turnId || state.lastTurnRequest.turnId === params.turn?.id)
+      ) {
+        state.lastTurnRequest = null
+      }
       break
     case 'error':
       if (isCurrent) {
-        appendError(params.error?.message || 'Codex 发生错误')
+        const message = params.error?.message || 'Codex 发生错误'
+        const errorInfo = params.error?.codexErrorInfo
+        const turnId = params.turnId || state.turnId || null
+        // 若 turn/completed 已经先展示过同一 turn 的报错则跳过，其余情况正常展示（含可重试的中间报错）
+        if (!turnId || lastTurnCompletedErrorTurnId !== turnId || lastTurnCompletedErrorMessage !== message) {
+          appendError(message)
+        }
+        lastErrorNotifiedTurnId = turnId
+        lastErrorNotifiedMessage = message
+        // 自动压缩轮次自身报错时记录原因，供 turn/completed 决定是否降级新建会话
+        if (contextRecovery.active && turnId && turnId === contextRecovery.compactTurnId) {
+          contextRecovery.lastError = message
+        }
         if (!params.willRetry) {
           setTurnActive(false)
           setThreadListStatus(threadId, { type: 'idle' })
+          if (isContextLimitError(message, errorInfo)) {
+            const handled = beginContextRecovery(threadId, message, turnId)
+            if (!handled && contextRecovery.attempts >= MAX_CONTEXT_RECOVERIES) {
+              notifyContextLimitGiveUp(turnId)
+            }
+          }
         }
       } else if (!params.willRetry) {
         cacheThreadStatus(threadId, { type: 'idle' })
@@ -2197,15 +2284,16 @@ function renderContextUsage() {
   const usage = state.tokenUsage
   const last = usage?.last || {}
   const total = usage?.total || {}
-  const windowSize = Number(usage?.modelContextWindow) || 0
   const used =
     Number(last.totalTokens) ||
     (Number(last.inputTokens) || 0) + (Number(last.outputTokens) || 0)
-  if (!windowSize && !used) {
+  if (!usage && !used) {
     contextUsageValueEl.textContent = '--'
     contextUsageEl.title = '上下文窗口与使用量将在对话开始后显示'
     return
   }
+  // 固定使用服务商实际的上下文上限，避免服务端上报值与真实限制不一致导致百分比失真
+  const windowSize = CONTEXT_WINDOW_TOKENS
   const usedText = formatTokenCount(used)
   const windowText = windowSize ? formatTokenCount(windowSize) : '--'
   contextUsageValueEl.textContent = `${usedText} / ${windowText}`
@@ -2250,6 +2338,318 @@ function appendError(message) {
 function appendSystem(message) {
   conversation.appendChild(el(`<div class="msg-system">${escapeHtml(message)}</div>`))
   maybeScroll()
+}
+
+// ---------- 上下文超限自动处理 ----------
+// 报错示例：Input exceeds the context limit (1048568 tokens). Please shorten the input.
+// 处理策略：检测到超限后自动压缩上下文并重试上一条消息；压缩失败则自动新建会话重试，避免用户手动重发。
+// 自动恢复状态机：active 只在压缩/新建会话/发起重试期间为 true，重试轮次启动后交回普通轮次处理。
+const contextRecovery = {
+  active: false,
+  seq: 0, // 每次取消/重置自增，用来丢弃在途异步回调
+  threadId: null,
+  phase: null, // 'compacting' | 'creating-thread' | 'retrying'
+  failedTurnId: null, // 最初报上下文超限的 turn
+  compactTurnId: null, // 自动压缩产生的 turn
+  compactStarted: false,
+  retryTurnId: null, // 自动重试产生的 turn
+  attempts: 0, // 连续自动恢复次数，正常完成一轮后清零
+  payload: null, // 最近一次发送内容，恢复后原样重试
+  lastError: '',
+  compactTimer: 0,
+  waitNoticeShown: false,
+}
+// 记录最近一次已经展示过报错的 turn，避免 error 通知与 turn/completed 重复展示同一条报错
+let lastErrorNotifiedTurnId = null
+let lastErrorNotifiedMessage = ''
+// 记录最近一次由 turn/completed 补展示报错的 turn，避免迟到的 error 通知再展示一遍
+let lastTurnCompletedErrorTurnId = null
+let lastTurnCompletedErrorMessage = ''
+// 已经提示过“自动恢复仍失败”的 turn，避免重复提示
+let lastContextLimitGiveUpTurnId = null
+
+/** 判断报错是否表示上下文超限：优先使用协议错误码，其次匹配各服务商的常见文案 */
+function isContextLimitError(message, errorInfo) {
+  if (errorInfo === 'contextWindowExceeded') return true
+  const text = String(message || '')
+  return CONTEXT_LIMIT_PATTERNS.some((pattern) => pattern.test(text))
+}
+
+/** 清理压缩等待定时器，避免恢复取消后仍触发压缩请求 */
+function clearContextRecoveryTimer() {
+  if (!contextRecovery.compactTimer) return
+  clearTimeout(contextRecovery.compactTimer)
+  contextRecovery.compactTimer = 0
+}
+
+/** 取消并清空自动恢复状态：切换会话、切换 profile、重试启动失败时调用 */
+function cancelContextRecovery() {
+  clearContextRecoveryTimer()
+  contextRecovery.seq += 1
+  contextRecovery.active = false
+  contextRecovery.threadId = null
+  contextRecovery.phase = null
+  contextRecovery.failedTurnId = null
+  contextRecovery.compactTurnId = null
+  contextRecovery.compactStarted = false
+  contextRecovery.retryTurnId = null
+  contextRecovery.attempts = 0
+  contextRecovery.payload = null
+  contextRecovery.lastError = ''
+  contextRecovery.waitNoticeShown = false
+}
+
+/** 自动恢复仍失败时给用户一条明确的收尾提示，同一 turn 只提示一次 */
+function notifyContextLimitGiveUp(turnId) {
+  const key = turnId || 'unknown'
+  if (lastContextLimitGiveUpTurnId === key) return
+  lastContextLimitGiveUpTurnId = key
+  appendSystem('上下文压缩后仍超出模型上限，已停止自动重试；请缩短输入或手动新建会话。')
+}
+
+/** turn/completed 携带失败原因时补展示报错；error 通知已经展示过的同一 turn 不重复展示 */
+function showTurnFailedError(turn) {
+  const message = turn?.error?.message || ''
+  if (!message || !turn?.id) return
+  if (lastTurnCompletedErrorTurnId === turn.id && lastTurnCompletedErrorMessage === message) return
+  lastTurnCompletedErrorTurnId = turn.id
+  lastTurnCompletedErrorMessage = message
+  if (lastErrorNotifiedTurnId === turn.id && lastErrorNotifiedMessage === message) return
+  appendError(message)
+}
+
+/**
+ * 启动上下文超限自动恢复。
+ * @param {string} threadId 发生超限的会话
+ * @param {string} message 服务端返回的报错文案
+ * @param {string|null} turnId 报错对应的 turn
+ * @param {{turnFinished?: boolean}} options turn 是否已经结束（turn/completed 触发时为 true）
+ * @returns {boolean} 是否已接管这次报错（true 表示调用方不需要再展示“无法恢复”提示）
+ */
+function beginContextRecovery(threadId, message, turnId, { turnFinished = false } = {}) {
+  // 只在当前会话内自动处理；后台会话保持原样，切回后可手动重发
+  if (threadId !== state.threadId) return false
+  if (contextRecovery.active) return true
+  if (contextRecovery.attempts >= MAX_CONTEXT_RECOVERIES) return false
+
+  // 没有可重试的发送内容时无法自动恢复，交回报错提示
+  const payload = state.lastTurnRequest
+  if (!payload || payload.threadId !== threadId) return false
+  // 只自动重试最近一次由本页面发起的失败轮次，避免外部发起的 turn 触发重发旧消息
+  if (payload.turnId && turnId && payload.turnId !== turnId) return false
+
+  // 记录恢复上下文，后续压缩与重试都围绕这次失败的 turn 展开
+  contextRecovery.active = true
+  contextRecovery.seq += 1
+  contextRecovery.threadId = threadId
+  contextRecovery.phase = 'compacting'
+  contextRecovery.failedTurnId = turnId || state.turnId || null
+  contextRecovery.compactTurnId = null
+  contextRecovery.compactStarted = false
+  contextRecovery.retryTurnId = null
+  contextRecovery.payload = payload
+  contextRecovery.lastError = message || ''
+  contextRecovery.attempts += 1
+  contextRecovery.waitNoticeShown = false
+  appendSystem('检测到上下文超限，正在自动压缩上下文并重试上一条消息…')
+
+  // turn 已经结束就直接开始压缩；否则等 turn/completed 收尾后再压缩，并加定时器兜底
+  if (turnFinished) {
+    startContextCompaction()
+  } else {
+    clearContextRecoveryTimer()
+    contextRecovery.compactTimer = setTimeout(() => {
+      contextRecovery.compactTimer = 0
+      if (!contextRecovery.active || contextRecovery.compactStarted) return
+      if (contextRecovery.phase !== 'compacting') return
+      startContextCompaction()
+    }, 3000)
+  }
+  return true
+}
+
+/** 调用 thread/compact/start 压缩上下文；请求被拒时直接降级为新建会话 */
+function startContextCompaction() {
+  if (!contextRecovery.active || contextRecovery.compactStarted) return
+  clearContextRecoveryTimer()
+  contextRecovery.compactStarted = true
+  const seq = contextRecovery.seq
+  const threadId = contextRecovery.threadId
+  client.request('thread/compact/start', { threadId }).catch((error) => {
+    // 恢复流程已被取消或切换时丢弃过期回调
+    if (contextRecovery.seq !== seq || !contextRecovery.active) return
+    appendError(`自动压缩上下文失败：${error.message}`)
+    contextRecovery.lastError = error.message
+    fallbackToFreshThread()
+  })
+}
+
+/**
+ * 压缩失败后的降级方案：在当前项目下新建会话并重试上一条消息。
+ * 原会话保留在侧边栏历史中，不会丢失已有对话记录。
+ */
+async function fallbackToFreshThread() {
+  if (!contextRecovery.active || contextRecovery.phase !== 'compacting') return
+  const seq = contextRecovery.seq
+  const payload = contextRecovery.payload
+  if (!payload) {
+    cancelContextRecovery()
+    return
+  }
+
+  // 新建会话本身可能失败，失败时给用户明确提示并结束恢复流程
+  contextRecovery.phase = 'creating-thread'
+  appendSystem('上下文过长无法压缩，正在自动新建会话并重试上一条消息…')
+  try {
+    const permission = getPermissionPreset(state.permissionMode)
+    const res = await client.request('thread/start', {
+      model: payload.model || state.model,
+      approvalPolicy: payload.approvalPolicy || permission.approvalPolicy,
+      sandbox: permission.sandbox,
+      cwd: state.cwd,
+    })
+    if (contextRecovery.seq !== seq) return
+
+    // 切走前先保存旧会话的偏好与内容快照，之后仍可从侧边栏切回查看
+    saveCurrentThreadPref()
+    snapshotCurrentThread()
+    openThreadSeq++
+    state.items.clear()
+    state.expandedChanges = new Set()
+    state.finishedTurns = new Set()
+    state.tokenUsage = null
+    setTurnActive(false)
+    resetPendingRender()
+    conversation.innerHTML = ''
+    renderFileChanges()
+    renderContextUsage()
+
+    // 把新会话接入侧边栏，并把重试目标改到新会话
+    const thread = adoptStartedThread(res, payload.preview || '')
+    payload.threadId = thread.id
+    payload.turnId = null
+    state.lastTurnRequest = null
+    contextRecovery.threadId = thread.id
+    appendSystem('已新建会话，正在重试上一条消息…')
+    conversation.querySelector('.welcome')?.remove()
+    appendLocalUser(payload.input, payload.clientUserMessageId)
+    startRetryTurn()
+  } catch (error) {
+    if (contextRecovery.seq !== seq) return
+    appendError(`自动新建会话失败：${error.message}`)
+    setTurnActive(false)
+    setThreadListStatus(state.threadId, { type: 'idle' })
+    cancelContextRecovery()
+  }
+}
+
+/** 在压缩成功或新建会话后，用原内容重新发起一次 turn/start */
+async function startRetryTurn() {
+  const recovery = contextRecovery
+  if (!recovery.active || !recovery.payload) return
+  const seq = recovery.seq
+  const payload = recovery.payload
+
+  // 先切回运行中状态，让输入框与侧边栏立即反馈
+  recovery.phase = 'retrying'
+  setTurnActive(true)
+  setThreadListStatus(state.threadId, { type: 'active' })
+  try {
+    const res = await client.request('turn/start', {
+      threadId: payload.threadId,
+      clientUserMessageId: payload.clientUserMessageId,
+      input: payload.input,
+      model: payload.model,
+      effort: payload.effort,
+      approvalPolicy: payload.approvalPolicy,
+      sandboxPolicy: payload.sandboxPolicy,
+    })
+    if (recovery.seq !== seq) return
+    // 服务端回传 turnId 后挂到重试轮次，后续流式内容与书签才能正确归属
+    const turnId = res?.turn?.id || state.turnId
+    if (turnId) {
+      recovery.retryTurnId = turnId
+      if (!state.turnId) state.turnId = turnId
+      const entry = state.items.get(payload.clientUserMessageId)
+      if (entry) entry.turnId = turnId
+      markActiveTurnStreaming()
+    }
+    // 重试轮次已启动，恢复流程结束；attempts 保留到该轮成功完成后再清零，避免压缩无效时反复重试
+    recovery.active = false
+    recovery.phase = null
+    recovery.payload = null
+    // 重试已接管，清掉旧载荷，避免后续外部 turn 报错时误重发
+    if (state.lastTurnRequest === payload) state.lastTurnRequest = null
+    clearContextRecoveryTimer()
+  } catch (error) {
+    if (recovery.seq !== seq) return
+    appendError(`自动重试失败：${error.message}`)
+    setTurnActive(false)
+    setThreadListStatus(state.threadId, { type: 'idle' })
+    if (state.lastTurnRequest === payload) state.lastTurnRequest = null
+    cancelContextRecovery()
+  }
+}
+
+/** turn/completed 收尾后推进自动恢复状态机：压缩完成→重试，压缩失败→新建会话，重试失败→停止 */
+function handleTurnCompletedRecovery(turn) {
+  if (!turn) return
+  const recovery = contextRecovery
+
+  // 自动压缩/新建会话/重试启动阶段的轮次由状态机接管
+  if (recovery.active && recovery.threadId === state.threadId) {
+    // 等待原始失败轮次结束：结束后再发起压缩，避免和上一个 turn 抢占线程
+    if (recovery.phase === 'compacting' && !recovery.compactStarted && turn.id === recovery.failedTurnId) {
+      startContextCompaction()
+      return
+    }
+    // 压缩轮次完成/失败：成功则重试，失败则降级新建会话
+    if (recovery.phase === 'compacting' && recovery.compactStarted && turn.id !== recovery.failedTurnId) {
+      if (turn.status === 'completed') {
+        appendSystem('上下文压缩完成，正在自动重试上一条消息…')
+        startRetryTurn()
+      } else if (turn.status === 'interrupted') {
+        appendSystem('已取消自动压缩上下文')
+        cancelContextRecovery()
+      } else {
+        const reason = turn.error?.message || recovery.lastError || ''
+        showTurnFailedError(turn)
+        if (reason) recovery.lastError = reason
+        fallbackToFreshThread()
+      }
+      return
+    }
+    // 重试轮次极快结束（响应还没回来）：提前收尾，避免后续重复恢复
+    if (recovery.phase === 'retrying' && (!recovery.retryTurnId || turn.id === recovery.retryTurnId)) {
+      const failedByContext = turn.status === 'failed' && isContextLimitError(turn.error?.message, turn.error?.codexErrorInfo)
+      cancelContextRecovery()
+      if (failedByContext) notifyContextLimitGiveUp(turn.id)
+      return
+    }
+    // 新建会话期间旧轮次的收尾通知直接忽略
+    if (recovery.phase === 'creating-thread') return
+  }
+
+  // 普通失败轮次：展示报错（若 error 通知还没展示过）并检测上下文超限
+  if (turn.status === 'failed') {
+    const message = turn.error?.message || ''
+    showTurnFailedError(turn)
+    if (isContextLimitError(message, turn.error?.codexErrorInfo)) {
+      const handled = beginContextRecovery(state.threadId, message, turn.id, { turnFinished: true })
+      if (!handled && contextRecovery.attempts >= MAX_CONTEXT_RECOVERIES) {
+        notifyContextLimitGiveUp(turn.id)
+      }
+    } else {
+      // 非上下文超限的失败不占用自动恢复次数
+      if (!contextRecovery.active) contextRecovery.attempts = 0
+    }
+    return
+  }
+
+  // 正常完成或被用户中断的轮次清零连续恢复计数，之后再次超限仍可自动处理
+  if (!contextRecovery.active && (turn.status === 'completed' || turn.status === 'interrupted')) {
+    contextRecovery.attempts = 0
+  }
 }
 
 // 标记本轮结束：先记录 turnId，等本帧的 Markdown 同步与滚动结束后再插入分割线
@@ -2825,6 +3225,40 @@ function finishFavoriteDrag(commit) {
   renderFavoriteList()
 }
 
+// 左侧单条会话记录：项目分组与「最近记录」共用，showProject 时在时间行补充所属项目名
+function renderThreadItem(thread, { showProject = false } = {}) {
+  const active = thread.id === state.threadId ? ' active' : ''
+  const favorited = isFavoriteThread(thread.id)
+  const time = new Date(thread.updatedAt * 1000).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  // 侧边栏只标记运行中的会话，ready 不显示
+  const working = thread.status?.type === 'active'
+  const cwd = thread.cwd || ''
+  const projectName = cwd.split('/').filter(Boolean).pop() || cwd || '未指定项目'
+  return `
+            <div class="thread-item${active}" data-thread="${escapeHtml(thread.id)}">
+              <div class="thread-top">
+                <div class="thread-preview">${escapeHtml(thread.name || thread.preview || '新对话')}</div>
+                <button class="thread-favorite${favorited ? ' active' : ''}" type="button"
+                  data-thread-favorite="${escapeHtml(thread.id)}"
+                  title="${favorited ? '取消收藏' : '收藏'}"
+                  aria-label="${favorited ? '取消收藏' : '收藏'}"
+                  aria-pressed="${favorited}">
+                  ${FAVORITE_STAR_ICON}
+                </button>
+              </div>
+              <div class="thread-time">
+                ${showProject ? `<span class="favorite-project">${escapeHtml(projectName)}</span>` : ''}
+                <span>${time}</span>
+                ${working ? '<span class="thread-state working">working</span>' : ''}
+              </div>
+            </div>`
+}
+
 // 右侧收藏栏：优先使用左侧列表里的最新会话信息，缺失时回落到收藏时保存的快照
 function renderFavoriteList() {
   // 行内编辑标题或拖拽排序期间暂停重绘，避免替换节点打断交互
@@ -2888,7 +3322,7 @@ function renderThreadList() {
   const groups = visibleProjectGroups()
   renderProjectFooter(groups)
   syncGitWatch(groups)
-  const html = groups
+  const groupsHtml = groups
     .map((group) => {
       const collapsed = !state.expandedProjects.has(group.key)
       // 当前打开的会话属于该项目时，高亮项目标题作为会话页面的归属提示
@@ -2914,37 +3348,7 @@ function renderThreadList() {
         const currentThread = group.threads.find((thread) => thread.id === state.threadId)
         if (currentThread) shownThreads.push(currentThread)
       }
-      const threads = shownThreads
-        .map((thread) => {
-          const active = thread.id === state.threadId ? ' active' : ''
-          const favorited = isFavoriteThread(thread.id)
-          const time = new Date(thread.updatedAt * 1000).toLocaleString('zh-CN', {
-            month: '2-digit',
-            day: '2-digit',
-            hour: '2-digit',
-            minute: '2-digit',
-          })
-          // 侧边栏只标记运行中的会话，ready 不显示
-          const working = thread.status?.type === 'active'
-          return `
-            <div class="thread-item${active}" data-thread="${escapeHtml(thread.id)}">
-              <div class="thread-top">
-                <div class="thread-preview">${escapeHtml(thread.name || thread.preview || '新对话')}</div>
-                <button class="thread-favorite${favorited ? ' active' : ''}" type="button"
-                  data-thread-favorite="${escapeHtml(thread.id)}"
-                  title="${favorited ? '取消收藏' : '收藏'}"
-                  aria-label="${favorited ? '取消收藏' : '收藏'}"
-                  aria-pressed="${favorited}">
-                  ${FAVORITE_STAR_ICON}
-                </button>
-              </div>
-              <div class="thread-time">
-                <span>${time}</span>
-                ${working ? '<span class="thread-state working">working</span>' : ''}
-              </div>
-            </div>`
-        })
-        .join('')
+      const threads = shownThreads.map((thread) => renderThreadItem(thread)).join('')
       return `
         <div class="project-group${collapsed ? ' collapsed' : ''}${projectActive ? ' active' : ''}" data-project="${escapeHtml(group.key)}">
           <div class="project-header">
@@ -2972,6 +3376,37 @@ function renderThreadList() {
         </div>`
     })
     .join('')
+  // 项目分组下方追加「最近记录」：跨项目按更新时间倒序取最近 10 条，不受各项目折叠状态影响；
+  // 从侧边栏移除的项目同样不出现，避免与右键「移除项目」的意图冲突
+  const recentThreads = state.threads
+    .filter((thread) => !state.hiddenProjects.has(thread.cwd || ''))
+    .slice()
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+    .slice(0, MAX_RECENT_THREADS)
+  const recentCollapsed = state.recentCollapsed
+  const recentHtml = recentThreads.length
+    ? `
+        <div class="project-group recent-group${recentCollapsed ? ' collapsed' : ''}">
+          <div class="project-header">
+            <button class="project-toggle" type="button" data-recent-toggle
+              aria-expanded="${!recentCollapsed}" title="按更新时间倒序展示最近 ${MAX_RECENT_THREADS} 条历史记录">
+              <svg class="project-arrow" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span class="project-meta">
+                <span class="project-title-row">
+                  <span class="project-name">最近记录</span>
+                  <span class="project-count">${recentThreads.length}</span>
+                </span>
+              </span>
+            </button>
+          </div>
+          <div class="project-threads recent-threads">${recentThreads
+            .map((thread) => renderThreadItem(thread, { showProject: true }))
+            .join('')}</div>
+        </div>`
+    : ''
+  const html = `${groupsHtml}${recentHtml}`
   // HTML 未变化时不碰 DOM，流式状态通知不会重建左侧列表
   if (threadListHtml !== html) {
     threadListHtml = html
@@ -3168,7 +3603,9 @@ function beginChatTitleEdit() {
 // 左侧会话列表行内重命名：优先编辑指定会话项，找不到时回落到标题栏
 function beginSidebarTitleEdit(threadId) {
   if (!threadId || titleEditing) return
-  const item = threadList.querySelector(`[data-thread="${CSS.escape(threadId)}"]`)
+  // 同一会话可能同时出现在项目分组与「最近记录」中，优先编辑当前可见的那一条
+  const items = [...threadList.querySelectorAll(`[data-thread="${CSS.escape(threadId)}"]`)]
+  const item = items.find((node) => node.offsetParent !== null) || items[0]
   const preview = item?.querySelector('.thread-preview')
   if (preview) beginTitleEdit(preview, threadId, 'thread-title-input')
   else if (state.threadId === threadId) beginChatTitleEdit()
@@ -3179,6 +3616,8 @@ let openThreadSeq = 0
 async function openThread(threadId) {
   // 切换前先保存当前会话的选择，避免未触发 change 时丢失
   saveCurrentThreadPref()
+  // 切换会话时放弃尚未完成的自动恢复，避免旧会话的重试落到新会话上
+  cancelContextRecovery()
   const seq = ++openThreadSeq
   const res = await request('thread/read', { threadId, includeTurns: true })
   if (seq !== openThreadSeq) return
@@ -3249,6 +3688,8 @@ async function openThread(threadId) {
 async function newThread() {
   // 切换前先保存当前会话的选择
   saveCurrentThreadPref()
+  // 主动新建会话时取消尚未完成的自动恢复
+  cancelContextRecovery()
   openThreadSeq++
   // 保留当前会话缓存，之后从侧边栏切回仍能看到本轮内容
   snapshotCurrentThread()
@@ -3415,15 +3856,8 @@ function renderPendingImages() {
 }
 
 // ---------- 发送与中断 ----------
-async function ensureThread(text) {
-  if (state.threadId) return
-  const permission = getPermissionPreset(state.permissionMode)
-  const res = await request('thread/start', {
-    model: state.model,
-    approvalPolicy: permission.approvalPolicy,
-    sandbox: permission.sandbox,
-    cwd: state.cwd,
-  })
+// 把 thread/start 返回的新会话接入本地状态与侧边栏；新建会话与上下文超限自动新建共用
+function adoptStartedThread(res, text = '') {
   const thread = res.thread
   state.threadId = thread.id
   state.tokenUsage = null
@@ -3448,9 +3882,31 @@ async function ensureThread(text) {
   }
   state.threads = [optimistic, ...state.threads.filter((item) => item.id !== thread.id)]
   renderThreadList()
+  return thread
+}
+
+async function ensureThread(text) {
+  if (state.threadId) return
+  const permission = getPermissionPreset(state.permissionMode)
+  const res = await request('thread/start', {
+    model: state.model,
+    approvalPolicy: permission.approvalPolicy,
+    sandbox: permission.sandbox,
+    cwd: state.cwd,
+  })
+  adoptStartedThread(res, text)
 }
 
 async function send() {
+  // 自动压缩/新建会话期间不允许再发新消息，避免和恢复流程抢同一个线程
+  if (contextRecovery.active) {
+    if (!contextRecovery.waitNoticeShown) {
+      contextRecovery.waitNoticeShown = true
+      appendSystem('正在自动处理上下文超限，请稍候…')
+    }
+    return
+  }
+
   const text = input.value.trim()
   if (!text && !pendingImages.length) return
 
@@ -3469,9 +3925,25 @@ async function send() {
   // 不等 thread/start 或 turn/start 返回，先把用户气泡放进对话流，避免发送后长时间无反馈
   const userMessageId = nextLocalUserMessageId()
   const localUserEntry = appendLocalUser(userInput, userMessageId)
+  const permission = getPermissionPreset(state.permissionMode)
+  // 记录本次发送，后续若因上下文超限失败，自动压缩/新建会话后按这份内容原样重试
+  const turnRequest = {
+    threadId: state.threadId,
+    turnId: null,
+    clientUserMessageId: userMessageId,
+    input: userInput,
+    model: state.model,
+    effort: state.effort,
+    approvalPolicy: permission.approvalPolicy,
+    sandboxPolicy: permission.sandboxPolicy,
+    preview: text || '[图片]',
+  }
+  // 标记本次发送走的是追加指令（steer）还是新开轮次，失败后决定是否等原轮次收尾
+  let steering = false
 
   try {
     await ensureThread(text || '[图片]')
+    turnRequest.threadId = state.threadId
     // 接管外部发起的对话时可能只知道线程在运行、不知道 turnId，
     // 先从历史里找到进行中的 turn，才能正确走追加指令（steer）分支
     if (state.turnActive && !state.turnId) {
@@ -3487,6 +3959,9 @@ async function send() {
     }
     if (state.turnActive && state.turnId) {
       // 运行中发送：作为追加指令注入当前 turn；服务端不回推 userMessage，乐观气泡已在发送时插入
+      steering = true
+      turnRequest.turnId = state.turnId
+      state.lastTurnRequest = turnRequest
       await request('turn/steer', {
         threadId: state.threadId,
         clientUserMessageId: userMessageId,
@@ -3497,7 +3972,10 @@ async function send() {
       setTurnActive(true)
       // 立即把当前会话标记为运行中，侧边栏 working 不等服务端通知
       setThreadListStatus(state.threadId, { type: 'active' })
-      const permission = getPermissionPreset(state.permissionMode)
+      state.lastTurnRequest = turnRequest
+      // 用户重新发送后清零连续恢复计数，允许再次自动处理上下文超限
+      contextRecovery.attempts = 0
+      lastContextLimitGiveUpTurnId = null
       const res = await request('turn/start', {
         threadId: state.threadId,
         clientUserMessageId: userMessageId,
@@ -3510,15 +3988,26 @@ async function send() {
       // 服务端回传的 turnId 用于后续轮次书签与缓存对齐；若通知先到，以已有 turnId 为准
       const turnId = res?.turn?.id || state.turnId
       if (turnId) {
+        turnRequest.turnId = turnId
         if (!state.turnId) state.turnId = turnId
         if (localUserEntry) localUserEntry.turnId = turnId
         // turn/start 返回 turnId 后重算光标归属，让后续 agent 条目挂到当前轮次
         markActiveTurnStreaming()
       }
     }
-  } catch {
+  } catch (error) {
+    const activeTurnId = state.turnId
     setTurnActive(false)
     setThreadListStatus(state.threadId, { type: 'idle' })
+    // turn/start / turn/steer 请求本身被拒时，同样尝试自动处理上下文超限
+    if (isContextLimitError(error?.message)) {
+      // steer 失败时原轮次可能仍在运行，等它结束再压缩，避免抢占同一个线程
+      const turnFinished = !steering || !activeTurnId
+      const handled = beginContextRecovery(state.threadId, error.message, activeTurnId, { turnFinished })
+      if (!handled && contextRecovery.attempts >= MAX_CONTEXT_RECOVERIES) {
+        notifyContextLimitGiveUp(activeTurnId)
+      }
+    }
   }
 }
 
@@ -3581,6 +4070,10 @@ client.onGitState((states) => {
 })
 
 // 终端 cx -s 切换 profile 后，桥接器会重启 app-server 并广播新 profile 指纹
+client.onFavorites(({ profile, favorites }) => {
+  applyFavoriteThreadsFromServer(profile, favorites)
+})
+
 client.onProfileChange(async ({ hash } = {}) => {
   const changed = Boolean(hash && hash !== state.profileHash)
   if (hash) state.profileHash = hash
@@ -3597,6 +4090,9 @@ client.onProfileChange(async ({ hash } = {}) => {
   // 收藏与运行状态都随 profile 切换，必须让侧边栏渲染缓存失效
   invalidateSidebarRenderCaches()
   renderFavoriteList()
+  client.loadFavorites(state.profileHash)
+  // profile 切换会重启 app-server，旧的自动恢复流程已失效
+  cancelContextRecovery()
   setTurnActive(false)
   await refreshModels()
   if (state.threadId) {
@@ -3793,6 +4289,12 @@ threadList.addEventListener('click', (e) => {
     const key = toggle.dataset.projectToggle || ''
     if (state.expandedProjects.has(key)) state.expandedProjects.delete(key)
     else expandOnlyProject(key)
+    renderThreadList()
+    return
+  }
+  // 「最近记录」标题折叠：独立于项目分组的折叠状态
+  if (e.target.closest('[data-recent-toggle]')) {
+    state.recentCollapsed = !state.recentCollapsed
     renderThreadList()
     return
   }
@@ -4084,6 +4586,7 @@ async function init() {
   // 默认工作目录由 dev server 注入，用户可在侧边栏切换
   setCwd(document.querySelector('meta[name="codex-cwd"]')?.content ?? null)
   renderFavoriteList()
+  client.loadFavorites(state.profileHash)
   renderFileChanges()
   // 模型与会话列表并行加载，缩短启动空白时间
   const [, threads] = await Promise.all([refreshModels(), refreshThreads()])

@@ -11,7 +11,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 // codex 配置目录：优先 CODEX_HOME，否则 ~/.codex
-const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex')
+export const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex')
 
 // 当前 profile 指纹：只看 auth.json（软链指向 + 文件内容）
 // 不能把 config.toml 算进来：codex 会往里写项目信任等无关配置，文件一变指纹就变，
