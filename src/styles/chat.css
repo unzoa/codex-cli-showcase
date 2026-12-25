@@ -264,6 +264,12 @@
   max-width: 100%;
 }
 
+/* 直接挂在对话流里的 MCP/CodeGraph 卡片同样按内容收缩，避免整行铺满 */
+.conversation > .tool-card {
+  width: fit-content;
+  max-width: 100%;
+}
+
 .tool-grid > .tool-card .tool-head {
   padding: 6px 10px;
   gap: 8px;
@@ -273,15 +279,10 @@
   flex: none;
 }
 
-/* 状态文案从运行中变为完成时会变长，固定最小宽度避免相邻卡片重新换行 */
-.tool-grid > .tool-card .tool-status {
-  min-width: 86px;
-  text-align: right;
+.conversation > .tool-card .tool-name {
+  flex: 0 1 auto;
+  min-width: 0;
 }
-
-/* 命令卡片左侧「正在运行」动画与「命令执行」宽度不同，右侧退出码/耗时也预留固定宽度 */
-.tool-grid > .cmd-card .tool-name { min-width: 72px; }
-.tool-grid > .cmd-card .tool-status { min-width: 108px; }
 
 /* 点击展开输出时占满整行，避免把同一行的小卡片挤变形 */
 .tool-grid > .tool-card.open {
