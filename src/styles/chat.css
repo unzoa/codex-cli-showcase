@@ -1233,7 +1233,66 @@
 .changes-sidebar .file-path { min-width: 0; }
 .changes-sidebar .file-diff { margin: 0 0 6px; }
 
+/* 收藏记录拖拽排序：手柄负责触发拖拽，插入线显示落点，不改变原有卡片高度 */
+.favorite-item {
+  position: relative;
+}
+
 .favorite-item .thread-time { gap: 5px; }
+
+.favorite-drag-handle {
+  flex: none;
+  width: 12px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+  opacity: 0.55;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  transition: color 0.15s, opacity 0.15s;
+}
+
+.favorite-item:hover .favorite-drag-handle {
+  opacity: 1;
+  color: var(--text-dim);
+}
+
+.favorite-drag-handle:active { cursor: grabbing; }
+
+.favorite-drag-handle svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+
+.favorite-item.dragging {
+  /* 拖拽中的当前会话不再吸顶，避免拖拽时位置跳动 */
+  position: relative;
+  top: auto;
+  opacity: 0.45;
+}
+
+.favorite-item.dragging .favorite-drag-handle { cursor: grabbing; }
+
+.favorite-item.drag-before::before,
+.favorite-item.drag-after::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  z-index: 1;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+  pointer-events: none;
+}
+
+.favorite-item.drag-before::before { top: -4px; }
+.favorite-item.drag-after::after { bottom: -4px; }
 
 .favorite-project {
   max-width: 82px;

@@ -93,6 +93,8 @@ function setClassFlag(node, className, enabled) {
 
 // 收藏星标 icon：左侧会话记录与右侧收藏栏共用
 const FAVORITE_STAR_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.98 4.02 4.44.64-3.21 3.13.76 4.42L8 11.62l-3.97 2.09.76-4.42L1.58 6.16l4.44-.64L8 1.5z"/></svg>`
+// 收藏记录拖拽手柄 icon：六点栅格，提示该记录可以上下拖动排序
+const FAVORITE_DRAG_ICON = `<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="3.5" cy="3" r="1"/><circle cx="8.5" cy="3" r="1"/><circle cx="3.5" cy="6" r="1"/><circle cx="8.5" cy="6" r="1"/><circle cx="3.5" cy="9" r="1"/><circle cx="8.5" cy="9" r="1"/></svg>`
 
 // 对话流只渲染明确支持的 ThreadItem 类型；reasoning 以及协议新增/隐藏类型直接忽略，
 // 不创建 DOM、不写入会话缓存，避免出现“事件：xxx”节点撑开布局造成闪动。
@@ -624,7 +626,7 @@ const state = {
   expandedProjects: new Set(),
   // 用户从侧边栏移除的项目（cwd），只影响展示，不删除项目下的历史会话
   hiddenProjects: loadHiddenProjects(profileHash),
-  // 用户收藏到右侧栏的会话快照，按收藏时间倒序保存
+  // 用户收藏到右侧栏的会话快照，按收藏栏当前展示顺序保存，支持拖拽调整
   favoriteThreads: loadFavoriteThreads(profileHash),
   // 文件变更栏里已展开 diff 的文件路径，实时更新重绘时保留展开状态
   expandedChanges: new Set(),
@@ -2526,7 +2528,7 @@ function isFavoriteThread(threadId) {
   return state.favoriteThreads.some((thread) => thread.id === threadId)
 }
 
-// 切换会话收藏状态：收藏时保存快照，取消时从右侧栏移除
+// 切换会话收藏状态：新收藏置顶并保存快照，取消时从右侧栏移除
 function toggleFavorite(threadId) {
   const index = state.favoriteThreads.findIndex((thread) => thread.id === threadId)
   if (index >= 0) {
@@ -2560,6 +2562,11 @@ let titleEditing = false
 // 左侧会话列表与右侧收藏栏最近一次渲染的 HTML，内容未变时不触碰 DOM
 let threadListHtml = null
 let favoriteListHtml = null
+// 收藏栏拖拽排序状态：按下手柄后记录指针信息，移动超过阈值才真正进入拖拽
+let favoriteDrag = null
+let favoriteDropTarget = null
+let favoriteSuppressClick = false
+let favoriteSuppressClickTimer = 0
 
 // 行内编辑会临时替换 DOM 节点，进入/退出编辑时清掉缓存，确保下一次渲染能真正写回
 function invalidateSidebarRenderCaches() {
@@ -2567,10 +2574,117 @@ function invalidateSidebarRenderCaches() {
   favoriteListHtml = null
 }
 
+// 清理收藏记录上的插入位置指示线
+function clearFavoriteDropIndicator() {
+  favoriteList.querySelectorAll('.drag-before, .drag-after').forEach((item) => {
+    item.classList.remove('drag-before', 'drag-after')
+  })
+}
+
+// 按指针纵坐标找到最近的收藏记录，并判断应插在该记录之前还是之后
+function findFavoriteDropTarget(clientY) {
+  if (!favoriteDrag) return null
+  const items = [...favoriteList.querySelectorAll('[data-favorite-thread]')].filter(
+    (item) => item.dataset.favoriteThread !== favoriteDrag.id,
+  )
+  if (!items.length) return null
+  // 排除被拖拽记录后取最近邻，避免指针在记录内部移动时插入线跳到列表末尾
+  let nearest = items[0]
+  let nearestDistance = Infinity
+  for (const item of items) {
+    const rect = item.getBoundingClientRect()
+    const distance = Math.abs(clientY - (rect.top + rect.height / 2))
+    if (distance < nearestDistance) {
+      nearestDistance = distance
+      nearest = item
+    }
+  }
+  const rect = nearest.getBoundingClientRect()
+  return {
+    item: nearest,
+    id: nearest.dataset.favoriteThread,
+    placeAfter: clientY > rect.top + rect.height / 2,
+  }
+}
+
+// 拖拽时刷新插入指示线，并在指针靠近收藏栏上下边缘时自动滚动列表
+function updateFavoriteDragTarget(clientX, clientY) {
+  if (!favoriteDrag) return
+  const sidebarRect = favoritesSidebar.getBoundingClientRect()
+  const insideSidebar =
+    clientX >= sidebarRect.left &&
+    clientX <= sidebarRect.right &&
+    clientY >= sidebarRect.top &&
+    clientY <= sidebarRect.bottom
+  if (!insideSidebar) {
+    clearFavoriteDropIndicator()
+    favoriteDropTarget = null
+    return
+  }
+  const edge = 36
+  if (clientY < sidebarRect.top + edge) favoritesSidebar.scrollTop -= 14
+  else if (clientY > sidebarRect.bottom - edge) favoritesSidebar.scrollTop += 14
+  clearFavoriteDropIndicator()
+  favoriteDropTarget = findFavoriteDropTarget(clientY)
+  if (!favoriteDropTarget) return
+  favoriteDropTarget.item.classList.add(
+    favoriteDropTarget.placeAfter ? 'drag-after' : 'drag-before',
+  )
+}
+
+// 把收藏记录移动到目标记录之前或之后，并持久化新的展示顺序
+function reorderFavoriteThread(threadId, targetId, placeAfter) {
+  if (!threadId || !targetId || threadId === targetId) return false
+  const from = state.favoriteThreads.findIndex((thread) => thread.id === threadId)
+  if (from < 0) return false
+  const previousOrder = state.favoriteThreads.map((thread) => thread.id).join('\n')
+  const [moved] = state.favoriteThreads.splice(from, 1)
+  const targetIndex = state.favoriteThreads.findIndex((thread) => thread.id === targetId)
+  if (targetIndex < 0) {
+    state.favoriteThreads.splice(from, 0, moved)
+    return false
+  }
+  state.favoriteThreads.splice(targetIndex + (placeAfter ? 1 : 0), 0, moved)
+  const nextOrder = state.favoriteThreads.map((thread) => thread.id).join('\n')
+  if (nextOrder === previousOrder) return false
+  persistFavoriteThreads()
+  return true
+}
+
+// 结束收藏栏拖拽：按需提交排序结果，清理临时样式并恢复列表重绘
+function finishFavoriteDrag(commit) {
+  const drag = favoriteDrag
+  if (!drag) return
+  if (commit && favoriteDropTarget) {
+    reorderFavoriteThread(drag.id, favoriteDropTarget.id, favoriteDropTarget.placeAfter)
+  }
+  clearFavoriteDropIndicator()
+  drag.item.classList.remove('dragging')
+  if (drag.started) {
+    // 拖拽结束后浏览器可能补发 click，短暂抑制避免误打开会话
+    favoriteSuppressClick = true
+    clearTimeout(favoriteSuppressClickTimer)
+    favoriteSuppressClickTimer = setTimeout(() => {
+      favoriteSuppressClick = false
+    }, 50)
+  }
+  favoriteDrag = null
+  favoriteDropTarget = null
+  try {
+    if (drag.handle.hasPointerCapture?.(drag.pointerId)) {
+      drag.handle.releasePointerCapture(drag.pointerId)
+    }
+  } catch {
+    // 指针已失效时浏览器会自动释放捕获，这里无需额外处理
+  }
+  // 拖拽期间暂停了收藏栏重绘，结束时统一同步一次最新状态
+  renderFavoriteList()
+}
+
 // 右侧收藏栏：优先使用左侧列表里的最新会话信息，缺失时回落到收藏时保存的快照
 function renderFavoriteList() {
-  // 行内编辑标题期间暂停重绘，避免替换掉正在输入的输入框
-  if (titleEditing) return
+  // 行内编辑标题或拖拽排序期间暂停重绘，避免替换节点打断交互
+  if (titleEditing || favoriteDrag) return
   const countText = String(state.favoriteThreads.length)
   if (favoritesCount.textContent !== countText) favoritesCount.textContent = countText
   const html = !state.favoriteThreads.length
@@ -2595,6 +2709,9 @@ function renderFavoriteList() {
           return `
         <div class="thread-item favorite-item${active}" data-favorite-thread="${escapeHtml(fav.id)}">
           <div class="thread-top">
+            <span class="favorite-drag-handle" title="拖拽调整顺序" aria-hidden="true">
+              ${FAVORITE_DRAG_ICON}
+            </span>
             <div class="thread-preview">${escapeHtml(preview)}</div>
             <button class="thread-favorite active" type="button" data-favorite-remove="${escapeHtml(fav.id)}"
               title="取消收藏" aria-label="取消收藏" aria-pressed="true">
@@ -3539,6 +3656,11 @@ threadList.addEventListener('click', (e) => {
 
 // 右侧收藏栏：点击记录打开会话，点击星标取消收藏
 favoriteList.addEventListener('click', (e) => {
+  if (favoriteSuppressClick || e.target.closest('.favorite-drag-handle')) {
+    e.preventDefault()
+    e.stopPropagation()
+    return
+  }
   const removeBtn = e.target.closest('[data-favorite-remove]')
   if (removeBtn) {
     e.stopPropagation()
@@ -3556,6 +3678,66 @@ favoriteList.addEventListener('click', (e) => {
     // 打开会话后同步在左侧边栏展开所属项目并滚动到该记录
     openThread(threadId).then(() => revealThreadInSidebar(threadId))
   }
+})
+
+// 收藏栏拖拽排序：按住左侧手柄后移动超过 4px 才进入拖拽，避免普通点击误触
+favoriteList.addEventListener('pointerdown', (e) => {
+  if (favoriteDrag || titleEditing || e.button !== 0) return
+  const handle = e.target.closest('.favorite-drag-handle')
+  const item = handle?.closest('[data-favorite-thread]')
+  if (!handle || !item) return
+  e.preventDefault()
+  favoriteSuppressClick = false
+  clearTimeout(favoriteSuppressClickTimer)
+  favoriteDrag = {
+    id: item.dataset.favoriteThread,
+    pointerId: e.pointerId,
+    startY: e.clientY,
+    started: false,
+    handle,
+    item,
+  }
+  try {
+    handle.setPointerCapture(e.pointerId)
+  } catch {
+    // 指针捕获不可用时仍可在列表内拖拽
+  }
+})
+
+// 指针捕获或移出收藏栏时都继续跟踪，避免在栏外松手后残留拖拽状态
+window.addEventListener('pointermove', (e) => {
+  const drag = favoriteDrag
+  if (!drag || e.pointerId !== drag.pointerId) return
+  if (!drag.started) {
+    if (Math.abs(e.clientY - drag.startY) < 4) return
+    drag.started = true
+    favoriteSuppressClick = true
+    drag.item.classList.add('dragging')
+  }
+  e.preventDefault()
+  updateFavoriteDragTarget(e.clientX, e.clientY)
+})
+
+window.addEventListener('pointerup', (e) => {
+  const drag = favoriteDrag
+  if (!drag || e.pointerId !== drag.pointerId) return
+  finishFavoriteDrag(drag.started)
+})
+
+window.addEventListener('pointercancel', (e) => {
+  const drag = favoriteDrag
+  if (!drag || e.pointerId !== drag.pointerId) return
+  finishFavoriteDrag(false)
+})
+
+// 窗口失焦时取消未完成的拖拽，避免拖拽状态残留
+window.addEventListener('blur', () => {
+  if (favoriteDrag) finishFavoriteDrag(false)
+})
+
+// 拖拽过程中按 Esc 取消排序，不改变当前收藏顺序
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && favoriteDrag?.started) finishFavoriteDrag(false)
 })
 
 // 右侧文件变更栏：点击文件行展开/收起对应 diff
