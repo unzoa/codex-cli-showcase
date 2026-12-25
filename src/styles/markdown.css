@@ -2,7 +2,7 @@
 .markdown {
   font-size: 14.5px;
   line-height: 1.75;
-  color: var(--text);
+  color: var(--conversation-text);
   word-break: break-word;
 }
 
@@ -40,7 +40,7 @@
 
 .markdown a:hover { border-bottom-color: var(--accent); }
 
-.markdown strong { color: var(--text-strong); font-weight: 600; }
+.markdown strong { color: var(--conversation-strong); font-weight: 600; }
 
 .markdown ul, .markdown ol {
   margin: 0.75em 0;
@@ -142,7 +142,7 @@
   cursor: pointer;
 }
 
-.markdown .btn-copy:hover { color: var(--text); border-color: var(--border-hover); }
+.markdown .btn-copy:hover { color: var(--conversation-strong); border-color: var(--border-hover); }
 
 .markdown pre {
   margin: 0;
@@ -151,7 +151,7 @@
   font-family: var(--mono);
   font-size: 12.8px;
   line-height: 1.7;
-  color: var(--text);
+  color: var(--conversation-text);
   tab-size: 2;
 }
 
@@ -178,7 +178,7 @@
 
 .markdown th {
   background: var(--bg-elevated);
-  color: var(--text);
+  color: var(--conversation-strong);
   font-weight: 600;
   white-space: nowrap;
 }

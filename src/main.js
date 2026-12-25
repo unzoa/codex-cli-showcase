@@ -95,6 +95,9 @@ function setClassFlag(node, className, enabled) {
 const FAVORITE_STAR_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.98 4.02 4.44.64-3.21 3.13.76 4.42L8 11.62l-3.97 2.09.76-4.42L1.58 6.16l4.44-.64L8 1.5z"/></svg>`
 // 收藏记录拖拽手柄 icon：六点栅格，提示该记录可以上下拖动排序
 const FAVORITE_DRAG_ICON = `<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="3.5" cy="3" r="1"/><circle cx="8.5" cy="3" r="1"/><circle cx="3.5" cy="6" r="1"/><circle cx="8.5" cy="6" r="1"/><circle cx="3.5" cy="9" r="1"/><circle cx="8.5" cy="9" r="1"/></svg>`
+// 整轮复制按钮 icon：默认显示重叠纸片，复制成功后切换为对勾
+const TURN_COPY_ICON = `<svg class="turn-copy-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`
+const TURN_COPIED_ICON = `<svg class="turn-copied-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 
 // 对话流只渲染明确支持的 ThreadItem 类型；reasoning 以及协议新增/隐藏类型直接忽略，
 // 不创建 DOM、不写入会话缓存，避免出现“事件：xxx”节点撑开布局造成闪动。
@@ -267,6 +270,10 @@ document.querySelector('#app').innerHTML = `
                 <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </span>
+            <span class="context-usage" id="context-usage" title="上下文窗口与使用量将在对话开始后显示">
+              <span class="context-usage-label">上下文</span>
+              <span class="context-usage-value" id="context-usage-value">--</span>
+            </span>
           </span>
           <button class="theme-toggle" id="btn-theme" type="button" title="切换到浅色模式" aria-label="切换到浅色模式">
             <svg class="theme-icon theme-icon-sun" viewBox="0 0 16 16" aria-hidden="true">
@@ -342,6 +349,8 @@ const workState = document.querySelector('#work-state')
 const modelSelect = document.querySelector('#model-select')
 const effortSelect = document.querySelector('#effort-select')
 const permissionSelect = document.querySelector('#permission-select')
+const contextUsageEl = document.querySelector('#context-usage')
+const contextUsageValueEl = document.querySelector('#context-usage-value')
 const themeToggle = document.querySelector('#btn-theme')
 const threadList = document.querySelector('#thread-list')
 const btnRefreshThreads = document.querySelector('#btn-refresh-threads')
@@ -643,6 +652,8 @@ const state = {
   models: [],
   // 当前权限模式，底部权限下拉切换后对后续 turn 生效
   permissionMode: DEFAULT_PERMISSION_MODE,
+  // 当前会话最近一次上下文用量，由 thread/tokenUsage/updated 通知更新
+  tokenUsage: null,
   items: new Map(),
   // 已追加结束分割线的 turn id，避免同一轮重复追加
   finishedTurns: new Set(),
@@ -928,9 +939,16 @@ function renderItem(item, { scroll = true, syncChanges = true } = {}) {
   }
 
   if (entry.el) {
-    // 命令执行与文件变更卡片放进同一个网格容器，从左到右排列并自动换行
-    if (item.type === 'commandExecution' || item.type === 'fileChange') appendToToolGrid(entry.el)
-    else conversation.appendChild(entry.el)
+    // 命令执行、文件变更与 MCP 工具调用卡片放进同一个网格容器，从左到右排列并自动换行
+    if (
+      item.type === 'commandExecution' ||
+      item.type === 'fileChange' ||
+      item.type === 'mcpToolCall'
+    ) {
+      appendToToolGrid(entry.el)
+    } else {
+      conversation.appendChild(entry.el)
+    }
     if (scroll) maybeScroll()
   }
   // 文件变更条目会改变当前会话的变更汇总，实时与历史回放都同步到右侧栏
@@ -939,7 +957,7 @@ function renderItem(item, { scroll = true, syncChanges = true } = {}) {
   return entry
 }
 
-// 工具小卡片容器（命令执行 / 文件变更）：紧跟在对话流末尾时复用，遇到其他消息后重新开一组
+// 工具小卡片容器（命令执行 / 文件变更 / MCP 调用）：紧跟在对话流末尾时复用，遇到其他消息后重新开一组
 function appendToToolGrid(node) {
   let grid = conversation.lastElementChild
   if (!grid?.classList.contains('tool-grid')) {
@@ -1309,7 +1327,7 @@ function flushUi() {
   if (dirtyOutput.size || dirtyMarkdown.size || dirtyFileLists.size || fileChangesDirty) {
     scheduleFlush()
   } else {
-    // 分割线不参与滚动：此时内容已贴底，插入后让它在视口下方，避免整段回答被顶起
+    // 所有流式内容刷新完成后再插入本轮结束栏，并跟随自动滚动状态展示到底部
     flushPendingTurnDivider()
   }
 }
@@ -1696,6 +1714,7 @@ function createThreadSession() {
     expandedChanges: new Set(),
     turnActive: false,
     turnId: null,
+    tokenUsage: null,
   }
 }
 
@@ -1730,6 +1749,7 @@ function snapshotCurrentThread() {
   session.expandedChanges = new Set(state.expandedChanges)
   session.turnActive = state.turnActive
   session.turnId = state.turnId
+  session.tokenUsage = state.tokenUsage
 }
 
 function normalizeCachedOutput(cached) {
@@ -1875,6 +1895,11 @@ function cacheThreadStatus(threadId, status) {
   if (!session.turnActive) session.turnId = null
 }
 
+function cacheTokenUsage(threadId, tokenUsage) {
+  const session = getCachedThreadSession(threadId)
+  if (session) session.tokenUsage = tokenUsage || null
+}
+
 // 从缓存条目重建一条消息：先把流式文本同步给渲染函数，再补回输出与展开状态
 function renderCachedItem(cached) {
   if (!cached?.item || !SUPPORTED_ITEM_TYPES.has(cached.item.type)) return null
@@ -2017,6 +2042,14 @@ function handleNotify(method, params) {
       }
       setThreadListStatus(threadId, params.status)
       break
+    case 'thread/tokenUsage/updated':
+      if (isCurrent) {
+        state.tokenUsage = params.tokenUsage || null
+        renderContextUsage()
+      } else {
+        cacheTokenUsage(threadId, params.tokenUsage)
+      }
+      break
     case 'thread/started':
       if (params.thread?.id === state.threadId) syncThreadStatus(params.thread)
       break
@@ -2125,6 +2158,64 @@ function renderComposerAction(active) {
   if (btnAction.getAttribute('aria-label') !== label) btnAction.setAttribute('aria-label', label)
 }
 
+// 将 token 数量压缩成 K/M/B/T 文本，避免底部长数字挤压状态栏
+function formatTokenCount(value) {
+  const count = Number(value)
+  if (!Number.isFinite(count) || count <= 0) return '0'
+  if (count < 1000) return String(Math.round(count))
+  const units = [
+    [1_000_000_000_000, 'T'],
+    [1_000_000_000, 'B'],
+    [1_000_000, 'M'],
+    [1_000, 'K'],
+  ]
+  for (const [unit, suffix] of units) {
+    if (count >= unit * 0.9995) {
+      const scaled = count / unit
+      const decimals = scaled < 10 ? 2 : scaled < 100 ? 1 : 0
+      return `${scaled.toFixed(decimals).replace(/\.?0+$/, '')}${suffix}`
+    }
+  }
+  return String(Math.round(count))
+}
+
+// 只读展示当前会话的上下文窗口与使用量，悬停可查看输入、缓存和输出明细
+function renderContextUsage() {
+  const usage = state.tokenUsage
+  const last = usage?.last || {}
+  const total = usage?.total || {}
+  const windowSize = Number(usage?.modelContextWindow) || 0
+  const used =
+    Number(last.totalTokens) ||
+    (Number(last.inputTokens) || 0) + (Number(last.outputTokens) || 0)
+  if (!windowSize && !used) {
+    contextUsageValueEl.textContent = '--'
+    contextUsageEl.title = '上下文窗口与使用量将在对话开始后显示'
+    return
+  }
+  const usedText = formatTokenCount(used)
+  const windowText = windowSize ? formatTokenCount(windowSize) : '--'
+  contextUsageValueEl.textContent = `${usedText} / ${windowText}`
+  const percent = windowSize > 0 ? Math.min(100, Math.round((used / windowSize) * 100)) : null
+  const exactUsed = Math.max(0, Math.round(used)).toLocaleString('zh-CN')
+  const exactWindow = windowSize
+    ? Math.max(0, Math.round(windowSize)).toLocaleString('zh-CN')
+    : '未知'
+  const lines = [
+    `上下文窗口：${exactWindow}${windowSize ? ' tokens' : ''}`,
+    `当前使用：${exactUsed} tokens${percent === null ? '' : `（${percent}%）`}`,
+  ]
+  if (Number(last.inputTokens) > 0 || Number(last.outputTokens) > 0) {
+    lines.push(
+      `本次输入 ${formatTokenCount(last.inputTokens)}（缓存 ${formatTokenCount(last.cachedInputTokens)}）· 输出 ${formatTokenCount(last.outputTokens)} · 推理 ${formatTokenCount(last.reasoningOutputTokens)}`,
+    )
+  }
+  if (Number(total.totalTokens) > 0) {
+    lines.push(`会话累计：${Math.round(Number(total.totalTokens)).toLocaleString('zh-CN')} tokens`)
+  }
+  contextUsageEl.title = lines.join('\n')
+}
+
 // 用服务端线程状态校准工作状态：
 // 终端里发起的对话或页面刷新后接管时，不会再收到 turn/started，只能靠 status 与历史 turn 判断
 function syncThreadStatus(thread) {
@@ -2155,24 +2246,64 @@ function scheduleTurnDivider(turnId) {
   scheduleFlush()
 }
 
-// 在 flushUi 末尾调用：此时对话已滚动到旧底部，插入分割线不触发新的滚动
+// 在 flushUi 末尾调用：本轮结束栏插入后继续跟随到底部，确保【本轮结束】和复制按钮可见
 function flushPendingTurnDivider() {
   if (!pendingDividerTurnId) return
   const turnId = pendingDividerTurnId
   pendingDividerTurnId = null
-  appendTurnDivider(turnId, { scroll: false })
+  appendTurnDivider(turnId)
 }
 
-// 每轮对话结束追加一条分割线，标记本轮已结束并与下一轮对话区分
+// 每轮对话结束追加整行操作栏：保留结束分割线，并提供复制本轮对话按钮
 function appendTurnDivider(turnId, { scroll = true } = {}) {
   if (turnId) {
     if (state.finishedTurns.has(turnId)) return
     state.finishedTurns.add(turnId)
   }
+  const copyButton = turnId
+    ? `<button class="turn-copy-btn" type="button" data-turn-copy="${escapeHtml(turnId)}" title="复制本轮对话" aria-label="复制本轮对话">${TURN_COPY_ICON}${TURN_COPIED_ICON}</button>`
+    : ''
   conversation.appendChild(
-    el(`<div class="turn-divider" role="separator" aria-label="本轮对话结束"><span>本轮结束</span></div>`),
+    el(`
+      <div class="turn-footer">
+        <div class="turn-divider" role="separator" aria-label="本轮对话结束"><span>本轮结束</span></div>
+        ${copyButton}
+      </div>`),
   )
   if (scroll) maybeScroll()
+}
+
+// 汇总一轮对话的可复制文字：用户输入 + 助手最终回复；没有 final 时回退到全部助手消息
+function collectTurnCopyText(turnId) {
+  if (!turnId) return ''
+  const userParts = []
+  const assistantParts = []
+  const finalParts = []
+  for (const entry of state.items.values()) {
+    if (entry.turnId !== turnId || !entry.item) continue
+    const item = entry.item
+    if (item.type === 'userMessage') {
+      const content = item.content || []
+      const parts = content
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text || '')
+      const imageCount = content.filter(
+        (part) => part.type === 'image' || part.type === 'localImage',
+      ).length
+      if (imageCount) parts.push(`[图片${imageCount > 1 ? ` ×${imageCount}` : ''}]`)
+      const text = parts.join('\n').trim()
+      if (text) userParts.push(text)
+    } else if (item.type === 'agentMessage') {
+      const text = (entry.text || item.text || '').trim()
+      if (!text) continue
+      assistantParts.push(text)
+      if (item.phase !== 'commentary') finalParts.push(text)
+    }
+  }
+  const userText = userParts.join('\n\n')
+  const assistantText = (finalParts.length ? finalParts : assistantParts).join('\n\n')
+  if (userText && assistantText) return `用户：\n${userText}\n\n助手：\n${assistantText}`
+  return assistantText || userText
 }
 
 // ---------- 服务端请求：审批与用户输入 ----------
@@ -3042,6 +3173,7 @@ async function openThread(threadId) {
   snapshotCurrentThread()
   const cached = getCachedThreadSession(threadId)
   state.threadId = threadId
+  state.tokenUsage = cached?.tokenUsage || null
   state.items.clear()
   state.expandedChanges = new Set(cached?.expandedChanges || [])
   state.finishedTurns = new Set()
@@ -3049,6 +3181,7 @@ async function openThread(threadId) {
   resetPendingRender()
   // 重建期间先按空闲渲染，避免把历史里的所有 agent 消息都标成流式光标
   setTurnActive(false)
+  renderContextUsage()
   // 先清空上一会话的文件变更汇总，历史条目渲染时会重新填充
   renderFileChanges()
 
@@ -3108,12 +3241,14 @@ async function newThread() {
   snapshotCurrentThread()
   autoFollow.on = true
   state.threadId = null
+  state.tokenUsage = null
   state.items.clear()
   state.expandedChanges = new Set()
   state.finishedTurns = new Set()
   setTurnActive(false)
   resetPendingRender()
   renderFileChanges()
+  renderContextUsage()
   renderWelcome()
   renderThreadList()
   input.focus()
@@ -3278,6 +3413,8 @@ async function ensureThread(text) {
   })
   const thread = res.thread
   state.threadId = thread.id
+  state.tokenUsage = null
+  renderContextUsage()
   // 新会话创建后立即记住当前模型/强度/权限选择
   saveCurrentThreadPref()
   const cwd = res.cwd || thread.cwd || state.cwd || ''
@@ -3440,6 +3577,8 @@ client.onProfileChange(async ({ hash } = {}) => {
   state.threadPrefs.clear()
   persistThreadPrefs()
   state.threadSessions.clear()
+  state.tokenUsage = null
+  renderContextUsage()
   state.hiddenProjects = loadHiddenProjects(state.profileHash)
   state.favoriteThreads = loadFavoriteThreads(state.profileHash)
   // 收藏与运行状态都随 profile 切换，必须让侧边栏渲染缓存失效
@@ -3852,8 +3991,41 @@ function renderEffortOptions() {
   effortSelect.disabled = !values.length
 }
 
-// 代码块复制
+// 代码块与整轮对话复制
 conversation.addEventListener('click', async (e) => {
+  const turnBtn = e.target.closest('.turn-copy-btn')
+  if (turnBtn) {
+    clearTimeout(turnBtn._copyTimer)
+    turnBtn.classList.remove('copied')
+    turnBtn.title = '复制本轮对话'
+    turnBtn.setAttribute('aria-label', '复制本轮对话')
+    const text = collectTurnCopyText(turnBtn.dataset.turnCopy)
+    if (!text) {
+      turnBtn.title = '本轮没有可复制的文字'
+      turnBtn._copyTimer = setTimeout(() => {
+        turnBtn.title = '复制本轮对话'
+      }, 1500)
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      turnBtn.title = '复制失败，请检查剪贴板权限'
+      turnBtn._copyTimer = setTimeout(() => {
+        turnBtn.title = '复制本轮对话'
+      }, 1500)
+      return
+    }
+    turnBtn.classList.add('copied')
+    turnBtn.title = '已复制本轮对话'
+    turnBtn.setAttribute('aria-label', '已复制本轮对话')
+    turnBtn._copyTimer = setTimeout(() => {
+      turnBtn.classList.remove('copied')
+      turnBtn.title = '复制本轮对话'
+      turnBtn.setAttribute('aria-label', '复制本轮对话')
+    }, 1500)
+    return
+  }
   const btn = e.target.closest('.btn-copy')
   if (!btn) return
   const code = btn.closest('.code-block')?.querySelector('code')?.textContent ?? ''

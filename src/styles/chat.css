@@ -20,6 +20,7 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  color: var(--conversation-text);
   /* 滚动条出现/消失时保持内容宽度不变，避免 Markdown 重新排版造成闪动 */
   scrollbar-gutter: stable;
   /* 右侧留出空间给滚动条与轮次书签轨道，避免刻度压到用户气泡上 */
@@ -178,7 +179,7 @@
 .tool-name {
   font-family: var(--mono);
   font-size: 12.5px;
-  color: var(--text);
+  color: var(--conversation-text);
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -264,12 +265,6 @@
   max-width: 100%;
 }
 
-/* 直接挂在对话流里的 MCP/CodeGraph 卡片同样按内容收缩，避免整行铺满 */
-.conversation > .tool-card {
-  width: fit-content;
-  max-width: 100%;
-}
-
 .tool-grid > .tool-card .tool-head {
   padding: 6px 10px;
   gap: 8px;
@@ -277,11 +272,6 @@
 
 .tool-grid > .tool-card .tool-name {
   flex: none;
-}
-
-.conversation > .tool-card .tool-name {
-  flex: 0 1 auto;
-  min-width: 0;
 }
 
 /* 点击展开输出时占满整行，避免把同一行的小卡片挤变形 */
@@ -1478,6 +1468,22 @@
   cursor: pointer;
 }
 
+/* 上下文窗口与使用量：只读状态信息，不参与交互 */
+.context-usage {
+  display: inline-flex;
+  align-items: baseline;
+  flex: none;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-usage-value { color: var(--text-dim); }
+
 /* 主题切换图标按钮：深色显示月亮，浅色显示太阳，赛博朋克显示闪电，随 data-theme 自动切换 */
 .theme-toggle {
   flex: none;
@@ -1626,6 +1632,20 @@
   font-family: var(--mono);
 }
 
+/* 每轮对话底部操作栏：分割线与复制按钮占满整行 */
+.turn-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 18px 0 22px;
+}
+
+.turn-footer .turn-divider {
+  flex: 1;
+  margin: 0;
+}
+
 /* 每轮对话结束分割线：标记本轮结束，区分前后两轮对话 */
 .turn-divider {
   display: flex;
@@ -1651,6 +1671,49 @@
   flex: none;
   padding: 0 2px;
 }
+
+.turn-copy-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--text-faint);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+
+.turn-copy-btn:hover {
+  color: var(--conversation-strong);
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.turn-copy-btn:focus-visible {
+  outline: none;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.turn-copy-btn.copied {
+  color: var(--green);
+  background: var(--green-soft);
+  border-color: var(--green);
+}
+
+.turn-copy-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.turn-copy-btn .turn-copied-icon { display: none; }
+.turn-copy-btn.copied .turn-copy-icon { display: none; }
+.turn-copy-btn.copied .turn-copied-icon { display: block; }
 
 /* 轮次书签轨道：悬浮在会话右侧，每个用户消息对应一条横向刻度 */
 .turn-rail {

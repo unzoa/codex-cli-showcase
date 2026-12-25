@@ -11,6 +11,8 @@
   --border-hover: #3d4652;
   --text: #e6edf3;
   --text-strong: #ffffff;
+  --conversation-text: #c9d1d9;
+  --conversation-strong: #e6edf3;
   --text-dim: #8b949e;
   --text-faint: #6e7681;
   --accent: #58a6ff;
@@ -35,7 +37,7 @@
   --backdrop: rgba(1, 4, 9, 0.65);
   --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.45);
   --shadow-modal: 0 20px 60px rgba(0, 0, 0, 0.5);
-  --hljs-text: #e6edf3;
+  --hljs-text: var(--conversation-text);
   --hljs-comment: #8b949e;
   --hljs-keyword: #ff7b72;
   --hljs-string: #a5d6ff;
@@ -62,6 +64,8 @@
   --border-hover: #afb8c1;
   --text: #1f2328;
   --text-strong: #1f2328;
+  --conversation-text: #1f2328;
+  --conversation-strong: #1f2328;
   --text-dim: #57606a;
   --text-faint: #6e7781;
   --accent: #0969da;
@@ -86,7 +90,7 @@
   --backdrop: rgba(31, 35, 40, 0.45);
   --shadow-menu: 0 12px 32px rgba(31, 35, 40, 0.16);
   --shadow-modal: 0 20px 60px rgba(31, 35, 40, 0.24);
-  --hljs-text: #1f2328;
+  --hljs-text: var(--conversation-text);
   --hljs-comment: #6e7781;
   --hljs-keyword: #cf222e;
   --hljs-string: #0a3069;
@@ -109,8 +113,10 @@
   --border: #23315a;
   --border-soft: #17213f;
   --border-hover: #00d9f5;
-  --text: #e6f7ff;
-  --text-strong: #ffffff;
+  --text: #c7e2f0;
+  --text-strong: #d9f0fa;
+  --conversation-text: #a9c6d6;
+  --conversation-strong: #c7e2f0;
   --text-dim: #8da5c9;
   --text-faint: #60789e;
   --accent: #00eaff;
@@ -135,7 +141,7 @@
   --backdrop: rgba(2, 5, 15, 0.78);
   --shadow-menu: 0 12px 36px rgba(0, 0, 0, 0.65), 0 0 24px rgba(0, 234, 255, 0.12);
   --shadow-modal: 0 24px 72px rgba(0, 0, 0, 0.72), 0 0 36px rgba(255, 46, 166, 0.14);
-  --hljs-text: #e6f7ff;
+  --hljs-text: var(--conversation-text);
   --hljs-comment: #6e88ad;
   --hljs-keyword: #ff5fa2;
   --hljs-string: #7ff9ff;
