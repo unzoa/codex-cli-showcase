@@ -98,6 +98,55 @@
   --hljs-deletion: #82071e;
 }
 
+/* 赛博朋克模式：深蓝底色配青色主光与洋红辅光，保持深色界面的可读性 */
+:root[data-theme='cyberpunk'] {
+  color-scheme: dark;
+  --bg-window: #070a16;
+  --bg-elevated: #0d1224;
+  --bg-hover: #151d3b;
+  --bg-code: #050812;
+  --bg-subtle: rgba(0, 234, 255, 0.045);
+  --border: #23315a;
+  --border-soft: #17213f;
+  --border-hover: #00d9f5;
+  --text: #e6f7ff;
+  --text-strong: #ffffff;
+  --text-dim: #8da5c9;
+  --text-faint: #60789e;
+  --accent: #00eaff;
+  --accent-soft: rgba(0, 234, 255, 0.12);
+  --accent-border: rgba(0, 234, 255, 0.42);
+  --user-bubble-bg: rgba(255, 46, 166, 0.13);
+  --on-accent: #041018;
+  --green: #3dffb0;
+  --green-soft: rgba(61, 255, 176, 0.12);
+  --on-green: #03130e;
+  --yellow: #ffd166;
+  --yellow-soft: rgba(255, 209, 102, 0.12);
+  --yellow-border: rgba(255, 209, 102, 0.36);
+  --red: #ff4f86;
+  --red-soft: rgba(255, 79, 134, 0.14);
+  --red-border: rgba(255, 79, 134, 0.4);
+  --purple: #c77dff;
+  --purple-soft: rgba(199, 125, 255, 0.15);
+  --code-inline: #ff6ad5;
+  --code-bg: rgba(0, 234, 255, 0.06);
+  --row-stripe: rgba(0, 234, 255, 0.035);
+  --backdrop: rgba(2, 5, 15, 0.78);
+  --shadow-menu: 0 12px 36px rgba(0, 0, 0, 0.65), 0 0 24px rgba(0, 234, 255, 0.12);
+  --shadow-modal: 0 24px 72px rgba(0, 0, 0, 0.72), 0 0 36px rgba(255, 46, 166, 0.14);
+  --hljs-text: #e6f7ff;
+  --hljs-comment: #6e88ad;
+  --hljs-keyword: #ff5fa2;
+  --hljs-string: #7ff9ff;
+  --hljs-number: #ffd166;
+  --hljs-title: #c77dff;
+  --hljs-built-in: #ff9e64;
+  --hljs-tag: #3dffb0;
+  --hljs-attribute: #00eaff;
+  --hljs-deletion: #ff4f86;
+}
+
 * { box-sizing: border-box; }
 
 html, body {

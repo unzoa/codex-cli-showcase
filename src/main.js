@@ -274,6 +274,9 @@ document.querySelector('#app').innerHTML = `
             <svg class="theme-icon theme-icon-moon" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M14 10.6A5.6 5.6 0 1 1 5.4 2 4.6 4.6 0 0 0 14 10.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
             </svg>
+            <svg class="theme-icon theme-icon-cyber" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M9.3 1.5 3.7 8.8h3.7l-.9 5.7 5.8-7.5H8.6l.7-5.5z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
+            </svg>
           </button>
         </div>
       </div>
@@ -372,7 +375,13 @@ const FAVORITE_THREADS_KEY = 'codex-favorite-threads'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
 const CHANGES_WIDTH_KEY = 'codex-changes-sidebar-width'
 const THEME_KEY = 'codex-theme'
-const THEME_META_COLOR = { dark: '#161b22', light: '#f6f8fa' }
+const THEMES = ['dark', 'light', 'cyberpunk']
+const THEME_META_COLOR = { dark: '#161b22', light: '#f6f8fa', cyberpunk: '#070a16' }
+const THEME_ACTION_LABEL = {
+  dark: '切换到浅色模式',
+  light: '切换到赛博朋克模式',
+  cyberpunk: '切换到深色模式',
+}
 // 文件变更栏默认宽度，实际宽度完全由用户拖拽决定，不设上下限
 const CHANGES_WIDTH_DEFAULT = 240
 
@@ -432,10 +441,21 @@ function persistChangesWidth() {
   }
 }
 
-// 读取主题偏好；仅支持 light / dark，异常或未知值回落到深色
+// 把外部输入收窄为受支持的主题名，避免非法值写入 data-theme
+function normalizeTheme(theme) {
+  return THEMES.includes(theme) ? theme : 'dark'
+}
+
+// 按深色 → 浅色 → 赛博朋克 → 深色循环，返回下一个主题
+function getNextTheme(theme) {
+  const current = normalizeTheme(theme)
+  return THEMES[(THEMES.indexOf(current) + 1) % THEMES.length]
+}
+
+// 读取主题偏好；仅支持 dark / light / cyberpunk，异常或未知值回落到深色
 function loadTheme() {
   try {
-    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'
+    return normalizeTheme(localStorage.getItem(THEME_KEY))
   } catch {
     return 'dark'
   }
@@ -443,10 +463,10 @@ function loadTheme() {
 
 // 应用主题到根节点，并同步原生控件配色与移动端状态栏颜色
 function applyTheme(theme) {
-  const next = theme === 'light' ? 'light' : 'dark'
+  const next = normalizeTheme(theme)
   document.documentElement.dataset.theme = next
-  // 图标由 CSS 按 data-theme 显隐，这里只同步切换动作的提示文案
-  const actionLabel = next === 'light' ? '切换到深色模式' : '切换到浅色模式'
+  // 图标由 CSS 按 data-theme 显隐，这里只同步下一次切换动作的提示文案
+  const actionLabel = THEME_ACTION_LABEL[next]
   themeToggle.title = actionLabel
   themeToggle.setAttribute('aria-label', actionLabel)
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_META_COLOR[next])
@@ -454,7 +474,7 @@ function applyTheme(theme) {
 
 // 切换并持久化主题，刷新后保持
 function setTheme(theme) {
-  const next = theme === 'light' ? 'light' : 'dark'
+  const next = normalizeTheme(theme)
   applyTheme(next)
   try {
     localStorage.setItem(THEME_KEY, next)
@@ -3609,7 +3629,7 @@ permissionSelect.addEventListener('change', () => {
 })
 
 themeToggle.addEventListener('click', () => {
-  setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light')
+  setTheme(getNextTheme(document.documentElement.dataset.theme))
 })
 
 // 点击下拉框外壳（包括箭头区域）时打开对应下拉框，保持整块组件可点击

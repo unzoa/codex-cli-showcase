@@ -1418,7 +1418,7 @@
   cursor: pointer;
 }
 
-/* 主题切换图标按钮：深色显示月亮，浅色显示太阳，随 data-theme 自动切换 */
+/* 主题切换图标按钮：深色显示月亮，浅色显示太阳，赛博朋克显示闪电，随 data-theme 自动切换 */
 .theme-toggle {
   flex: none;
   width: 24px;
@@ -1452,9 +1452,13 @@
 }
 
 .theme-icon-sun { display: none; }
+.theme-icon-cyber { display: none; }
 
 :root[data-theme='light'] .theme-icon-sun { display: block; }
 :root[data-theme='light'] .theme-icon-moon { display: none; }
+:root[data-theme='cyberpunk'] .theme-icon-sun { display: none; }
+:root[data-theme='cyberpunk'] .theme-icon-moon { display: none; }
+:root[data-theme='cyberpunk'] .theme-icon-cyber { display: block; }
 
 .conn-state {
   font-family: var(--mono);
@@ -1829,3 +1833,134 @@
 
 .ask-select:focus,
 .ask-input:focus { border-color: var(--accent); }
+
+/* ============ 赛博朋克主题：霓虹色、网格底纹与关键区域发光 ============ */
+/* 会话区使用静态网格与双色光晕，避免动画叠加影响 PWA 滚动性能 */
+:root[data-theme='cyberpunk'] .app {
+  background-color: var(--bg-window);
+  background-image:
+    linear-gradient(rgba(0, 234, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 234, 255, 0.035) 1px, transparent 1px),
+    radial-gradient(circle at 78% 0%, rgba(255, 46, 166, 0.12), transparent 42%),
+    radial-gradient(circle at 18% 100%, rgba(0, 234, 255, 0.1), transparent 46%);
+  background-size: 32px 32px, 32px 32px, 100% 100%, 100% 100%;
+}
+
+/* 左右侧边栏压暗背景，让会话区的网格只在中间透出 */
+:root[data-theme='cyberpunk'] .sidebar {
+  background:
+    linear-gradient(180deg, rgba(0, 234, 255, 0.06), transparent 180px),
+    var(--bg-elevated);
+  border-right-color: rgba(0, 234, 255, 0.24);
+}
+
+:root[data-theme='cyberpunk'] .changes-sidebar,
+:root[data-theme='cyberpunk'] .favorites-sidebar {
+  background:
+    linear-gradient(180deg, rgba(255, 46, 166, 0.055), transparent 180px),
+    var(--bg-elevated);
+  border-left-color: rgba(255, 46, 166, 0.24);
+}
+
+:root[data-theme='cyberpunk'] .brand {
+  color: var(--accent);
+  letter-spacing: 0.12em;
+  text-shadow: 0 0 12px rgba(0, 234, 255, 0.5);
+}
+
+/* 顶部标题栏底边加一条青粉渐变光带，不改变原有高度 */
+:root[data-theme='cyberpunk'] .chat-titlebar {
+  position: relative;
+  background:
+    linear-gradient(90deg, rgba(0, 234, 255, 0.05), transparent 38%, rgba(255, 46, 166, 0.05)),
+    var(--bg-elevated);
+  border-bottom-color: rgba(0, 234, 255, 0.18);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme='cyberpunk'] .chat-titlebar::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent) 22%, #ff2ea6 78%, transparent);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+/* 当前项目与当前会话用左侧霓虹条和柔和外发光强调层级 */
+:root[data-theme='cyberpunk'] .project-group.active .project-header {
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 0 var(--accent), 0 0 18px rgba(0, 234, 255, 0.16);
+}
+
+:root[data-theme='cyberpunk'] .thread-item.active {
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 0 var(--accent), 0 0 16px rgba(0, 234, 255, 0.12);
+}
+
+/* 用户气泡改用洋红描边，与青色主强调色形成赛博朋克双色对比 */
+:root[data-theme='cyberpunk'] .msg-user {
+  background: linear-gradient(135deg, rgba(255, 46, 166, 0.17), rgba(0, 234, 255, 0.08));
+  border-color: rgba(255, 46, 166, 0.46);
+  box-shadow: 0 0 20px rgba(255, 46, 166, 0.13), inset 0 0 0 1px rgba(255, 255, 255, 0.025);
+}
+
+/* 工具卡片与输入框在悬停或聚焦时给出霓虹反馈 */
+:root[data-theme='cyberpunk'] .tool-card {
+  border-color: rgba(0, 234, 255, 0.2);
+  background: linear-gradient(180deg, rgba(0, 234, 255, 0.035), transparent 70%), var(--bg-elevated);
+}
+
+:root[data-theme='cyberpunk'] .tool-card:hover {
+  border-color: rgba(0, 234, 255, 0.42);
+  box-shadow: 0 0 18px rgba(0, 234, 255, 0.1);
+}
+
+:root[data-theme='cyberpunk'] .composer {
+  background: linear-gradient(180deg, rgba(0, 234, 255, 0.045), transparent 80px), var(--bg-elevated);
+  border-top-color: rgba(0, 234, 255, 0.2);
+}
+
+:root[data-theme='cyberpunk'] .composer-box {
+  border-color: rgba(0, 234, 255, 0.26);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(0, 234, 255, 0.04);
+}
+
+:root[data-theme='cyberpunk'] .composer-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(0, 234, 255, 0.12), 0 0 26px rgba(0, 234, 255, 0.18);
+}
+
+:root[data-theme='cyberpunk'] .titlebar-action.active,
+:root[data-theme='cyberpunk'] .composer-action:not(.working) {
+  box-shadow: 0 0 16px rgba(0, 234, 255, 0.28);
+}
+
+:root[data-theme='cyberpunk'] .theme-toggle {
+  color: var(--accent);
+  border-color: rgba(0, 234, 255, 0.34);
+}
+
+:root[data-theme='cyberpunk'] .theme-toggle:hover {
+  box-shadow: 0 0 14px rgba(0, 234, 255, 0.25);
+}
+
+/* 选中文本与滚动条同步霓虹配色 */
+:root[data-theme='cyberpunk'] ::selection {
+  background: rgba(255, 46, 166, 0.36);
+  color: var(--text-strong);
+}
+
+:root[data-theme='cyberpunk'] .conversation::-webkit-scrollbar-thumb,
+:root[data-theme='cyberpunk'] .changes-list::-webkit-scrollbar-thumb {
+  background: rgba(0, 234, 255, 0.32);
+  border-color: var(--bg-window);
+}
+
+:root[data-theme='cyberpunk'] .conversation::-webkit-scrollbar-thumb:hover,
+:root[data-theme='cyberpunk'] .changes-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 234, 255, 0.55);
+}
