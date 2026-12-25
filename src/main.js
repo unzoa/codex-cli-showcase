@@ -235,7 +235,7 @@ document.querySelector('#app').innerHTML = `
           <div class="composer-attachments" id="composer-attachments" hidden></div>
           <div class="composer-row">
             <span class="prompt-mark">›</span>
-            <textarea id="input" rows="1" placeholder="给 Codex 下达任务，Enter 发送（支持粘贴图片）"></textarea>
+            <textarea id="input" rows="1" placeholder="给 Codex 下达任务，Shift+Enter 发送，Enter 换行（支持粘贴图片）"></textarea>
             <button class="composer-action" id="composer-action" type="button" title="发送" aria-label="发送">
               <svg class="icon-send" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -3628,14 +3628,15 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) scheduleGitRefresh(0)
 })
 
-// ready 点击发送；working 点击停止。working 时按 Enter 追加指令不会改变图标
+// ready 点击发送；working 点击停止。working 时按 Shift+Enter 追加指令不会改变图标
 btnAction.addEventListener('click', () => {
   if (state.turnActive) stop()
   else send()
 })
 
 input.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+  // Enter 保持 textarea 原生换行，Shift+Enter 才发送；输入法组合期间的 Enter 用于选词，不拦截
+  if (e.key === 'Enter' && e.shiftKey && !e.isComposing) {
     e.preventDefault()
     send()
   }
