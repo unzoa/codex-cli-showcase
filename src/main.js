@@ -707,7 +707,8 @@ conversation.addEventListener(
 )
 
 // ---------- 轮次书签（右侧轮次导航） ----------
-// 每个用户消息气泡视为一轮的起点，刻度与气泡一一对应；滚动时高亮当前轮次，点击跳转到该轮
+// 每个用户消息气泡视为一轮的起点；侧边轨道最多保留最近 30 轮，避免长会话生成过多刻度 DOM
+const MAX_TURN_RAIL_TURNS = 30
 let activeTurnRaf = 0
 
 // 提取轮次预览文案：优先用户输入文本，纯图片消息回退为 [图片]，提示气泡与无障碍标签共用
@@ -731,7 +732,7 @@ function hideTurnTip() {
 function showTurnTip(btn, index) {
   const mark = state.turnMarks[index]
   if (!mark) return
-  turnRailTipIndex.textContent = `第 ${index + 1} 轮`
+  turnRailTipIndex.textContent = `第 ${mark.turnNumber} 轮`
   turnRailTipText.textContent = getTurnPreview(mark.el)
   turnRailTip.hidden = false
   // 先显示再量尺寸，才能按气泡实际高度做垂直居中与上下边界夹紧
@@ -812,14 +813,19 @@ function jumpToTurnMark(index) {
 
 // 扫描会话里的用户消息并重建轨道刻度；气泡集合未变时只同步预览文案，避免重复创建 DOM
 function refreshTurnRail() {
-  const userEls = [...conversation.querySelectorAll('.msg-user')]
+  const allUserEls = [...conversation.querySelectorAll('.msg-user')]
+  // 超过阈值时裁剪掉最旧的轮次，只保留最近 30 轮用于侧边导航
+  const startIndex = Math.max(0, allUserEls.length - MAX_TURN_RAIL_TURNS)
+  const userEls = allUserEls.slice(startIndex)
   const unchanged =
     userEls.length === state.turnMarks.length && userEls.every((userEl, i) => state.turnMarks[i].el === userEl)
 
   // 同一批气泡只刷新文案（item/completed 可能补全图片内容），不重建刻度
   if (unchanged) {
     state.turnMarks.forEach((mark, i) => {
-      const label = `跳转到第 ${i + 1} 轮：${truncatePreview(getTurnPreview(mark.el))}`
+      // 保留真实轮次编号：裁剪掉旧轮次后，第一枚刻度仍显示它在整段会话中的轮次
+      mark.turnNumber = startIndex + i + 1
+      const label = `跳转到第 ${mark.turnNumber} 轮：${truncatePreview(getTurnPreview(mark.el))}`
       if (mark.btn && mark.btn.getAttribute('aria-label') !== label) {
         mark.btn.setAttribute('aria-label', label)
       }
@@ -829,7 +835,11 @@ function refreshTurnRail() {
   }
 
   // 少于两轮时不显示轨道，单轮对话没有跳转意义
-  state.turnMarks = userEls.map((userEl) => ({ el: userEl, btn: null }))
+  state.turnMarks = userEls.map((userEl, index) => ({
+    el: userEl,
+    btn: null,
+    turnNumber: startIndex + index + 1,
+  }))
   state.activeTurnMark = -1
   turnRail.innerHTML = ''
   hideTurnTip()
@@ -841,15 +851,16 @@ function refreshTurnRail() {
 
   // 逐轮生成刻度按钮，并绑定点击跳转与悬浮/聚焦预览
   userEls.forEach((userEl, index) => {
+    const mark = state.turnMarks[index]
     const btn = el(`<button class="turn-rail-tick" type="button"><span class="turn-rail-bar"></span></button>`)
-    btn.setAttribute('aria-label', `跳转到第 ${index + 1} 轮：${truncatePreview(getTurnPreview(userEl))}`)
+    btn.setAttribute('aria-label', `跳转到第 ${mark.turnNumber} 轮：${truncatePreview(getTurnPreview(userEl))}`)
     btn.addEventListener('click', () => jumpToTurnMark(index))
     btn.addEventListener('mouseenter', () => showTurnTip(btn, index))
     btn.addEventListener('mouseleave', hideTurnTip)
     btn.addEventListener('focus', () => showTurnTip(btn, index))
     btn.addEventListener('blur', hideTurnTip)
     turnRail.appendChild(btn)
-    state.turnMarks[index].btn = btn
+    mark.btn = btn
   })
   updateActiveTurnMark()
 }
@@ -901,7 +912,7 @@ function findItemEntry(item) {
   return state.items.get(item.id) || (item.clientId ? state.items.get(item.clientId) : null)
 }
 
-function renderItem(item, { scroll = true, syncChanges = true } = {}) {
+function renderItem(item, { scroll = true, syncChanges = true, animate = true } = {}) {
   // 白名单之外的条目（reasoning、协议新增类型等）不创建任何 DOM，也不进入 state.items
   if (!item || !SUPPORTED_ITEM_TYPES.has(item.type)) return null
   if (findItemEntry(item)) return updateItem(item)
@@ -939,6 +950,8 @@ function renderItem(item, { scroll = true, syncChanges = true } = {}) {
   }
 
   if (entry.el) {
+    // 仅实时插入的工具卡片播放入场动画；历史与缓存回放关闭，避免整屏卡片同时闪动
+    if (animate && entry.el.classList.contains('tool-card')) entry.el.classList.add('enter')
     // 命令执行、文件变更与 MCP 工具调用卡片放进同一个网格容器，从左到右排列并自动换行
     if (
       item.type === 'commandExecution' ||
@@ -1909,7 +1922,7 @@ function renderCachedItem(cached) {
     item.text = cached.text || item.text || ''
   }
   // 批量回放期间不逐条滚动和刷新文件变更栏，由调用方统一处理
-  const entry = renderItem(item, { scroll: false, syncChanges: false })
+  const entry = renderItem(item, { scroll: false, syncChanges: false, animate: false })
   if (!entry) return null
   entry.turnId = cached.turnId || null
   entry.completed = Boolean(cached.completed)
@@ -3194,7 +3207,7 @@ async function openThread(threadId) {
       const before = conversation.children.length
       for (const item of turn.items || []) {
         // 历史回放关闭逐条滚动与逐条文件变更刷新，全部渲染完再统一处理
-        const entry = renderItem(item, { scroll: false, syncChanges: false })
+        const entry = renderItem(item, { scroll: false, syncChanges: false, animate: false })
         if (entry) entry.turnId = turn.id
       }
       // 已完成/已中断的历史轮次补上结束分割线；进行中的轮次等 turn/completed 再补

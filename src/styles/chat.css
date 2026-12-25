@@ -151,6 +151,39 @@
   overflow: hidden;
 }
 
+/* 工具卡片实时出现时的轻量入场动画，历史回放不触发 */
+.tool-card.enter {
+  transform-origin: left center;
+  animation: tool-card-in 0.38s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@keyframes tool-card-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-16px) scale(0.12, 0.35);
+    filter: brightness(0.15);
+  }
+  55% {
+    opacity: 1;
+    transform: translateX(5px) scale(1.06, 1.04);
+    filter: brightness(1.16);
+  }
+  78% {
+    opacity: 1;
+    transform: translateX(-2px) scale(0.98, 0.99);
+    filter: brightness(1);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    filter: brightness(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-card.enter { animation: none; }
+}
+
 .tool-head {
   display: flex;
   align-items: center;
