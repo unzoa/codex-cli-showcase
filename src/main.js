@@ -262,7 +262,11 @@ document.querySelector('#app').innerHTML = `
                 <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </button>
-            <div class="branch-menu" id="branch-menu" role="listbox" aria-label="切换分支" hidden></div>
+            <div class="branch-menu" id="branch-menu" hidden>
+              <input class="branch-search" id="branch-search" type="text" placeholder="搜索分支…"
+                aria-label="搜索分支" autocomplete="off" spellcheck="false">
+              <div class="branch-menu-list" id="branch-menu-list" role="listbox" aria-label="切换分支"></div>
+            </div>
           </div>
           <button class="titlebar-action composer-changes" id="btn-toggle-changes" type="button" title="文件变更" aria-label="文件变更" aria-pressed="false">
             <span class="changes-counts" id="composer-changes-counts">
@@ -419,6 +423,8 @@ const btnBranch = document.querySelector('#btn-branch')
 const branchNameEl = document.querySelector('#branch-name')
 const branchConflictBadge = document.querySelector('#branch-conflict-badge')
 const branchMenu = document.querySelector('#branch-menu')
+const branchMenuList = document.querySelector('#branch-menu-list')
+const branchSearchInput = document.querySelector('#branch-search')
 const changesPullCount = document.querySelector('#changes-pull-count')
 const changesPushCount = document.querySelector('#changes-push-count')
 const btnCommit = document.querySelector('#btn-commit')
@@ -1815,6 +1821,8 @@ let mergeRunning = false
 let branchList = []
 let branchCurrent = ''
 let branchError = ''
+// 分支搜索关键字：单独存状态，分支列表重绘时搜索框保持节点与焦点不变
+let branchQuery = ''
 let pushing = false
 let pushFeedbackTimer = 0
 const COMMIT_QUICK_PROMPT = 'commit'
@@ -1909,14 +1917,18 @@ function closeBranchMenu() {
   btnBranch.setAttribute('aria-expanded', 'false')
 }
 
-// 渲染分支选单内容：加载中、错误提示、本地分支列表（当前分支带标记）
+// 渲染分支选单列表：加载中、错误提示、按关键字过滤后的本地分支（当前分支带标记）
 function renderBranchMenu() {
   if (!branchMenuOpen) return
   if (branchLoading) {
-    branchMenu.innerHTML = '<div class="branch-menu-note">正在读取分支…</div>'
+    branchMenuList.innerHTML = '<div class="branch-menu-note">正在读取分支…</div>'
     return
   }
-  const items = branchList
+  const keyword = branchQuery.trim().toLowerCase()
+  const visibleBranches = keyword
+    ? branchList.filter((name) => name.toLowerCase().includes(keyword))
+    : branchList
+  const items = visibleBranches
     .map((name) => {
       const current = name === branchCurrent
       const disabledAttr = branchSwitching || mergeRunning ? ' disabled' : ''
@@ -1938,7 +1950,8 @@ function renderBranchMenu() {
   const errorHtml = branchError
     ? `<div class="branch-menu-note error">${escapeHtml(branchError)}</div>`
     : ''
-  branchMenu.innerHTML = errorHtml + (items || '<div class="branch-menu-note">暂无本地分支</div>')
+  const emptyText = branchList.length ? '没有匹配的分支' : '暂无本地分支'
+  branchMenuList.innerHTML = errorHtml + (items || `<div class="branch-menu-note">${emptyText}</div>`)
 }
 
 // 通过服务端读取当前项目的本地分支列表与当前分支
@@ -1969,9 +1982,13 @@ async function openBranchMenu() {
   if (branchMenuOpen || !state.cwd) return
   branchMenuOpen = true
   branchError = ''
+  branchQuery = ''
+  branchSearchInput.value = ''
   branchMenu.hidden = false
   branchPicker.classList.add('open')
   btnBranch.setAttribute('aria-expanded', 'true')
+  // 打开即聚焦搜索框，直接键入即可过滤分支
+  branchSearchInput.focus()
   await loadBranchList()
 }
 
@@ -4898,6 +4915,12 @@ branchMenu.addEventListener('click', (e) => {
     return
   }
   switchBranch(name)
+})
+
+// 分支搜索框输入：实时按关键字过滤分支列表
+branchSearchInput.addEventListener('input', () => {
+  branchQuery = branchSearchInput.value
+  renderBranchMenu()
 })
 
 // 点击空白处或按 Esc 收起分支选单

@@ -525,8 +525,7 @@
   z-index: 60;
   width: max-content;
   min-width: 200px;
-  max-height: 300px;
-  overflow-y: auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -538,6 +537,34 @@
 }
 
 .branch-menu[hidden] { display: none; }
+
+/* 分支搜索框：固定在菜单顶部，不随分支列表滚动 */
+.branch-search {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.branch-search::placeholder { color: var(--text-faint); }
+
+.branch-search:focus { border-color: var(--accent); }
+
+/* 分支列表：仅列表区域滚动，菜单整体高度受控 */
+.branch-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+}
 
 /* 分支条目 + 右侧 merge 按钮：点击分支名切换，点击 merge 合并到当前分支 */
 .branch-row {
