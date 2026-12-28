@@ -196,7 +196,7 @@ function sameFiles(a, b) {
 
 export class GitBranchTracker {
   constructor() {
-    // cwd -> { branch, uncommitted, gitDir, seq, watcher, timer, listeners }
+    // cwd -> { branch, ahead, behind, uncommitted, gitDir, seq, watcher, timer, listeners }
     this.entries = new Map()
   }
 
@@ -205,6 +205,8 @@ export class GitBranchTracker {
       branch: null,
       // 待拉取提交数（落后 upstream 的数量），没有 upstream 时为 0
       behind: 0,
+      // 待推送提交数（领先 upstream 的数量），没有 upstream 时为 0
+      ahead: 0,
       // undefined 表示尚未读取，null 表示非 git 仓库，数组表示未提交文件的绝对路径
       uncommitted: undefined,
       gitDir: null,
@@ -245,6 +247,7 @@ export class GitBranchTracker {
     if (seq !== entry.seq) return null
     return {
       branch,
+      ahead: status?.ahead ?? 0,
       behind: status?.behind ?? 0,
       uncommitted: status?.uncommitted ?? null,
     }
@@ -256,12 +259,14 @@ export class GitBranchTracker {
     if (!next) return
     if (
       next.branch === entry.branch &&
+      next.ahead === entry.ahead &&
       next.behind === entry.behind &&
       sameFiles(next.uncommitted, entry.uncommitted)
     ) {
       return
     }
     entry.branch = next.branch
+    entry.ahead = next.ahead
     entry.behind = next.behind
     entry.uncommitted = next.uncommitted
     this.#emit(cwd, entry)
@@ -269,11 +274,16 @@ export class GitBranchTracker {
 
   #emit(cwd, entry) {
     for (const fn of entry.listeners) {
-      fn(cwd, { branch: entry.branch, behind: entry.behind, uncommitted: entry.uncommitted })
+      fn(cwd, {
+        branch: entry.branch,
+        ahead: entry.ahead,
+        behind: entry.behind,
+        uncommitted: entry.uncommitted,
+      })
     }
   }
 
-  // 订阅项目 git 状态并返回最新快照 { branch, uncommitted }；
+  // 订阅项目 git 状态并返回最新快照 { branch, ahead, behind, uncommitted }；
   // 同一 cwd 多个订阅方共享一个文件监听，重复订阅会重新读取一次状态，用于前端主动刷新
   async subscribe(cwd, fn) {
     let entry = this.entries.get(cwd)
@@ -284,15 +294,22 @@ export class GitBranchTracker {
       if (next) {
         const changed =
           next.branch !== entry.branch ||
+          next.ahead !== entry.ahead ||
           next.behind !== entry.behind ||
           !sameFiles(next.uncommitted, entry.uncommitted)
         entry.branch = next.branch
+        entry.ahead = next.ahead
         entry.behind = next.behind
         entry.uncommitted = next.uncommitted
         if (changed) this.#emit(cwd, entry)
       }
     }
-    return { branch: entry.branch, behind: entry.behind, uncommitted: entry.uncommitted ?? null }
+    return {
+      branch: entry.branch,
+      ahead: entry.ahead,
+      behind: entry.behind,
+      uncommitted: entry.uncommitted ?? null,
+    }
   }
 
   // 主动重读并广播：切换分支后立即推送新状态，不用等 .git 文件监听的防抖
@@ -300,16 +317,22 @@ export class GitBranchTracker {
     const entry = this.entries.get(cwd)
     if (!entry) return null
     if (!entry.gitDir) {
-      return { branch: null, behind: 0, uncommitted: null }
+      return { branch: null, ahead: 0, behind: 0, uncommitted: null }
     }
     const next = await this.#read(cwd, entry)
     if (next) {
       entry.branch = next.branch
+      entry.ahead = next.ahead
       entry.behind = next.behind
       entry.uncommitted = next.uncommitted
       this.#emit(cwd, entry)
     }
-    return { branch: entry.branch, behind: entry.behind, uncommitted: entry.uncommitted ?? null }
+    return {
+      branch: entry.branch,
+      ahead: entry.ahead,
+      behind: entry.behind,
+      uncommitted: entry.uncommitted ?? null,
+    }
   }
 
   unsubscribe(cwd, fn) {
@@ -325,7 +348,12 @@ export class GitBranchTracker {
   get(cwd) {
     const entry = this.entries.get(cwd)
     if (!entry) return null
-    return { branch: entry.branch, behind: entry.behind, uncommitted: entry.uncommitted ?? null }
+    return {
+      branch: entry.branch,
+      ahead: entry.ahead,
+      behind: entry.behind,
+      uncommitted: entry.uncommitted ?? null,
+    }
   }
 
   stop() {

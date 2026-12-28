@@ -270,7 +270,7 @@ document.querySelector('#app').innerHTML = `
             </span>
           </button>
           <button class="titlebar-action composer-git-action" id="btn-commit" type="button" title="发送 commit 快捷提示词" aria-label="commit">commit</button>
-          <button class="titlebar-action composer-git-action" id="btn-push" type="button" title="执行 git push" aria-label="git push">push</button>
+          <button class="titlebar-action composer-git-action" id="btn-push" type="button" title="没有待推送的提交" aria-label="git push" disabled>push</button>
         </div>
         <div class="composer-box">
           <div class="composer-attachments" id="composer-attachments" hidden></div>
@@ -703,6 +703,8 @@ const state = {
   gitBranches: {},
   // 项目 cwd -> 待拉取提交数（落后 upstream 的数量），由服务端 git-state 推送
   gitBehind: {},
+  // 项目 cwd -> 待推送提交数（领先 upstream 的数量），由服务端 git-state 推送
+  gitAhead: {},
   // 项目 cwd -> 未提交文件绝对路径 Set；null 表示非 git 仓库（无法判断提交状态）
   gitUncommitted: {},
   // 侧边栏默认全部折叠：只记录用户主动展开的项目 cwd
@@ -1775,22 +1777,24 @@ let pushing = false
 let pushFeedbackTimer = 0
 const COMMIT_QUICK_PROMPT = 'commit'
 
-// 当前项目的 git 状态快照：分支、待拉取提交数、待提交（未提交）文件数
+// 当前项目的 git 状态快照：分支、待推送提交数、待拉取提交数、待提交（未提交）文件数
 function currentProjectGit() {
   const cwd = state.cwd
-  if (!cwd) return { branch: '', behind: 0, uncommitted: 0 }
+  if (!cwd) return { branch: '', ahead: 0, behind: 0, uncommitted: 0, isRepo: false }
   const files = state.gitUncommitted[cwd]
   return {
     branch: state.gitBranches[cwd] || '',
+    ahead: Number(state.gitAhead[cwd]) || 0,
     behind: Number(state.gitBehind[cwd]) || 0,
     // null 表示非 git 仓库无法统计未提交文件，按 0 展示
     uncommitted: files instanceof Set ? files.size : 0,
+    isRepo: files instanceof Set,
   }
 }
 
-// 输入框顶部状态条：左侧当前项目分支名，右侧文件变更按钮上的「待拉取↓ / 待提交↑」计数
+// 输入框顶部状态条：分支名、文件变更计数，以及 commit / push 快捷按钮状态
 function renderComposerGit() {
-  const { branch, behind, uncommitted } = currentProjectGit()
+  const { branch, ahead, behind, uncommitted, isRepo } = currentProjectGit()
   const hasBranch = Boolean(branch)
   if (branchPicker.hidden === hasBranch) branchPicker.hidden = !hasBranch
   if (hasBranch && branchNameEl.textContent !== branch) branchNameEl.textContent = branch
@@ -1804,6 +1808,23 @@ function renderComposerGit() {
   if (btnToggleChanges.getAttribute('aria-label') !== ariaLabel) {
     btnToggleChanges.setAttribute('aria-label', ariaLabel)
   }
+  // push 仅在工作区干净且存在领先 upstream 的本地提交时可用
+  let pushDisabled = true
+  let pushTitle = '没有待推送的提交'
+  if (!isRepo) {
+    pushTitle = '当前项目不是 git 仓库'
+  } else if (pushing) {
+    pushTitle = '正在执行 git push'
+  } else if (!branch) {
+    pushTitle = '当前分支没有待推送的提交'
+  } else if (uncommitted > 0) {
+    pushTitle = '请先提交当前更改后再 push'
+  } else if (ahead > 0) {
+    pushDisabled = false
+    pushTitle = `执行 git push（待推送 ${ahead} 个提交）`
+  }
+  if (btnPush.disabled !== pushDisabled) btnPush.disabled = pushDisabled
+  if (btnPush.title !== pushTitle) btnPush.title = pushTitle
 }
 
 // 收起分支选单，恢复按钮的 aria-expanded 与外壳高亮状态
@@ -1902,9 +1923,9 @@ async function pushCurrentProject() {
   if (!cwd || pushing) return
   pushing = true
   clearTimeout(pushFeedbackTimer)
-  btnPush.disabled = true
   btnPush.textContent = 'pushing…'
   btnPush.setAttribute('aria-busy', 'true')
+  renderComposerGit()
   try {
     await client.gitRequest('push', { cwd })
     btnPush.textContent = 'pushed'
@@ -1918,8 +1939,8 @@ async function pushCurrentProject() {
     appendError(error?.message || 'git push 失败')
   } finally {
     pushing = false
-    btnPush.disabled = false
     btnPush.removeAttribute('aria-busy')
+    renderComposerGit()
   }
 }
 
@@ -4293,6 +4314,11 @@ client.onGitState((states) => {
     const nextBehind = Number(snapshot?.behind) || 0
     if ((state.gitBehind[cwd] ?? 0) !== nextBehind) {
       state.gitBehind[cwd] = nextBehind
+      changedForCwd = true
+    }
+    const nextAhead = Number(snapshot?.ahead) || 0
+    if ((state.gitAhead[cwd] ?? 0) !== nextAhead) {
+      state.gitAhead[cwd] = nextAhead
       changedForCwd = true
     }
     const nextFiles = Array.isArray(snapshot?.uncommitted) ? new Set(snapshot.uncommitted) : null
