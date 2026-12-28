@@ -389,7 +389,7 @@
 
 .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
-/* 输入框上方浮动标签：分支切换 + 文件变更计数，固定在底部、只占自身宽度，不占整行 */
+/* 输入框上方浮动标签：分支切换 + 文件变更 + commit / push，固定在底部、只占自身宽度，不占整行 */
 .composer-top {
   position: absolute;
   /* 与之前页签的左侧距离保持一致：composer 左内边距 16px + 12px */
@@ -413,7 +413,8 @@
 
 /* 浮动标签通用外观：10px 圆角 + 描边 + 浮起阴影 */
 .composer-top .branch-trigger,
-.composer-top .composer-changes.titlebar-action {
+.composer-top .composer-changes.titlebar-action,
+.composer-top .composer-git-action {
   /* 标签底色与边框色变量，激活 / 聚焦只需改这两个值 */
   --tag-bg: var(--bg-window);
   --tag-border: var(--border);
@@ -437,13 +438,15 @@
 }
 
 .composer-top .branch-trigger:hover,
-.composer-top .composer-changes.titlebar-action:hover {
+.composer-top .composer-changes.titlebar-action:hover,
+.composer-top .composer-git-action:hover {
   color: var(--text);
   border-color: var(--border-hover);
 }
 
 .composer-top .branch-trigger:focus-visible,
-.composer-top .composer-changes.titlebar-action:focus-visible {
+.composer-top .composer-changes.titlebar-action:focus-visible,
+.composer-top .composer-git-action:focus-visible {
   outline: none;
   --tag-border: var(--accent);
   color: var(--accent);
@@ -459,8 +462,19 @@
 
 /* 输入框聚焦时边框变为强调色，标签边框跟随输入框保持同色 */
 .composer:has(.composer-box:focus-within) .composer-top .branch-trigger,
-.composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action {
+.composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action,
+.composer:has(.composer-box:focus-within) .composer-top .composer-git-action {
   --tag-border: var(--accent);
+}
+
+/* 纯文字快捷按钮：底部留 2px 内边距，保持边框不动并让文字视觉上移 1px */
+.composer-top .composer-git-action {
+  padding-bottom: 2px;
+}
+
+.composer-top .composer-git-action:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .branch-trigger svg {
@@ -548,7 +562,7 @@
 
 .branch-menu-note.error { color: var(--red); }
 
-/* 输入框顶部右侧页签：只显示「待拉取↓ 待提交↑」计数 */
+/* 输入框顶部 changes 标签：只显示「待拉取↓ 待提交↑」计数 */
 .composer-changes {
   font-family: var(--mono);
 }
@@ -2275,12 +2289,14 @@
 
 /* 赛博朋克主题：浮动标签边框与输入框保持同款青色描边 */
 :root[data-theme='cyberpunk'] .composer-top .branch-trigger,
-:root[data-theme='cyberpunk'] .composer-top .composer-changes.titlebar-action {
+:root[data-theme='cyberpunk'] .composer-top .composer-changes.titlebar-action,
+:root[data-theme='cyberpunk'] .composer-top .composer-git-action {
   --tag-border: rgba(0, 234, 255, 0.26);
 }
 
 :root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .branch-trigger,
-:root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action {
+:root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action,
+:root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-git-action {
   --tag-border: var(--accent);
 }
 

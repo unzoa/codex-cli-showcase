@@ -269,6 +269,8 @@ document.querySelector('#app').innerHTML = `
               <span class="changes-metric"><span id="changes-push-count">0</span>↑</span>
             </span>
           </button>
+          <button class="titlebar-action composer-git-action" id="btn-commit" type="button" title="发送 commit 快捷提示词" aria-label="commit">commit</button>
+          <button class="titlebar-action composer-git-action" id="btn-push" type="button" title="执行 git push" aria-label="git push">push</button>
         </div>
         <div class="composer-box">
           <div class="composer-attachments" id="composer-attachments" hidden></div>
@@ -415,6 +417,8 @@ const branchNameEl = document.querySelector('#branch-name')
 const branchMenu = document.querySelector('#branch-menu')
 const changesPullCount = document.querySelector('#changes-pull-count')
 const changesPushCount = document.querySelector('#changes-push-count')
+const btnCommit = document.querySelector('#btn-commit')
+const btnPush = document.querySelector('#btn-push')
 const btnRenameThread = document.querySelector('#btn-rename-thread')
 const modalRoot = document.querySelector('#modal-root')
 const contextMenu = document.querySelector('#context-menu')
@@ -1767,6 +1771,9 @@ let branchSwitching = false
 let branchList = []
 let branchCurrent = ''
 let branchError = ''
+let pushing = false
+let pushFeedbackTimer = 0
+const COMMIT_QUICK_PROMPT = 'commit'
 
 // 当前项目的 git 状态快照：分支、待拉取提交数、待提交（未提交）文件数
 function currentProjectGit() {
@@ -1886,6 +1893,33 @@ async function switchBranch(name) {
     branchSwitching = false
     branchError = error?.message || '切换分支失败'
     renderBranchMenu()
+  }
+}
+
+// 输入框顶部 push 快捷操作：执行 git push，期间禁用按钮避免重复触发
+async function pushCurrentProject() {
+  const cwd = state.cwd
+  if (!cwd || pushing) return
+  pushing = true
+  clearTimeout(pushFeedbackTimer)
+  btnPush.disabled = true
+  btnPush.textContent = 'pushing…'
+  btnPush.setAttribute('aria-busy', 'true')
+  try {
+    await client.gitRequest('push', { cwd })
+    btnPush.textContent = 'pushed'
+    pushFeedbackTimer = setTimeout(() => {
+      pushFeedbackTimer = 0
+      btnPush.textContent = 'push'
+    }, 1500)
+    scheduleGitRefresh(0)
+  } catch (error) {
+    btnPush.textContent = 'push'
+    appendError(error?.message || 'git push 失败')
+  } finally {
+    pushing = false
+    btnPush.disabled = false
+    btnPush.removeAttribute('aria-busy')
   }
 }
 
@@ -4069,7 +4103,8 @@ async function ensureThread(text) {
   adoptStartedThread(res, text)
 }
 
-async function send() {
+// quickPrompt 非空时发送预设用户提示词，不改动输入框里的草稿和待发图片
+async function send(quickPrompt = null) {
   // 自动压缩/新建会话期间不允许再发新消息，避免和恢复流程抢同一个线程
   if (contextRecovery.active) {
     if (!contextRecovery.waitNoticeShown) {
@@ -4079,14 +4114,17 @@ async function send() {
     return
   }
 
-  const text = input.value.trim()
-  if (!text && !pendingImages.length) return
+  const fromQuickPrompt = typeof quickPrompt === 'string'
+  const text = fromQuickPrompt ? quickPrompt.trim() : input.value.trim()
+  if (!text && (fromQuickPrompt || !pendingImages.length)) return
 
   // 发送前先取走当前待发图片并清空输入区，避免异步请求期间重复提交
-  const images = pendingImages.splice(0)
-  input.value = ''
-  input.style.height = 'auto'
-  renderPendingImages()
+  const images = fromQuickPrompt ? [] : pendingImages.splice(0)
+  if (!fromQuickPrompt) {
+    input.value = ''
+    input.style.height = 'auto'
+    renderPendingImages()
+  }
   conversation.querySelector('.welcome')?.remove()
 
   // UserInput 数组：有文本才带 text 项，图片按协议转成 data URL 的 image 项
@@ -4411,6 +4449,8 @@ btnToggleChanges.addEventListener('click', () => {
   if (!state.sidebarCollapsed.changes) scheduleGitRefresh(0)
 })
 btnCollapseChanges.addEventListener('click', () => toggleSidebar('changes'))
+btnCommit.addEventListener('click', () => send(COMMIT_QUICK_PROMPT))
+btnPush.addEventListener('click', pushCurrentProject)
 
 // 输入框顶部：点击分支名打开/收起分支选单
 btnBranch.addEventListener('click', (e) => {

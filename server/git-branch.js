@@ -143,6 +143,16 @@ export async function listGitBranches(cwd) {
   }
 }
 
+// 从 git 的 stderr / message 中提取一行可展示的错误，优先 fatal/error 行而非上下文（如 To ...）
+function describeGitError(error, fallback) {
+  const lines = String(error?.stderr || error?.message || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const detail = lines.find((line) => /^(?:fatal|error):\s*/i.test(line)) || lines[0] || ''
+  return detail ? detail.replace(/^(?:fatal|error):\s*/i, '') : fallback
+}
+
 // 切换到指定本地分支；分支名先校验存在性，避免把任意参数当 ref / 路径传给 git
 export async function checkoutGitBranch(cwd, branch) {
   const repo = findRepo(cwd)
@@ -154,12 +164,23 @@ export async function checkoutGitBranch(cwd, branch) {
   try {
     await execFileAsync('git', ['checkout', name], { cwd: repo.root, maxBuffer: 4 * 1024 * 1024 })
   } catch (error) {
-    // git 的 stderr 常带多行提示，取第一条有效信息展示给用户（如工作区有未提交改动）
-    const detail = String(error?.stderr || error?.message || '')
-      .split('\n')
-      .map((line) => line.trim())
-      .find(Boolean)
-    throw new Error(detail ? detail.replace(/^error:\s*/i, '') : '切换分支失败')
+    throw new Error(describeGitError(error, '切换分支失败'))
+  }
+  return { branch: readBranch(repo.gitDir) }
+}
+
+// 对当前项目执行 git push；禁用交互式终端提示，避免本地服务在等待输入时卡住
+export async function pushGit(cwd) {
+  const repo = findRepo(cwd)
+  if (!repo) throw new Error('当前项目不是 git 仓库')
+  try {
+    await execFileAsync('git', ['push'], {
+      cwd: repo.root,
+      maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    })
+  } catch (error) {
+    throw new Error(describeGitError(error, 'git push 失败'))
   }
   return { branch: readBranch(repo.gitDir) }
 }
