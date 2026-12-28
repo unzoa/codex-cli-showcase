@@ -370,9 +370,9 @@
 .composer {
   position: relative;
   flex: none;
-  border-top: 1px solid var(--border-soft);
-  /* 顶部留白收窄，避免多占对话流高度 */
-  padding: 8px 16px 14px;
+  border-top: 0;
+  /* 输入框所在容器顶部不留白，避免多占对话流高度 */
+  padding: 0 16px 5px;
   background: var(--bg-elevated);
 }
 
