@@ -373,7 +373,6 @@
   border-top: 0;
   /* 输入框所在容器顶部不留白，避免多占对话流高度 */
   padding: 0 16px 5px;
-  background: var(--bg-elevated);
 }
 
 .composer-box {
@@ -2445,11 +2444,6 @@
 :root[data-theme='cyberpunk'] .tool-card:hover {
   border-color: rgba(0, 234, 255, 0.42);
   box-shadow: 0 0 18px rgba(0, 234, 255, 0.1);
-}
-
-:root[data-theme='cyberpunk'] .composer {
-  background: linear-gradient(180deg, rgba(0, 234, 255, 0.045), transparent 80px), var(--bg-elevated);
-  border-top-color: rgba(0, 234, 255, 0.2);
 }
 
 :root[data-theme='cyberpunk'] .composer-box {
