@@ -1300,8 +1300,9 @@
   white-space: nowrap;
 }
 
-/* 会话标题行内编辑输入框：替换 .thread-preview，保持与标题同字号和宽度 */
-.thread-title-input {
+/* 侧边栏标题行内编辑输入框：会话标题与项目名共用外观 */
+.thread-title-input,
+.project-name-input {
   flex: 1;
   min-width: 0;
   width: 100%;
@@ -1314,6 +1315,13 @@
   border: 1px solid var(--accent);
   border-radius: 4px;
   outline: none;
+}
+
+/* 项目名编辑框保持项目标题的等宽加粗字体 */
+.project-name-input {
+  height: 18px;
+  font-family: var(--mono);
+  font-weight: 700;
 }
 
 /* 收藏按钮：左侧会话与右侧收藏栏共用 */
@@ -1548,7 +1556,7 @@
   text-align: center;
 }
 
-/* 侧边栏右键菜单：项目一级为「移除」，历史记录为「重命名」「删除」 */
+/* 侧边栏右键菜单：项目为「重命名」「移除」，历史记录为「重命名」「删除」 */
 .context-menu {
   position: fixed;
   z-index: 60;

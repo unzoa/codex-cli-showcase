@@ -431,6 +431,7 @@ const client = new CodexClient(token)
 // ---------- 会话级模型/强度偏好 ----------
 const THREAD_PREFS_KEY = 'codex-thread-prefs'
 const HIDDEN_PROJECTS_KEY = 'codex-hidden-projects'
+const PROJECT_NAMES_KEY = 'codex-project-names'
 const FAVORITE_THREADS_KEY = 'codex-favorite-threads'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
 const CHANGES_WIDTH_KEY = 'codex-changes-sidebar-width'
@@ -588,6 +589,34 @@ function persistHiddenProjects() {
   }
 }
 
+// 读取当前 profile 下自定义的项目名称（cwd -> 名称），按 profile 隔离
+function loadProjectNames(profile) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PROJECT_NAMES_KEY) || '{}')
+    const names = raw?.[profile || '']
+    if (!names || typeof names !== 'object' || Array.isArray(names)) return new Map()
+    return new Map(
+      Object.entries(names)
+        .filter(([cwd, name]) => typeof cwd === 'string' && cwd && typeof name === 'string' && name.trim())
+        .map(([cwd, name]) => [cwd, name.trim()]),
+    )
+  } catch {
+    return new Map()
+  }
+}
+
+// 持久化当前 profile 的项目名称映射，刷新后保留
+function persistProjectNames() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PROJECT_NAMES_KEY) || '{}')
+    const all = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+    all[state.profileHash || ''] = Object.fromEntries(state.projectNames)
+    localStorage.setItem(PROJECT_NAMES_KEY, JSON.stringify(all))
+  } catch {
+    // 存储不可用时仅保留内存中的项目名称
+  }
+}
+
 // 读取当前 profile 下收藏的会话快照，按 profile 隔离避免互相影响
 function loadFavoriteThreads(profile) {
   try {
@@ -713,6 +742,8 @@ const state = {
   recentCollapsed: false,
   // 用户从侧边栏移除的项目（cwd），只影响展示，不删除项目下的历史会话
   hiddenProjects: loadHiddenProjects(profileHash),
+  // 用户自定义的项目名称（cwd -> 名称），仅影响侧边栏与收藏栏展示
+  projectNames: loadProjectNames(profileHash),
   // 用户收藏到右侧栏的会话快照，按收藏栏当前展示顺序保存，支持拖拽调整
   favoriteThreads: loadFavoriteThreads(profileHash),
   // 文件变更栏里已展开 diff 的文件路径，实时更新重绘时保留展开状态
@@ -3279,14 +3310,33 @@ async function renameThread(threadId, name) {
   return true
 }
 
+// 项目默认取目录最后一段作为名称；根目录与缺失目录保留可读名称
+function defaultProjectName(cwd) {
+  return cwd.split('/').filter(Boolean).pop() || cwd || '未指定项目'
+}
+
+// 项目展示名优先使用用户自定义名称，没有自定义时回落到目录名
+function projectDisplayName(cwd) {
+  return state.projectNames.get(cwd)?.trim() || defaultProjectName(cwd)
+}
+
+// 保存项目自定义名称；改回默认目录名时清理映射，避免残留无效覆盖
+function setProjectName(cwd, name) {
+  const next = String(name ?? '').trim()
+  if (!cwd || !next) return false
+  if (next === defaultProjectName(cwd)) state.projectNames.delete(cwd)
+  else state.projectNames.set(cwd, next)
+  persistProjectNames()
+  return true
+}
+
 // 按项目（cwd）把会话分成二级折叠组，组顺序跟随最近更新时间
 function groupThreadsByProject(threads) {
   const groups = new Map()
   for (const thread of threads) {
     const key = thread.cwd || ''
     if (!groups.has(key)) {
-      // 项目名取目录最后一段；根目录与缺失目录保留可读名称
-      const name = key.split('/').filter(Boolean).pop() || key || '未指定项目'
+      const name = projectDisplayName(key)
       groups.set(key, { key, cwd: key, name, threads: [] })
     }
     groups.get(key).threads.push(thread)
@@ -3328,7 +3378,7 @@ function removeFavoriteThread(threadId) {
   persistFavoriteThreads()
 }
 
-// 正在行内编辑会话标题：暂停侧边栏重绘，结束编辑后再统一刷新
+// 正在行内编辑会话标题或项目名：暂停侧边栏重绘，结束编辑后再统一刷新
 let titleEditing = false
 // 左侧会话列表与右侧收藏栏最近一次渲染的 HTML，内容未变时不触碰 DOM
 let threadListHtml = null
@@ -3465,7 +3515,7 @@ function renderThreadItem(thread, { showProject = false } = {}) {
   // 侧边栏只标记运行中的会话，ready 不显示
   const working = thread.status?.type === 'active'
   const cwd = thread.cwd || ''
-  const projectName = cwd.split('/').filter(Boolean).pop() || cwd || '未指定项目'
+  const projectName = projectDisplayName(cwd)
   return `
             <div class="thread-item${active}" data-thread="${escapeHtml(thread.id)}">
               <div class="thread-top">
@@ -3499,7 +3549,7 @@ function renderFavoriteList() {
           const live = state.threads.find((thread) => thread.id === fav.id)
           const preview = live?.name || live?.preview || fav.name || fav.preview || '新对话'
           const cwd = live?.cwd || fav.cwd || ''
-          const projectName = cwd.split('/').filter(Boolean).pop() || cwd || '未指定项目'
+          const projectName = projectDisplayName(cwd)
           const updatedAt = Number(live?.updatedAt || fav.updatedAt) || 0
           const time = updatedAt
             ? new Date(updatedAt * 1000).toLocaleString('zh-CN', {
@@ -3580,7 +3630,7 @@ function renderThreadList() {
         <div class="project-group${collapsed ? ' collapsed' : ''}${projectActive ? ' active' : ''}" data-project="${escapeHtml(group.key)}">
           <div class="project-header">
             <button class="project-toggle" type="button" data-project-toggle="${escapeHtml(group.key)}"
-              aria-expanded="${!collapsed}" title="${escapeHtml(group.cwd || '未指定项目')}">
+              aria-expanded="${!collapsed}" title="${escapeHtml(group.cwd || '未指定项目')} · 双击项目名重命名">
               <svg class="project-arrow" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
@@ -3760,9 +3810,14 @@ function setChatTitle(thread) {
   }
 }
 
-// 行内编辑会话标题：Enter/失焦保存，Esc 取消，空标题视为取消
-function beginTitleEdit(displayEl, threadId, inputClass, { inPlace = false } = {}) {
-  if (!displayEl || !threadId || titleEditing) return
+// 行内编辑会话标题或项目名：Enter/失焦保存，Esc 取消，空内容视为取消
+function beginTitleEdit(
+  displayEl,
+  threadId,
+  inputClass,
+  { inPlace = false, onSave = null, placeholder = '输入对话标题', ariaLabel = '编辑对话标题' } = {},
+) {
+  if (!displayEl || (!threadId && !onSave) || titleEditing) return
   const original = displayEl.textContent
   const editor = document.createElement('input')
   editor.type = 'text'
@@ -3770,8 +3825,8 @@ function beginTitleEdit(displayEl, threadId, inputClass, { inPlace = false } = {
   editor.value = original
   editor.maxLength = 120
   editor.spellcheck = false
-  editor.placeholder = '输入对话标题'
-  editor.setAttribute('aria-label', '编辑对话标题')
+  editor.placeholder = placeholder
+  editor.setAttribute('aria-label', ariaLabel)
 
   titleEditing = true
   if (inPlace) {
@@ -3797,7 +3852,7 @@ function beginTitleEdit(displayEl, threadId, inputClass, { inPlace = false } = {
       return
     }
     editor.disabled = true
-    await renameThread(threadId, next)
+    await (onSave ? onSave(next) : renameThread(threadId, next))
     titleEditing = false
     invalidateSidebarRenderCaches()
     renderThreadList()
@@ -3818,6 +3873,7 @@ function beginTitleEdit(displayEl, threadId, inputClass, { inPlace = false } = {
   editor.addEventListener('blur', () => finish(true))
   editor.addEventListener('click', (e) => e.stopPropagation())
   editor.addEventListener('dblclick', (e) => e.stopPropagation())
+  editor.addEventListener('pointerdown', (e) => e.stopPropagation())
 }
 
 // 顶部标题栏编辑当前会话标题
@@ -3836,6 +3892,19 @@ function beginSidebarTitleEdit(threadId) {
   const preview = item?.querySelector('.thread-preview')
   if (preview) beginTitleEdit(preview, threadId, 'thread-title-input')
   else if (state.threadId === threadId) beginChatTitleEdit()
+}
+
+// 左侧项目名行内重命名：复用标题编辑交互，保存到当前 profile 的项目名映射
+function beginProjectNameEdit(projectKey) {
+  if (!projectKey || titleEditing) return
+  const group = threadList.querySelector(`.project-group[data-project="${CSS.escape(projectKey)}"]`)
+  const displayEl = group?.querySelector('.project-name')
+  if (!displayEl) return
+  beginTitleEdit(displayEl, null, 'project-name-input', {
+    placeholder: '输入项目名称',
+    ariaLabel: '编辑项目名称',
+    onSave: (name) => setProjectName(projectKey, name),
+  })
 }
 
 let openThreadSeq = 0
@@ -3936,9 +4005,10 @@ async function newThread() {
 }
 
 // ---------- 侧边栏右键菜单 ----------
-// 按右键对象切换菜单项：项目一级只显示「移除」，历史记录显示「重命名」「删除」
+// 按右键对象切换菜单项：项目显示「重命名」「移除」，历史记录显示「重命名」「删除」
 function openContextMenu(x, y, { type, value }) {
-  const actions = type === 'project' ? ['remove-project'] : ['rename-thread', 'delete-thread']
+  const actions =
+    type === 'project' ? ['rename-thread', 'remove-project'] : ['rename-thread', 'delete-thread']
   contextMenuItems.forEach((item) => {
     item.hidden = !actions.includes(item.dataset.contextAction)
   })
@@ -4352,6 +4422,7 @@ client.onProfileChange(async ({ hash } = {}) => {
   state.tokenUsage = null
   renderContextUsage()
   state.hiddenProjects = loadHiddenProjects(state.profileHash)
+  state.projectNames = loadProjectNames(state.profileHash)
   state.favoriteThreads = loadFavoriteThreads(state.profileHash)
   // 收藏与运行状态都随 profile 切换，必须让侧边栏渲染缓存失效
   invalidateSidebarRenderCaches()
@@ -4623,6 +4694,16 @@ threadList.addEventListener('click', (e) => {
   }
 })
 
+// 双击项目名进入行内重命名（两次 click 的折叠切换相互抵消）
+threadList.addEventListener('dblclick', (e) => {
+  const name = e.target.closest('.project-name')
+  const project = name?.closest('[data-project]')
+  if (!project) return
+  e.preventDefault()
+  e.stopPropagation()
+  beginProjectNameEdit(project.dataset.project)
+})
+
 // 右侧收藏栏：点击记录打开会话，点击星标取消收藏
 favoriteList.addEventListener('click', (e) => {
   if (favoriteSuppressClick || e.target.closest('.favorite-drag-handle')) {
@@ -4748,7 +4829,10 @@ contextMenu.addEventListener('click', (e) => {
   closeContextMenu()
   if (action.dataset.contextAction === 'remove-project') removeProject(target)
   else if (action.dataset.contextAction === 'delete-thread') deleteThread(target)
-  else if (action.dataset.contextAction === 'rename-thread') beginSidebarTitleEdit(target)
+  else if (action.dataset.contextAction === 'rename-thread') {
+    if (targetType === 'project') beginProjectNameEdit(target)
+    else beginSidebarTitleEdit(target)
+  }
 })
 
 // 点击菜单外区域、按 Esc、滚动或窗口变化时收起菜单
