@@ -92,7 +92,7 @@ function setClassFlag(node, className, enabled) {
   if (node.classList.contains(className) !== next) node.classList.toggle(className, next)
 }
 
-// 收藏星标 icon：左侧会话记录与右侧收藏栏共用
+// 收藏星标 icon：项目分组、最近记录与右侧收藏栏共用
 const FAVORITE_STAR_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.98 4.02 4.44.64-3.21 3.13.76 4.42L8 11.62l-3.97 2.09.76-4.42L1.58 6.16l4.44-.64L8 1.5z"/></svg>`
 // 收藏记录拖拽手柄 icon：六点栅格，提示该记录可以上下拖动排序
 const FAVORITE_DRAG_ICON = `<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="3.5" cy="3" r="1"/><circle cx="8.5" cy="3" r="1"/><circle cx="3.5" cy="6" r="1"/><circle cx="8.5" cy="6" r="1"/><circle cx="3.5" cy="9" r="1"/><circle cx="8.5" cy="9" r="1"/></svg>`
@@ -115,7 +115,7 @@ const SUPPORTED_ITEM_TYPES = new Set([
 
 // 每个项目下最多展示的历史记录条数（按最近更新时间倒序取前 N 条）
 const MAX_THREADS_PER_PROJECT = 10
-// 项目分组下方「最近记录」跨项目展示的条数，同样按最近更新时间倒序
+// 右侧栏「最近记录」跨项目展示的条数，同样按最近更新时间倒序
 const MAX_RECENT_THREADS = 10
 
 // 上下文超限自动处理：最多连续自动恢复 1 次，防止压缩无效时无限循环
@@ -365,6 +365,7 @@ document.querySelector('#app').innerHTML = `
         <span class="favorites-count" id="favorites-count">0</span>
       </div>
       <div class="favorite-list" id="favorite-list"></div>
+      <div class="recent-list" id="recent-list"></div>
     </aside>
   </div>
 
@@ -399,6 +400,7 @@ const btnRefreshThreads = document.querySelector('#btn-refresh-threads')
 const btnCollapseProjects = document.querySelector('#btn-collapse-projects')
 const sidebarProjectCount = document.querySelector('#sidebar-project-count')
 const favoriteList = document.querySelector('#favorite-list')
+const recentList = document.querySelector('#recent-list')
 const favoritesCount = document.querySelector('#favorites-count')
 const favoritesSidebar = document.querySelector('#favorites-sidebar')
 const changesSidebar = document.querySelector('#changes-sidebar')
@@ -746,7 +748,7 @@ const state = {
   gitRoots: {},
   // 侧边栏默认全部折叠：只记录用户主动展开的项目 cwd
   expandedProjects: new Set(),
-  // 项目分组下方的「最近记录」是否折叠，默认展开，方便不展开项目也能直接看最近 10 条
+  // 右侧栏的「最近记录」是否折叠，默认展开，方便不展开项目也能直接看最近 10 条
   recentCollapsed: false,
   // 用户从侧边栏移除的项目（cwd），只影响展示，不删除项目下的历史会话
   hiddenProjects: loadHiddenProjects(profileHash),
@@ -3647,9 +3649,10 @@ function removeFavoriteThread(threadId) {
 
 // 正在行内编辑会话标题或项目名：暂停侧边栏重绘，结束编辑后再统一刷新
 let titleEditing = false
-// 左侧会话列表与右侧收藏栏最近一次渲染的 HTML，内容未变时不触碰 DOM
+// 左侧项目列表与右侧收藏、最近记录最近一次渲染的 HTML，内容未变时不触碰 DOM
 let threadListHtml = null
 let favoriteListHtml = null
+let recentListHtml = null
 // 收藏栏拖拽排序状态：按下手柄后记录指针信息，移动超过阈值才真正进入拖拽
 let favoriteDrag = null
 let favoriteDropTarget = null
@@ -3660,6 +3663,7 @@ let favoriteSuppressClickTimer = 0
 function invalidateSidebarRenderCaches() {
   threadListHtml = null
   favoriteListHtml = null
+  recentListHtml = null
 }
 
 // 清理收藏记录上的插入位置指示线
@@ -3769,7 +3773,7 @@ function finishFavoriteDrag(commit) {
   renderFavoriteList()
 }
 
-// 左侧单条会话记录：项目分组与「最近记录」共用，showProject 时在时间行补充所属项目名
+// 会话记录项：左侧项目分组与右侧「最近记录」共用，showProject 时在时间行补充所属项目名
 function renderThreadItem(thread, { showProject = false } = {}) {
   const active = thread.id === state.threadId ? ' active' : ''
   const favorited = isFavoriteThread(thread.id)
@@ -3849,16 +3853,58 @@ function renderFavoriteList() {
         })
         .join('')
   // HTML 未变化时不触碰 DOM，避免收藏栏在流式状态通知时整体重建
-  if (favoriteListHtml === html) return
-  favoriteListHtml = html
-  syncHtmlKeepingScroll(favoriteList, html, favoritesSidebar)
+  if (favoriteListHtml !== html) {
+    favoriteListHtml = html
+    syncHtmlKeepingScroll(favoriteList, html, favoritesSidebar)
+  }
+  // 最近记录与收藏共用右侧滚动容器，渲染后一并刷新
+  renderRecentList()
+}
+
+// 右侧「最近记录」：跨项目按更新时间倒序取最近 10 条，不受项目折叠状态影响
+function renderRecentList() {
+  // 行内编辑标题或拖拽排序期间暂停重绘，避免替换节点打断交互
+  if (titleEditing || favoriteDrag) return
+  // 从侧边栏移除的项目同样不出现，避免与右键「移除项目」的意图冲突
+  const recentThreads = state.threads
+    .filter((thread) => !state.hiddenProjects.has(thread.cwd || ''))
+    .slice()
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+    .slice(0, MAX_RECENT_THREADS)
+  const recentCollapsed = state.recentCollapsed
+  const html = recentThreads.length
+    ? `
+        <div class="project-group recent-group${recentCollapsed ? ' collapsed' : ''}">
+          <div class="project-header">
+            <button class="project-toggle" type="button" data-recent-toggle
+              aria-expanded="${!recentCollapsed}" title="按更新时间倒序展示最近 ${MAX_RECENT_THREADS} 条历史记录">
+              <svg class="project-arrow" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span class="project-meta">
+                <span class="project-title-row">
+                  <span class="project-name">最近记录</span>
+                  <span class="project-count">${recentThreads.length}</span>
+                </span>
+              </span>
+            </button>
+          </div>
+          <div class="project-threads recent-threads">${recentThreads
+            .map((thread) => renderThreadItem(thread, { showProject: true }))
+            .join('')}</div>
+        </div>`
+    : ''
+  // HTML 未变化时不触碰 DOM，避免流式状态通知重建右侧最近记录
+  if (recentListHtml === html) return
+  recentListHtml = html
+  syncHtmlKeepingScroll(recentList, html, favoritesSidebar)
 }
 
 function renderThreadList() {
   // 行内编辑标题期间暂停重绘，避免流式状态通知重建 DOM 打断输入
   if (titleEditing) return
   // 顶部标题跟随当前会话：切换会话、新建会话、状态变化都会经过这里
-  // 从右侧收藏栏打开旧会话时，列表可能没有该记录，回落到收藏快照保持标题正确
+  // 从右侧栏打开旧会话时，列表可能没有该记录，回落到收藏快照保持标题正确
   const current =
     state.threads.find((t) => t.id === state.threadId) ||
     state.favoriteThreads.find((t) => t.id === state.threadId)
@@ -3920,37 +3966,7 @@ function renderThreadList() {
         </div>`
     })
     .join('')
-  // 项目分组下方追加「最近记录」：跨项目按更新时间倒序取最近 10 条，不受各项目折叠状态影响；
-  // 从侧边栏移除的项目同样不出现，避免与右键「移除项目」的意图冲突
-  const recentThreads = state.threads
-    .filter((thread) => !state.hiddenProjects.has(thread.cwd || ''))
-    .slice()
-    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
-    .slice(0, MAX_RECENT_THREADS)
-  const recentCollapsed = state.recentCollapsed
-  const recentHtml = recentThreads.length
-    ? `
-        <div class="project-group recent-group${recentCollapsed ? ' collapsed' : ''}">
-          <div class="project-header">
-            <button class="project-toggle" type="button" data-recent-toggle
-              aria-expanded="${!recentCollapsed}" title="按更新时间倒序展示最近 ${MAX_RECENT_THREADS} 条历史记录">
-              <svg class="project-arrow" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              <span class="project-meta">
-                <span class="project-title-row">
-                  <span class="project-name">最近记录</span>
-                  <span class="project-count">${recentThreads.length}</span>
-                </span>
-              </span>
-            </button>
-          </div>
-          <div class="project-threads recent-threads">${recentThreads
-            .map((thread) => renderThreadItem(thread, { showProject: true }))
-            .join('')}</div>
-        </div>`
-    : ''
-  const html = `${groupsHtml}${recentHtml}`
+  const html = groupsHtml
   // HTML 未变化时不碰 DOM，流式状态通知不会重建左侧列表
   if (threadListHtml !== html) {
     threadListHtml = html
@@ -4027,7 +4043,7 @@ function collapseAllProjects() {
   renderThreadList()
 }
 
-// 从右侧收藏栏打开会话后，把左侧边栏定位到该会话所属项目与具体记录
+// 从右侧栏打开会话后，把左侧边栏定位到该会话所属项目与具体记录
 async function revealThreadInSidebar(threadId) {
   if (!threadId || state.threadId !== threadId) return
   // 左侧边栏收起时先展开，否则没有可滚动的容器
@@ -4150,11 +4166,13 @@ function beginChatTitleEdit() {
   if (titleEl) beginTitleEdit(titleEl, state.threadId, 'chat-title-input', { inPlace: true })
 }
 
-// 左侧会话列表行内重命名：优先编辑指定会话项，找不到时回落到标题栏
-function beginSidebarTitleEdit(threadId) {
+// 侧边栏会话行内重命名：优先编辑触发右键的那一栏，找不到时回落到标题栏
+function beginSidebarTitleEdit(threadId, source = '') {
   if (!threadId || titleEditing) return
-  // 同一会话可能同时出现在项目分组与「最近记录」中，优先编辑当前可见的那一条
-  const items = [...threadList.querySelectorAll(`[data-thread="${CSS.escape(threadId)}"]`)]
+  // 同一会话可能同时出现在项目分组与右侧「最近记录」中，按来源确定第一优先级
+  const selector = `[data-thread="${CSS.escape(threadId)}"]`
+  const containers = source === 'recent' ? [recentList, threadList] : [threadList, recentList]
+  const items = containers.flatMap((container) => [...container.querySelectorAll(selector)])
   const item = items.find((node) => node.offsetParent !== null) || items[0]
   const preview = item?.querySelector('.thread-preview')
   if (preview) beginTitleEdit(preview, threadId, 'thread-title-input')
@@ -4273,7 +4291,7 @@ async function newThread() {
 
 // ---------- 侧边栏右键菜单 ----------
 // 按右键对象切换菜单项：项目显示「重命名」「移除」，历史记录显示「重命名」「删除」
-function openContextMenu(x, y, { type, value }) {
+function openContextMenu(x, y, { type, value, source = '' }) {
   const actions =
     type === 'project' ? ['rename-thread', 'remove-project'] : ['rename-thread', 'delete-thread']
   contextMenuItems.forEach((item) => {
@@ -4281,6 +4299,7 @@ function openContextMenu(x, y, { type, value }) {
   })
   contextMenu.dataset.targetType = type
   contextMenu.dataset.target = value
+  contextMenu.dataset.source = source
   contextMenu.hidden = false
   // 先显示再按实际尺寸校正位置，避免菜单超出视口
   const rect = contextMenu.getBoundingClientRect()
@@ -4295,6 +4314,7 @@ function closeContextMenu() {
   contextMenu.hidden = true
   delete contextMenu.dataset.targetType
   delete contextMenu.dataset.target
+  delete contextMenu.dataset.source
 }
 
 // 项目「移除」：仅从侧边栏隐藏该项目分组，底层历史会话保持不变
@@ -4955,18 +4975,34 @@ document.addEventListener('keydown', (e) => {
 applyChangesWidth(state.changesWidth)
 applySidebarCollapsed()
 
-// 标题栏编辑入口：按钮点击与双击标题都进入行内编辑
-btnRenameThread.addEventListener('click', beginChatTitleEdit)
-document.querySelector('#chat-title').addEventListener('dblclick', beginChatTitleEdit)
-
-threadList.addEventListener('click', (e) => {
+// 会话项的公共点击处理：星标切换收藏，双击标题行内重命名，单击打开会话
+function handleSidebarThreadClick(e, { reveal = false } = {}) {
   // 收藏星标：只切换右侧收藏栏，不打开会话
   const favBtn = e.target.closest('[data-thread-favorite]')
   if (favBtn) {
     e.stopPropagation()
     toggleFavorite(favBtn.dataset.threadFavorite)
-    return
+    return true
   }
+  const item = e.target.closest('[data-thread]')
+  if (!item) return false
+  // 双击标题进入行内重命名；首击打开会话不受影响
+  if (e.detail === 2 && e.target.closest('.thread-preview')) {
+    beginTitleEdit(e.target.closest('.thread-preview'), item.dataset.thread, 'thread-title-input')
+    return true
+  }
+  const threadId = item.dataset.thread
+  if (reveal) openThread(threadId).then(() => revealThreadInSidebar(threadId))
+  else openThread(threadId)
+  return true
+}
+
+// 标题栏编辑入口：按钮点击与双击标题都进入行内编辑
+btnRenameThread.addEventListener('click', beginChatTitleEdit)
+document.querySelector('#chat-title').addEventListener('dblclick', beginChatTitleEdit)
+
+threadList.addEventListener('click', (e) => {
+  if (handleSidebarThreadClick(e)) return
   // 项目一级的新对话 icon：切到该项目目录再新建会话，不触发折叠
   const newBtn = e.target.closest('[data-project-new]')
   if (newBtn) {
@@ -4989,21 +5025,16 @@ threadList.addEventListener('click', (e) => {
     renderThreadList()
     return
   }
-  // 「最近记录」标题折叠：独立于项目分组的折叠状态
+})
+
+// 右侧「最近记录」：标题折叠与项目分组独立，点击记录后同步定位左侧所属项目
+recentList.addEventListener('click', (e) => {
   if (e.target.closest('[data-recent-toggle]')) {
     state.recentCollapsed = !state.recentCollapsed
-    renderThreadList()
+    renderFavoriteList()
     return
   }
-  const item = e.target.closest('[data-thread]')
-  if (item) {
-    // 双击标题进入行内重命名；首击打开会话不受影响
-    if (e.detail === 2 && e.target.closest('.thread-preview')) {
-      beginTitleEdit(e.target.closest('.thread-preview'), item.dataset.thread, 'thread-title-input')
-      return
-    }
-    openThread(item.dataset.thread)
-  }
+  handleSidebarThreadClick(e, { reveal: true })
 })
 
 // 双击项目名进入行内重命名（两次 click 的折叠切换相互抵消）
@@ -5125,7 +5156,11 @@ threadList.addEventListener('contextmenu', (e) => {
   const item = e.target.closest('[data-thread]')
   if (item) {
     e.preventDefault()
-    openContextMenu(e.clientX, e.clientY, { type: 'thread', value: item.dataset.thread })
+    openContextMenu(e.clientX, e.clientY, {
+      type: 'thread',
+      value: item.dataset.thread,
+      source: 'left',
+    })
     return
   }
   const project = e.target.closest('[data-project]')
@@ -5134,16 +5169,28 @@ threadList.addEventListener('contextmenu', (e) => {
   openContextMenu(e.clientX, e.clientY, { type: 'project', value: project.dataset.project })
 })
 
+// 右侧「最近记录」复用同一套右键菜单：重命名与删除
+recentList.addEventListener('contextmenu', (e) => {
+  const item = e.target.closest('[data-thread]')
+  if (!item) return
+  e.preventDefault()
+  openContextMenu(e.clientX, e.clientY, {
+    type: 'thread',
+    value: item.dataset.thread,
+    source: 'recent',
+  })
+})
+
 contextMenu.addEventListener('click', (e) => {
   const action = e.target.closest('[data-context-action]')
   if (!action) return
-  const { targetType, target } = contextMenu.dataset
+  const { targetType, target, source } = contextMenu.dataset
   closeContextMenu()
   if (action.dataset.contextAction === 'remove-project') removeProject(target)
   else if (action.dataset.contextAction === 'delete-thread') deleteThread(target)
   else if (action.dataset.contextAction === 'rename-thread') {
     if (targetType === 'project') beginProjectNameEdit(target)
-    else beginSidebarTitleEdit(target)
+    else beginSidebarTitleEdit(target, source)
   }
 })
 

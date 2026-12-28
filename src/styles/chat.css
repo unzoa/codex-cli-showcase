@@ -1302,11 +1302,27 @@
 
 .project-group.collapsed .project-threads { display: none; }
 
-/* 项目分组下方的「最近记录」：跨项目按时间展示，与上方项目列表用分隔线区分 */
+/* 右侧栏的「最近记录」：跨项目按时间展示，与上方收藏列表用分隔线区分 */
+.recent-list { min-width: 0; }
+.recent-list:empty { display: none; }
+
 .recent-group {
-  margin-top: 4px;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-soft);
+}
+
+/* 右栏整体滚动：取消左侧项目列表的吸顶与缩进，避免最近记录覆盖收藏列表 */
+.favorites-sidebar .recent-group .project-header { position: static; }
+
+.favorites-sidebar .recent-group .project-threads {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: none;
+}
+
+.favorites-sidebar .recent-group .thread-item.active {
+  position: static;
+  top: auto;
 }
 
 .thread-item {
@@ -1473,7 +1489,8 @@
 }
 
 .changes-list,
-.favorite-list {
+.favorite-list,
+.recent-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
