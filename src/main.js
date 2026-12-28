@@ -1906,6 +1906,23 @@ function renderComposerGit() {
   }
   if (btnPush.disabled !== pushDisabled) btnPush.disabled = pushDisabled
   if (btnPush.title !== pushTitle) btnPush.title = pushTitle
+  // commit 仅在 git 仓库且存在未提交文件时可用，否则禁用并说明原因
+  let commitDisabled = true
+  let commitTitle = '没有待提交的更改'
+  if (!isRepo) {
+    commitTitle = '当前项目不是 git 仓库'
+  } else if (uncommitted === 0) {
+    commitTitle = '没有待提交的更改'
+  } else if (conflictCount > 0) {
+    commitTitle = '请先解决合并冲突'
+  } else if (merging) {
+    commitTitle = '请先完成当前合并'
+  } else {
+    commitDisabled = false
+    commitTitle = '发送 commit 快捷提示词'
+  }
+  if (btnCommit.disabled !== commitDisabled) btnCommit.disabled = commitDisabled
+  if (btnCommit.title !== commitTitle) btnCommit.title = commitTitle
 }
 
 // 收起分支选单，恢复按钮的 aria-expanded 与外壳高亮状态
