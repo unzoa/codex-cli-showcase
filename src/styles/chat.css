@@ -406,7 +406,8 @@
 .branch-picker {
   position: relative;
   display: inline-flex;
-  min-width: 0;
+  /* 不参与浮动标签栏的压缩，保证分支按钮按完整名称撑开 */
+  flex: none;
 }
 
 .branch-picker[hidden] { display: none; }
@@ -496,21 +497,35 @@
 
 .branch-picker.open .branch-caret { transform: rotate(180deg); }
 
+/* 分支名完整展示，不限制宽度，避免较长名称被截断 */
 .branch-name {
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   white-space: nowrap;
 }
 
-/* 分支列表向上弹出，贴在浮动标签上方，避免被页面底部裁切 */
+/* 分支按钮上的合并状态徽标：有待解决冲突或合并未完成时显示 */
+.branch-conflict-badge {
+  flex: none;
+  padding: 1px 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--red);
+  background: var(--red-soft);
+  border: 1px solid var(--red-border);
+  border-radius: 999px;
+}
+
+.branch-conflict-badge[hidden] { display: none; }
+
+/* 分支列表向上弹出，宽度随最长分支名撑开，贴在浮动标签上方避免被页面底部裁切 */
 .branch-menu {
   position: absolute;
   left: 0;
   bottom: calc(100% + 4px);
   z-index: 60;
+  width: max-content;
   min-width: 200px;
-  max-width: 320px;
   max-height: 300px;
   overflow-y: auto;
   display: flex;
@@ -524,6 +539,40 @@
 }
 
 .branch-menu[hidden] { display: none; }
+
+/* 分支条目 + 右侧 merge 按钮：点击分支名切换，点击 merge 合并到当前分支 */
+.branch-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.branch-row .branch-item {
+  /* 覆盖 .branch-item 的 width: 100%：否则 flex-basis 取 100% 且不收缩，会把右侧 merge 按钮挤出菜单 */
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.branch-merge-btn {
+  flex: none;
+  padding: 4px 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--text-faint);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.branch-merge-btn:hover:not(:disabled) {
+  color: var(--purple);
+  border-color: var(--purple);
+  background: var(--purple-soft);
+}
+
+.branch-merge-btn:disabled { opacity: 0.45; cursor: default; }
 
 .branch-item {
   display: flex;
@@ -547,9 +596,7 @@
 .branch-item:disabled { opacity: 0.5; cursor: default; }
 
 .branch-item-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* 列表项同样完整展示，不用省略号切割名称 */
   white-space: nowrap;
 }
 
@@ -1873,6 +1920,7 @@
 .file-kind.a { color: var(--green); background: var(--green-soft); }
 .file-kind.m { color: var(--yellow); background: var(--yellow-soft); }
 .file-kind.d { color: var(--red); background: var(--red-soft); }
+.file-kind.conflict { color: var(--red); background: var(--red-soft); }
 
 .file-path {
   color: var(--text-dim);
@@ -2178,6 +2226,106 @@
 }
 
 .btn-modal.primary:hover { color: var(--on-accent); opacity: 0.9; }
+
+.btn-modal:disabled { opacity: 0.5; cursor: default; }
+
+/* ============ 合并冲突解决弹窗 ============ */
+.modal.conflict-modal {
+  width: min(640px, calc(100% - 48px));
+}
+
+.conflict-summary {
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+
+.conflict-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+
+.conflict-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-window);
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+}
+
+.conflict-path {
+  flex: 1;
+  min-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.conflict-actions {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+
+.btn-conflict {
+  padding: 3px 8px;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  background: var(--bg-window);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.btn-conflict:hover:not(:disabled) { color: var(--text); border-color: var(--border-hover); }
+.btn-conflict.ours:hover:not(:disabled) { color: var(--accent); border-color: var(--accent-border); }
+.btn-conflict.both:hover:not(:disabled) { color: var(--purple); border-color: var(--purple); }
+.btn-conflict:disabled { opacity: 0.5; cursor: default; }
+
+.conflict-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--green);
+  background: var(--green-soft);
+  border: 1px solid var(--green);
+  border-radius: 8px;
+}
+
+.conflict-error {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--red);
+  background: var(--red-soft);
+  border: 1px solid var(--red-border);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.btn-modal.danger { color: var(--red); }
+
+.btn-modal.danger:hover:not(:disabled) {
+  color: var(--red);
+  border-color: var(--red-border);
+  background: var(--red-soft);
+}
 
 /* request_user_input 表单 */
 .ask-question {

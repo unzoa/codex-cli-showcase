@@ -257,6 +257,7 @@ document.querySelector('#app').innerHTML = `
                 <path d="M4 5v6M12 6c0 2.6-1.6 4.1-4.6 4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
               </svg>
               <span class="branch-name" id="branch-name"></span>
+              <span class="branch-conflict-badge" id="branch-conflict-badge" hidden></span>
               <svg class="branch-caret" viewBox="0 0 12 12" aria-hidden="true">
                 <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
@@ -414,6 +415,7 @@ const btnCollapseChanges = document.querySelector('#btn-collapse-changes')
 const branchPicker = document.querySelector('#branch-picker')
 const btnBranch = document.querySelector('#btn-branch')
 const branchNameEl = document.querySelector('#branch-name')
+const branchConflictBadge = document.querySelector('#branch-conflict-badge')
 const branchMenu = document.querySelector('#branch-menu')
 const changesPullCount = document.querySelector('#changes-pull-count')
 const changesPushCount = document.querySelector('#changes-push-count')
@@ -736,6 +738,12 @@ const state = {
   gitAhead: {},
   // 项目 cwd -> 未提交文件绝对路径 Set；null 表示非 git 仓库（无法判断提交状态）
   gitUncommitted: {},
+  // 项目 cwd -> 合并冲突文件绝对路径 Set；null 表示非 git 仓库
+  gitConflicts: {},
+  // 项目 cwd -> 是否处于 merge 未完成状态（存在 MERGE_HEAD）
+  gitMerging: {},
+  // 项目 cwd -> 仓库根目录，用于把冲突文件绝对路径展示为仓库内相对路径
+  gitRoots: {},
   // 侧边栏默认全部折叠：只记录用户主动展开的项目 cwd
   expandedProjects: new Set(),
   // 项目分组下方的「最近记录」是否折叠，默认展开，方便不展开项目也能直接看最近 10 条
@@ -1801,6 +1809,7 @@ function renderFileChanges() {
 let branchMenuOpen = false
 let branchLoading = false
 let branchSwitching = false
+let mergeRunning = false
 let branchList = []
 let branchCurrent = ''
 let branchError = ''
@@ -1811,8 +1820,19 @@ const COMMIT_QUICK_PROMPT = 'commit'
 // 当前项目的 git 状态快照：分支、待推送提交数、待拉取提交数、待提交（未提交）文件数
 function currentProjectGit() {
   const cwd = state.cwd
-  if (!cwd) return { branch: '', ahead: 0, behind: 0, uncommitted: 0, isRepo: false }
+  if (!cwd) {
+    return {
+      branch: '',
+      ahead: 0,
+      behind: 0,
+      uncommitted: 0,
+      isRepo: false,
+      conflictCount: 0,
+      merging: false,
+    }
+  }
   const files = state.gitUncommitted[cwd]
+  const conflicts = state.gitConflicts[cwd]
   return {
     branch: state.gitBranches[cwd] || '',
     ahead: Number(state.gitAhead[cwd]) || 0,
@@ -1820,15 +1840,33 @@ function currentProjectGit() {
     // null 表示非 git 仓库无法统计未提交文件，按 0 展示
     uncommitted: files instanceof Set ? files.size : 0,
     isRepo: files instanceof Set,
+    conflictCount: conflicts instanceof Set ? conflicts.size : 0,
+    merging: Boolean(state.gitMerging[cwd]),
   }
 }
 
 // 输入框顶部状态条：分支名、文件变更计数，以及 commit / push 快捷按钮状态
 function renderComposerGit() {
-  const { branch, ahead, behind, uncommitted, isRepo } = currentProjectGit()
+  const { branch, ahead, behind, uncommitted, isRepo, conflictCount, merging } =
+    currentProjectGit()
   const hasBranch = Boolean(branch)
   if (branchPicker.hidden === hasBranch) branchPicker.hidden = !hasBranch
   if (hasBranch && branchNameEl.textContent !== branch) branchNameEl.textContent = branch
+  // 分支按钮上的徽标：有冲突优先显示冲突数量，否则提示合并尚未完成
+  const badgeText = conflictCount > 0 ? `冲突 ${conflictCount}` : merging ? '合并中' : ''
+  if (badgeText) {
+    if (branchConflictBadge.textContent !== badgeText) branchConflictBadge.textContent = badgeText
+    if (branchConflictBadge.hidden) branchConflictBadge.hidden = false
+  } else if (!branchConflictBadge.hidden) {
+    branchConflictBadge.hidden = true
+  }
+  const branchTitle =
+    conflictCount > 0
+      ? `存在 ${conflictCount} 个合并冲突，点击处理`
+      : merging
+        ? '合并尚未完成，点击完成或放弃合并'
+        : '切换分支'
+  if (btnBranch.title !== branchTitle) btnBranch.title = branchTitle
   const pullText = String(behind)
   if (changesPullCount.textContent !== pullText) changesPullCount.textContent = pullText
   const pushText = String(uncommitted)
@@ -1848,6 +1886,8 @@ function renderComposerGit() {
     pushTitle = '正在执行 git push'
   } else if (!branch) {
     pushTitle = '当前分支没有待推送的提交'
+  } else if (merging) {
+    pushTitle = '请先完成当前合并'
   } else if (uncommitted > 0) {
     pushTitle = '请先提交当前更改后再 push'
   } else if (ahead > 0) {
@@ -1877,11 +1917,20 @@ function renderBranchMenu() {
   const items = branchList
     .map((name) => {
       const current = name === branchCurrent
-      return `<button class="branch-item${current ? ' current' : ''}" type="button" role="option"
-          aria-selected="${current}" data-branch="${escapeHtml(name)}"${branchSwitching ? ' disabled' : ''}>
-          <span class="branch-item-name">${escapeHtml(name)}</span>
-          ${current ? '<span class="branch-item-badge">当前</span>' : ''}
-        </button>`
+      const disabledAttr = branchSwitching || mergeRunning ? ' disabled' : ''
+      return `<div class="branch-row${current ? ' current' : ''}">
+          <button class="branch-item${current ? ' current' : ''}" type="button" role="option"
+            aria-selected="${current}" data-branch="${escapeHtml(name)}"${disabledAttr}>
+            <span class="branch-item-name">${escapeHtml(name)}</span>
+            ${current ? '<span class="branch-item-badge">当前</span>' : ''}
+          </button>
+          ${
+            current
+              ? ''
+              : `<button class="branch-merge-btn" type="button" data-merge-branch="${escapeHtml(name)}"
+                  title="将 ${escapeHtml(name)} 合并到当前分支" aria-label="将 ${escapeHtml(name)} 合并到当前分支"${disabledAttr}>merge</button>`
+          }
+        </div>`
     })
     .join('')
   const errorHtml = branchError
@@ -1927,7 +1976,7 @@ async function openBranchMenu() {
 // 切换到指定分支：成功后同步本地状态、收起选单，并立即重读 git 状态刷新计数
 async function switchBranch(name) {
   const cwd = state.cwd
-  if (!cwd || !name || branchSwitching) return
+  if (!cwd || !name || branchSwitching || mergeRunning) return
   branchSwitching = true
   branchError = ''
   renderBranchMenu()
@@ -1946,6 +1995,224 @@ async function switchBranch(name) {
     branchError = error?.message || '切换分支失败'
     renderBranchMenu()
   }
+}
+
+// 将指定本地分支合并到当前分支；产生冲突时不关闭流程，改为打开冲突解决弹窗
+async function mergeBranch(name) {
+  const cwd = state.cwd
+  if (!cwd || !name || mergeRunning || branchSwitching) return
+  mergeRunning = true
+  branchError = ''
+  renderBranchMenu()
+  try {
+    const res = await client.gitRequest('merge', { cwd, branch: name })
+    mergeRunning = false
+    closeBranchMenu()
+    state.gitConflicts[cwd] = Array.isArray(res?.conflicts) ? new Set(res.conflicts) : new Set()
+    state.gitMerging[cwd] = Boolean(res?.merging)
+    renderComposerGit()
+    // 合并成功后尽快刷新待推送 / 待提交计数
+    scheduleGitRefresh(0)
+    if (res?.conflicts?.length || res?.merging) {
+      openConflictModal(cwd, { incoming: name })
+    }
+  } catch (error) {
+    mergeRunning = false
+    branchError = error?.message || '合并分支失败'
+    renderBranchMenu()
+  }
+}
+
+// ---------- 合并冲突解决弹窗 ----------
+let conflictModal = null // { cwd, incomingBranch, busy, error, confirmAbort }
+
+// 把冲突文件绝对路径转成仓库内相对路径，便于在弹窗中展示
+function conflictDisplayPath(file, root) {
+  if (root && file.startsWith(`${root}/`)) return file.slice(root.length + 1)
+  return file
+}
+
+// 采集指定项目的冲突文件与合并状态
+function currentProjectConflicts(cwd = state.cwd) {
+  const files = cwd ? state.gitConflicts[cwd] : null
+  return {
+    files: files instanceof Set ? [...files] : [],
+    merging: cwd ? Boolean(state.gitMerging[cwd]) : false,
+    root: cwd ? state.gitRoots[cwd] || '' : '',
+  }
+}
+
+// 弹窗根节点被审批弹窗占用时不抢占，避免覆盖 Codex 正在等待确认的操作
+function hasForeignModal() {
+  const modal = modalRoot.querySelector('.modal')
+  return Boolean(modal && !modal.classList.contains('conflict-modal'))
+}
+
+// 打开合并冲突弹窗；incomingBranch 仅在刚发起 merge 时传入，刷新后仍可从 git 状态重建列表
+function openConflictModal(cwd, extra = {}) {
+  if (!cwd || hasForeignModal()) return
+  const { files, merging } = currentProjectConflicts(cwd)
+  if (!files.length && !merging) return
+  conflictModal = {
+    cwd,
+    incomingBranch: extra.incoming || '',
+    busy: null,
+    error: '',
+    confirmAbort: false,
+  }
+  renderConflictModal()
+}
+
+function renderConflictModal() {
+  const session = conflictModal
+  if (!session) return
+  const { files, merging, root } = currentProjectConflicts(session.cwd)
+  if (!files.length && !merging) {
+    conflictModal = null
+    if (modalRoot.querySelector('.conflict-modal')) closeModal()
+    return
+  }
+  if (hasForeignModal()) return
+  const branch = state.gitBranches[session.cwd] || ''
+  const incoming = session.incomingBranch
+  const branchLabel = branch || '当前分支'
+  const incomingLabel = incoming || '合入分支'
+  const heading = incoming ? `将 ${incoming} 合并到 ${branchLabel}` : '合并冲突'
+  const busy = Boolean(session.busy)
+  const rows = files
+    .map((file) => {
+      const display = conflictDisplayPath(file, root)
+      const busyStrategy = session.busy?.file === file ? session.busy.strategy : ''
+      const label = (strategy, text) => (busyStrategy === strategy ? `${text}中…` : text)
+      return `
+        <div class="conflict-row" data-conflict-file="${escapeHtml(file)}">
+          <span class="file-kind conflict" title="存在冲突">!</span>
+          <span class="conflict-path" title="${escapeHtml(display)}">${escapeHtml(display)}</span>
+          <div class="conflict-actions">
+            <button class="btn-conflict ours" type="button" data-strategy="ours"${busy ? ' disabled' : ''}
+              title="使用 ${escapeHtml(branchLabel)} 的版本">${label('ours', '使用当前')}</button>
+            <button class="btn-conflict theirs" type="button" data-strategy="theirs"${busy ? ' disabled' : ''}
+              title="使用 ${escapeHtml(incomingLabel)} 的版本">${label('theirs', '使用合入')}</button>
+            <button class="btn-conflict both" type="button" data-strategy="both"${busy ? ' disabled' : ''}
+              title="保留双方改动（融合）">${label('both', '融合')}</button>
+          </div>
+        </div>`
+    })
+    .join('')
+  const summary = files.length
+    ? `<div class="conflict-summary">${files.length} 个冲突文件。「使用当前」保留 ${escapeHtml(branchLabel)} 的版本，「使用合入」采用 ${escapeHtml(incomingLabel)} 的版本，「融合」保留双方改动。</div>
+       <div class="conflict-list">${rows}</div>`
+    : '<div class="conflict-done">✓ 所有冲突已解决，可以完成合并。</div>'
+  const errorHtml = session.error
+    ? `<div class="conflict-error">${escapeHtml(session.error)}</div>`
+    : ''
+  const actions = `
+    <div class="modal-actions">
+      <button class="btn-modal" type="button" data-conflict-action="close"${busy ? ' disabled' : ''}>稍后处理</button>
+      <button class="btn-modal danger" type="button" data-conflict-action="abort"${busy ? ' disabled' : ''}>
+        ${session.confirmAbort ? '再次点击确认放弃' : '放弃合并'}
+      </button>
+      ${
+        !files.length && merging
+          ? `<button class="btn-modal primary" type="button" data-conflict-action="finish"${busy ? ' disabled' : ''}>
+              ${session.busy?.action === 'finish' ? '完成中…' : '完成合并'}
+            </button>`
+          : ''
+      }
+    </div>`
+  const modal = openModal(`
+    <div class="modal-title">${escapeHtml(heading)}</div>
+    ${summary}
+    ${errorHtml}
+    ${actions}`)
+  modal.classList.add('conflict-modal')
+
+  modal.querySelectorAll('[data-conflict-file]').forEach((row) => {
+    const file = row.dataset.conflictFile
+    row.querySelectorAll('[data-strategy]').forEach((btn) => {
+      btn.addEventListener('click', () => resolveConflictFile(file, btn.dataset.strategy))
+    })
+  })
+  modal.querySelector('[data-conflict-action="close"]')?.addEventListener('click', () => {
+    if (conflictModal?.busy) return
+    conflictModal = null
+    closeModal()
+  })
+  modal.querySelector('[data-conflict-action="abort"]')?.addEventListener('click', () => {
+    if (!conflictModal || conflictModal.busy) return
+    // 放弃合并会丢弃已经做出的冲突选择，需要二次点击确认
+    if (!conflictModal.confirmAbort) {
+      conflictModal.confirmAbort = true
+      renderConflictModal()
+      return
+    }
+    abortConflictMerge()
+  })
+  modal.querySelector('[data-conflict-action="finish"]')?.addEventListener('click', finishConflictMerge)
+}
+
+// 对单个冲突文件应用解决方式，并同步剩余冲突列表；请求期间锁定按钮避免重复提交
+async function resolveConflictFile(file, strategy) {
+  const session = conflictModal
+  if (!session || session.busy) return
+  session.busy = { file, strategy }
+  session.error = ''
+  session.confirmAbort = false
+  renderConflictModal()
+  try {
+    const res = await client.gitRequest('resolve-conflict', {
+      cwd: session.cwd,
+      file,
+      strategy,
+    })
+    if (conflictModal !== session) return
+    session.busy = null
+    state.gitConflicts[session.cwd] = Array.isArray(res?.conflicts) ? new Set(res.conflicts) : new Set()
+    state.gitMerging[session.cwd] = Boolean(res?.merging)
+    renderComposerGit()
+    if (state.cwd === session.cwd) renderFileChanges()
+    scheduleGitRefresh(0)
+    renderConflictModal()
+  } catch (error) {
+    if (conflictModal !== session) return
+    session.busy = null
+    session.error = error?.message || '解决冲突失败'
+    renderConflictModal()
+  }
+}
+
+// 完成合并 / 放弃合并共用同一套请求与收尾逻辑
+async function submitMergeAction(action, fallbackError) {
+  const session = conflictModal
+  if (!session || session.busy) return
+  session.busy = { action }
+  session.error = ''
+  session.confirmAbort = false
+  renderConflictModal()
+  try {
+    await client.gitRequest(action, { cwd: session.cwd })
+    if (conflictModal !== session) return
+    conflictModal = null
+    if (modalRoot.querySelector('.conflict-modal')) closeModal()
+    state.gitConflicts[session.cwd] = new Set()
+    state.gitMerging[session.cwd] = false
+    renderComposerGit()
+    if (state.cwd === session.cwd) renderFileChanges()
+    scheduleGitRefresh(0)
+  } catch (error) {
+    if (conflictModal !== session) return
+    session.busy = null
+    session.error = error?.message || fallbackError
+    renderConflictModal()
+  }
+}
+
+function finishConflictMerge() {
+  return submitMergeAction('finish-merge', '完成合并失败')
+}
+
+function abortConflictMerge() {
+  return submitMergeAction('abort-merge', '放弃合并失败')
 }
 
 // 输入框顶部 push 快捷操作：执行 git push，期间禁用按钮避免重复触发
@@ -4371,6 +4638,7 @@ client.onGitState((states) => {
   let branchesChanged = false
   let uncommittedChanged = false
   let currentGitChanged = false
+  let conflictModalDirty = false
   for (const [cwd, snapshot] of Object.entries(states)) {
     let changedForCwd = false
     const prevBranch = state.gitBranches[cwd] || null
@@ -4398,11 +4666,41 @@ client.onGitState((states) => {
       uncommittedChanged = true
       changedForCwd = true
     }
+    // 冲突文件与合并状态：合并冲突产生、逐个解决或外部完成 / 放弃后同步到界面
+    const nextConflicts = Array.isArray(snapshot?.conflicts) ? new Set(snapshot.conflicts) : null
+    const hasPrevConflicts = Object.hasOwn(state.gitConflicts, cwd)
+    const conflictsChanged =
+      !hasPrevConflicts || !sameFileSet(state.gitConflicts[cwd], nextConflicts)
+    if (conflictsChanged) {
+      state.gitConflicts[cwd] = nextConflicts
+      changedForCwd = true
+    }
+    const nextMerging = Boolean(snapshot?.merging)
+    const mergingChanged = Boolean(state.gitMerging[cwd]) !== nextMerging
+    if (mergingChanged) {
+      state.gitMerging[cwd] = nextMerging
+      changedForCwd = true
+    }
+    const nextRoot = typeof snapshot?.root === 'string' ? snapshot.root : null
+    if (state.gitRoots[cwd] !== nextRoot) state.gitRoots[cwd] = nextRoot
+    if (conflictModal && conflictModal.cwd === cwd && (conflictsChanged || mergingChanged)) {
+      conflictModalDirty = true
+    }
     if (changedForCwd && cwd === state.cwd) currentGitChanged = true
   }
   if (branchesChanged) renderThreadList()
   if (currentGitChanged) renderComposerGit()
   if (uncommittedChanged && state.cwd && Object.hasOwn(states, state.cwd)) renderFileChanges()
+  // 弹窗打开期间冲突被外部解决 / 放弃时，实时刷新列表或关闭弹窗
+  if (conflictModalDirty && conflictModal && !conflictModal.busy) {
+    const { files, merging } = currentProjectConflicts(conflictModal.cwd)
+    if (!files.length && !merging) {
+      conflictModal = null
+      if (modalRoot.querySelector('.conflict-modal')) closeModal()
+    } else {
+      renderConflictModal()
+    }
+  }
 })
 
 // 终端 cx -s 切换 profile 后，桥接器会重启 app-server 并广播新 profile 指纹
@@ -4552,6 +4850,13 @@ btnPush.addEventListener('click', pushCurrentProject)
 // 输入框顶部：点击分支名打开/收起分支选单
 btnBranch.addEventListener('click', (e) => {
   e.stopPropagation()
+  const cwd = state.cwd
+  // 合并冲突或合并未完成时，分支按钮直接进入冲突处理弹窗；此时 git 也不允许切换分支
+  if (cwd && (state.gitConflicts[cwd]?.size > 0 || state.gitMerging[cwd])) {
+    closeBranchMenu()
+    openConflictModal(cwd)
+    return
+  }
   if (branchMenuOpen) {
     closeBranchMenu()
     return
@@ -4559,8 +4864,15 @@ btnBranch.addEventListener('click', (e) => {
   openBranchMenu()
 })
 
-// 点击选单里的分支：当前分支直接收起，其余分支执行切换
+// 点击选单里的分支名执行切换；点击 merge 把该分支合并到当前分支
 branchMenu.addEventListener('click', (e) => {
+  const mergeBtn = e.target.closest('[data-merge-branch]')
+  if (mergeBtn) {
+    if (mergeBtn.disabled) return
+    const name = mergeBtn.dataset.mergeBranch
+    if (name) mergeBranch(name)
+    return
+  }
   const item = e.target.closest('[data-branch]')
   if (!item || item.disabled) return
   const name = item.dataset.branch

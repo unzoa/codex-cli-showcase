@@ -6,7 +6,16 @@ import { randomBytes } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { CodexBridge, codexProfileHash } from './codex-bridge.js'
 import { readProfileFavorites, writeProfileFavorites } from './favorites-store.js'
-import { GitBranchTracker, checkoutGitBranch, listGitBranches, pushGit } from './git-branch.js'
+import {
+  GitBranchTracker,
+  abortGitMerge,
+  checkoutGitBranch,
+  finishGitMerge,
+  listGitBranches,
+  mergeGitBranch,
+  pushGit,
+  resolveGitConflict,
+} from './git-branch.js'
 
 export function codexAppServer() {
   const token = randomBytes(24).toString('hex')
@@ -105,7 +114,8 @@ export function codexAppServer() {
             codex.respond(message.id, message.result)
           }
 
-          // 输入框顶部的 git 操作：分支列表 / 切换分支 / push，响应沿用 req/res 的 id 匹配
+          // 输入框顶部的 git 操作：分支列表 / 切换分支 / merge / 冲突解决 / push，
+          // 响应沿用 req/res 的 id 匹配
           if (message.t === 'git-req') {
             try {
               let result
@@ -114,6 +124,23 @@ export function codexAppServer() {
               } else if (message.method === 'checkout') {
                 result = await checkoutGitBranch(message.params?.cwd, message.params?.branch)
                 // 切换成功后立即重读并向订阅该项目的所有页面推送最新分支与计数
+                await gitTracker.refresh(message.params?.cwd)
+              } else if (message.method === 'merge') {
+                result = await mergeGitBranch(message.params?.cwd, message.params?.branch)
+                // 合并可能成功、产生冲突或被拒绝，统一刷新一次，让冲突文件与计数立即同步
+                await gitTracker.refresh(message.params?.cwd)
+              } else if (message.method === 'resolve-conflict') {
+                result = await resolveGitConflict(
+                  message.params?.cwd,
+                  message.params?.file,
+                  message.params?.strategy,
+                )
+                await gitTracker.refresh(message.params?.cwd)
+              } else if (message.method === 'finish-merge') {
+                result = await finishGitMerge(message.params?.cwd)
+                await gitTracker.refresh(message.params?.cwd)
+              } else if (message.method === 'abort-merge') {
+                result = await abortGitMerge(message.params?.cwd)
                 await gitTracker.refresh(message.params?.cwd)
               } else if (message.method === 'push') {
                 result = await pushGit(message.params?.cwd)
