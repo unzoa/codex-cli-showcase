@@ -4030,7 +4030,7 @@ function renderProjectFooter(groups) {
   }
 }
 
-// 手风琴模式：只展开指定项目，其余项目自动收起
+// 手风琴模式：用户在侧栏手动展开指定项目时，收起其余项目
 function expandOnlyProject(cwd) {
   state.expandedProjects.clear()
   if (cwd) state.expandedProjects.add(cwd)
@@ -4043,11 +4043,9 @@ function collapseAllProjects() {
   renderThreadList()
 }
 
-// 从右侧栏打开会话后，把左侧边栏定位到该会话所属项目与具体记录
+// 从右侧栏打开会话后，仅在所属项目已手动展开时定位左侧具体记录
 async function revealThreadInSidebar(threadId) {
   if (!threadId || state.threadId !== threadId) return
-  // 左侧边栏收起时先展开，否则没有可滚动的容器
-  if (state.sidebarCollapsed.left) toggleSidebar('left')
   let groups = visibleProjectGroups()
   let group = groups.find((item) => item.threads.some((thread) => thread.id === threadId))
   if (!group) {
@@ -4058,11 +4056,10 @@ async function revealThreadInSidebar(threadId) {
     group = groups.find((item) => item.threads.some((thread) => thread.id === threadId))
   }
   if (!group) return
-  // 手风琴模式：展开目标项目，其余项目自动收起
-  if (!state.expandedProjects.has(group.key)) {
-    expandOnlyProject(group.key)
-    renderThreadList()
-  }
+  // 项目分组的展开状态完全由用户手动控制，不随当前会话切换而变化
+  if (!state.expandedProjects.has(group.key)) return
+  // 左侧边栏收起时先展开，否则没有可滚动的容器
+  if (state.sidebarCollapsed.left) toggleSidebar('left')
   const groupEl = threadList.querySelector(`.project-group[data-project="${CSS.escape(group.key)}"]`)
   const itemEl = groupEl?.querySelector(`.thread-item[data-thread="${CSS.escape(threadId)}"]`)
   if (!groupEl || !itemEl) return
@@ -4452,8 +4449,7 @@ function adoptStartedThread(res, text = '') {
   setCwd(cwd)
   // 在被移除的项目里新建会话时恢复该项目分组，避免新会话不可见
   if (state.hiddenProjects.delete(cwd)) persistHiddenProjects()
-  // 新建会话所在项目自动展开（同时收起其他项目），避免记录落在折叠组里看不见
-  expandOnlyProject(cwd)
+  // 新会话所属项目不自动展开，保持用户手动设置的侧栏折叠状态
   // thread/list 可能尚未收录刚创建的会话，先用本地占位立即渲染项目与历史记录
   const now = Math.floor(Date.now() / 1000)
   const optimistic = {
@@ -5003,16 +4999,12 @@ document.querySelector('#chat-title').addEventListener('dblclick', beginChatTitl
 
 threadList.addEventListener('click', (e) => {
   if (handleSidebarThreadClick(e)) return
-  // 项目一级的新对话 icon：切到该项目目录再新建会话，不触发折叠
+  // 项目一级的新对话 icon：切到该项目目录再新建会话，不改变项目展开状态
   const newBtn = e.target.closest('[data-project-new]')
   if (newBtn) {
     e.stopPropagation()
     const cwd = newBtn.dataset.projectNew
-    if (cwd) {
-      setCwd(cwd)
-      // 新建后只展开该项目（其余项目收起），避免新会话落在折叠组里看不见
-      expandOnlyProject(cwd)
-    }
+    if (cwd) setCwd(cwd)
     newThread()
     return
   }
@@ -5027,7 +5019,7 @@ threadList.addEventListener('click', (e) => {
   }
 })
 
-// 右侧「最近记录」：标题折叠与项目分组独立，点击记录后同步定位左侧所属项目
+// 右侧「最近记录」：标题折叠与项目分组独立，点击记录后仅在项目已展开时定位左侧记录
 recentList.addEventListener('click', (e) => {
   if (e.target.closest('[data-recent-toggle]')) {
     state.recentCollapsed = !state.recentCollapsed
@@ -5068,7 +5060,7 @@ favoriteList.addEventListener('click', (e) => {
       return
     }
     const threadId = item.dataset.favoriteThread
-    // 打开会话后同步在左侧边栏展开所属项目并滚动到该记录
+    // 打开会话后仅在所属项目已展开时同步定位左侧记录
     openThread(threadId).then(() => revealThreadInSidebar(threadId))
   }
 })
