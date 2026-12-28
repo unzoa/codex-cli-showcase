@@ -392,8 +392,8 @@
 /* 输入框上方浮动标签：分支切换 + 文件变更 + commit / push，固定在底部、只占自身宽度，不占整行 */
 .composer-top {
   position: absolute;
-  /* 与之前页签的左侧距离保持一致：composer 左内边距 16px + 12px */
-  left: 28px;
+  /* 与输入框左侧对齐：composer 左内边距 16px 即 .composer-box 的左边框位置 */
+  left: 16px;
   /* 浮在对话流底部、输入框上方，不参与 flex 布局，不挤占对话流高度 */
   bottom: calc(100% + 8px);
   display: flex;
