@@ -24,7 +24,8 @@
   /* 滚动条出现/消失时保持内容宽度不变，避免 Markdown 重新排版造成闪动 */
   scrollbar-gutter: stable;
   /* 右侧留出空间给滚动条与轮次书签轨道，避免刻度压到用户气泡上 */
-  padding: 20px 38px 12px 24px;
+  /* 底部留白：12px 基础间距 + 输入框上方悬浮标签行（24px 高 + 8px 间距），避免末条消息被标签遮挡 */
+  padding: 20px 38px 44px 24px;
 }
 
 .conversation::-webkit-scrollbar { width: 10px; }
@@ -367,9 +368,11 @@
 
 /* ---- 输入区 ---- */
 .composer {
+  position: relative;
   flex: none;
   border-top: 1px solid var(--border-soft);
-  padding: 12px 16px 14px;
+  /* 顶部留白收窄，避免多占对话流高度 */
+  padding: 8px 16px 14px;
   background: var(--bg-elevated);
 }
 
@@ -386,14 +389,17 @@
 
 .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
-/* 输入框顶部状态条：左侧当前项目分支切换，右侧文件变更入口（待拉取↓ / 待提交↑） */
+/* 输入框上方浮动标签：分支切换 + 文件变更计数，固定在底部、只占自身宽度，不占整行 */
 .composer-top {
+  position: absolute;
+  /* 与之前页签的左侧距离保持一致：composer 左内边距 16px + 12px */
+  left: 28px;
+  /* 浮在对话流底部、输入框上方，不参与 flex 布局，不挤占对话流高度 */
+  bottom: calc(100% + 8px);
   display: flex;
   align-items: center;
-  justify-content: flex-start;
   gap: 6px;
-  min-height: 24px;
-  margin-bottom: 8px;
+  z-index: 5;
 }
 
 /* 分支选择器：按钮 + 向上弹出的分支列表 */
@@ -405,34 +411,56 @@
 
 .branch-picker[hidden] { display: none; }
 
-.branch-trigger {
+/* 浮动标签通用外观：10px 圆角 + 描边 + 浮起阴影 */
+.composer-top .branch-trigger,
+.composer-top .composer-changes.titlebar-action {
+  /* 标签底色与边框色变量，激活 / 聚焦只需改这两个值 */
+  --tag-bg: var(--bg-window);
+  --tag-border: var(--border);
+  position: relative;
   height: 24px;
   min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 0 8px 0 6px;
+  padding: 0 10px;
   font-family: var(--mono);
   font-size: 11.5px;
   line-height: 1;
   color: var(--text-dim);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
+  background: var(--tag-bg);
+  border: 1px solid var(--tag-border);
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
 
-.branch-trigger:hover,
-.branch-picker.open .branch-trigger {
-  background: var(--bg-hover);
-  border-color: var(--border-hover);
+.composer-top .branch-trigger:hover,
+.composer-top .composer-changes.titlebar-action:hover {
   color: var(--text);
+  border-color: var(--border-hover);
 }
 
-.branch-trigger:focus-visible {
+.composer-top .branch-trigger:focus-visible,
+.composer-top .composer-changes.titlebar-action:focus-visible {
   outline: none;
-  border-color: var(--accent);
+  --tag-border: var(--accent);
+  color: var(--accent);
+}
+
+/* 标签激活态：分支选单展开 / 文件变更栏展开 */
+.composer-top .branch-picker.open .branch-trigger,
+.composer-top .composer-changes.titlebar-action.active {
+  --tag-bg: var(--accent-soft);
+  --tag-border: var(--accent-border);
+  color: var(--accent);
+}
+
+/* 输入框聚焦时边框变为强调色，标签边框跟随输入框保持同色 */
+.composer:has(.composer-box:focus-within) .composer-top .branch-trigger,
+.composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action {
+  --tag-border: var(--accent);
 }
 
 .branch-trigger svg {
@@ -456,11 +484,11 @@
   white-space: nowrap;
 }
 
-/* 分支列表向上弹出，避免被页面底部裁切 */
+/* 分支列表向上弹出，贴在浮动标签上方，避免被页面底部裁切 */
 .branch-menu {
   position: absolute;
   left: 0;
-  bottom: calc(100% + 6px);
+  bottom: calc(100% + 4px);
   z-index: 60;
   min-width: 200px;
   max-width: 320px;
@@ -520,7 +548,7 @@
 
 .branch-menu-note.error { color: var(--red); }
 
-/* 输入框右侧的文件变更入口：只显示「待拉取↓ 待提交↑」计数 */
+/* 输入框顶部右侧页签：只显示「待拉取↓ 待提交↑」计数 */
 .composer-changes {
   font-family: var(--mono);
 }
@@ -687,6 +715,8 @@
 
 .composer-hint {
   margin-top: 8px;
+  /* 左侧 17px 内边距 + composer 的 16px 左内边距 = 33px，比上方分支标签再右移 5px */
+  padding-left: 17px;
   font-size: 11.5px;
   color: var(--text-faint);
   display: flex;
@@ -2241,6 +2271,17 @@
 :root[data-theme='cyberpunk'] .composer-box {
   border-color: rgba(0, 234, 255, 0.26);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(0, 234, 255, 0.04);
+}
+
+/* 赛博朋克主题：浮动标签边框与输入框保持同款青色描边 */
+:root[data-theme='cyberpunk'] .composer-top .branch-trigger,
+:root[data-theme='cyberpunk'] .composer-top .composer-changes.titlebar-action {
+  --tag-border: rgba(0, 234, 255, 0.26);
+}
+
+:root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .branch-trigger,
+:root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action {
+  --tag-border: var(--accent);
 }
 
 :root[data-theme='cyberpunk'] .composer-box:focus-within {
