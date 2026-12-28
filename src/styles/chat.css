@@ -411,7 +411,7 @@
 
 .branch-picker[hidden] { display: none; }
 
-/* 浮动标签通用外观：10px 圆角 + 描边 + 浮起阴影 */
+/* 浮动标签通用外观：7px 圆角 + 描边 + 浮起阴影 */
 .composer-top .branch-trigger,
 .composer-top .composer-changes.titlebar-action,
 .composer-top .composer-git-action {
@@ -431,7 +431,7 @@
   color: var(--text-dim);
   background: var(--tag-bg);
   border: 1px solid var(--tag-border);
-  border-radius: 10px;
+  border-radius: 7px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
   cursor: pointer;
   transition: color 0.15s, border-color 0.15s, background 0.15s;
@@ -467,9 +467,14 @@
   --tag-border: var(--accent);
 }
 
-/* 纯文字快捷按钮：底部留 2px 内边距，保持边框不动并让文字视觉上移 1px */
+/* 纯文字快捷按钮：GitHub 紫色描边，底部留 2px 内边距使文字视觉上移 1px */
 .composer-top .composer-git-action {
   padding-bottom: 2px;
+  border-color: #8250df;
+}
+
+.composer-top .composer-git-action:hover {
+  border-color: #8250df;
 }
 
 .composer-top .composer-git-action:disabled {
@@ -577,6 +582,13 @@
   display: inline-flex;
   align-items: center;
   gap: 1px;
+}
+
+/* changes 标签使用文件修改的黄色描边，悬停与展开时保持一致 */
+.composer-top .composer-changes.titlebar-action,
+.composer-top .composer-changes.titlebar-action:hover,
+.composer-top .composer-changes.titlebar-action.active {
+  border-color: var(--yellow);
 }
 
 /* 输入行：提示符 + 文本域 + 发送按钮，保持原先单行居中对齐 */
