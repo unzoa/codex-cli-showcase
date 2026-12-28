@@ -743,6 +743,8 @@
   margin-top: 8px;
   /* 左侧 17px 内边距 + composer 的 16px 左内边距 = 33px，比上方分支标签再右移 5px */
   padding-left: 17px;
+  /* 与输入框右侧 1px 边框 + 12px 内边距及两个按钮的半径差配合，使主题按钮与发送按钮中心同轴 */
+  padding-right: 15px;
   font-size: 11.5px;
   color: var(--text-faint);
   display: flex;
