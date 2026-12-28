@@ -4184,11 +4184,30 @@ function appendLocalUser(content, id = nextLocalUserMessageId()) {
 }
 
 async function stop() {
-  if (!state.threadId || !state.turnId) return
+  const threadId = state.threadId
+  // 只有当前查看的会话正在运行才中断，避免误伤后台其它 working 的会话
+  if (!threadId || !state.turnActive) return
+  let turnId = state.turnId
+  // 外部接管 / 刷新后只知道会话在运行、还没拿到 turnId 时，先从历史里找到进行中的 turn
+  if (!turnId) {
+    try {
+      const res = await request('thread/read', { threadId, includeTurns: true })
+      if (state.threadId !== threadId) return
+      turnId = res.thread?.turns?.find((turn) => turn.status === 'inProgress')?.id || null
+      if (turnId) state.turnId = turnId
+      else {
+        setTurnActive(false)
+        return
+      }
+    } catch {
+      return
+    }
+  }
   try {
-    await request('turn/interrupt', { threadId: state.threadId, turnId: state.turnId })
+    await request('turn/interrupt', { threadId, turnId })
   } catch {
-    setTurnActive(false)
+    // 请求失败时只回退发起中断的那个会话，避免期间切走把当前会话的运行状态误清
+    if (state.threadId === threadId) setTurnActive(false)
   }
 }
 
@@ -4403,6 +4422,18 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && branchMenuOpen) closeBranchMenu()
+})
+
+// 全局 Esc：当前对话流正在运行时中断本轮（只中断当前查看的会话，不影响后台其它 working 的会话）。
+// 分支选单、右键菜单、收藏拖拽、审批弹窗、标题行内编辑等临时界面优先消费 Esc，不触发中断。
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return
+  if (e.isComposing || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+  if (modalRoot.childElementCount) return
+  if (branchMenuOpen || !contextMenu.hidden || favoriteDrag?.started || titleEditing) return
+  if (!state.turnActive || !state.threadId) return
+  e.preventDefault()
+  stop()
 })
 
 // 文件变更栏宽度拖拽：手柄贴在左侧边，向左拖变宽、向右拖变窄
