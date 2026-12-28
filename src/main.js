@@ -228,13 +228,6 @@ document.querySelector('#app').innerHTML = `
           </svg>
         </button>
         <span class="chat-title" id="chat-title"></span>
-        <button class="titlebar-action" id="btn-toggle-changes" type="button" title="本次文件变更" aria-label="本次文件变更" aria-pressed="false">
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 1.8h5l3 3v9.4H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
-            <path d="M9 1.8v3h3M6.2 8h3.6M8 6.2v3.6M6.2 11.4h3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-          </svg>
-          <span>文件变更</span>
-        </button>
         <button class="sidebar-icon-btn" id="btn-open-right" type="button" title="打开收藏栏 (⌘/Ctrl + ])" aria-label="打开收藏栏" aria-keyshortcuts="Meta+] Control+]" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -253,6 +246,29 @@ document.querySelector('#app').innerHTML = `
       </div>
 
       <div class="composer">
+        <div class="composer-top">
+          <div class="branch-picker" id="branch-picker" hidden>
+            <button class="branch-trigger" id="btn-branch" type="button" title="切换分支" aria-haspopup="listbox" aria-expanded="false">
+              <svg class="branch-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="4" cy="3.5" r="1.5"/>
+                <circle cx="4" cy="12.5" r="1.5"/>
+                <circle cx="12" cy="4.5" r="1.5"/>
+                <path d="M4 5v6M12 6c0 2.6-1.6 4.1-4.6 4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+              </svg>
+              <span class="branch-name" id="branch-name"></span>
+              <svg class="branch-caret" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <div class="branch-menu" id="branch-menu" role="listbox" aria-label="切换分支" hidden></div>
+          </div>
+          <button class="titlebar-action composer-changes" id="btn-toggle-changes" type="button" title="文件变更" aria-label="文件变更" aria-pressed="false">
+            <span class="changes-counts" id="composer-changes-counts">
+              <span class="changes-metric"><span id="changes-pull-count">0</span>↓</span>
+              <span class="changes-metric"><span id="changes-push-count">0</span>↑</span>
+            </span>
+          </button>
+        </div>
         <div class="composer-box">
           <div class="composer-attachments" id="composer-attachments" hidden></div>
           <div class="composer-row">
@@ -392,6 +408,12 @@ const btnCollapseRight = document.querySelector('#btn-collapse-right')
 const btnOpenRight = document.querySelector('#btn-open-right')
 const btnToggleChanges = document.querySelector('#btn-toggle-changes')
 const btnCollapseChanges = document.querySelector('#btn-collapse-changes')
+const branchPicker = document.querySelector('#branch-picker')
+const btnBranch = document.querySelector('#btn-branch')
+const branchNameEl = document.querySelector('#branch-name')
+const branchMenu = document.querySelector('#branch-menu')
+const changesPullCount = document.querySelector('#changes-pull-count')
+const changesPushCount = document.querySelector('#changes-push-count')
 const btnRenameThread = document.querySelector('#btn-rename-thread')
 const modalRoot = document.querySelector('#modal-root')
 const contextMenu = document.querySelector('#context-menu')
@@ -674,6 +696,8 @@ const state = {
   threads: [],
   // 项目 cwd -> 当前 git 分支，由服务端监听 .git 推送
   gitBranches: {},
+  // 项目 cwd -> 待拉取提交数（落后 upstream 的数量），由服务端 git-state 推送
+  gitBehind: {},
   // 项目 cwd -> 未提交文件绝对路径 Set；null 表示非 git 仓库（无法判断提交状态）
   gitUncommitted: {},
   // 侧边栏默认全部折叠：只记录用户主动展开的项目 cwd
@@ -1694,15 +1718,9 @@ function collectSessionFileChanges() {
  */
 function renderFileChanges() {
   const changes = collectSessionFileChanges()
-  // 侧栏数量与标题栏 icon 提示同步，收起时也能看到还有多少未提交文件
+  // 侧栏数量徽标始终显示本会话的未提交文件数（输入框顶部的待提交计数由 renderComposerGit 负责）
   const countText = String(changes.length)
   if (changesCount.textContent !== countText) changesCount.textContent = countText
-  const title = `未提交文件变更（${changes.length}）`
-  if (btnToggleChanges.title !== title) btnToggleChanges.title = title
-  const ariaLabel = `文件变更，共 ${changes.length} 个未提交文件`
-  if (btnToggleChanges.getAttribute('aria-label') !== ariaLabel) {
-    btnToggleChanges.setAttribute('aria-label', ariaLabel)
-  }
 
   // 空状态：没有未提交文件变更时给出可执行提示
   if (!changes.length) {
@@ -1739,6 +1757,135 @@ function renderFileChanges() {
   // 只渲染已展开文件的 diff；收起项等用户点击展开时再按需渲染
   if (syncFileRows(changesList, changes, state.expandedChanges)) changed = true
   return changed
+}
+
+// ---------- 输入框顶部：当前项目分支与文件变更计数 ----------
+let branchMenuOpen = false
+let branchLoading = false
+let branchSwitching = false
+let branchList = []
+let branchCurrent = ''
+let branchError = ''
+
+// 当前项目的 git 状态快照：分支、待拉取提交数、待提交（未提交）文件数
+function currentProjectGit() {
+  const cwd = state.cwd
+  if (!cwd) return { branch: '', behind: 0, uncommitted: 0 }
+  const files = state.gitUncommitted[cwd]
+  return {
+    branch: state.gitBranches[cwd] || '',
+    behind: Number(state.gitBehind[cwd]) || 0,
+    // null 表示非 git 仓库无法统计未提交文件，按 0 展示
+    uncommitted: files instanceof Set ? files.size : 0,
+  }
+}
+
+// 输入框顶部状态条：左侧当前项目分支名，右侧文件变更按钮上的「待拉取↓ / 待提交↑」计数
+function renderComposerGit() {
+  const { branch, behind, uncommitted } = currentProjectGit()
+  const hasBranch = Boolean(branch)
+  if (branchPicker.hidden === hasBranch) branchPicker.hidden = !hasBranch
+  if (hasBranch && branchNameEl.textContent !== branch) branchNameEl.textContent = branch
+  const pullText = String(behind)
+  if (changesPullCount.textContent !== pullText) changesPullCount.textContent = pullText
+  const pushText = String(uncommitted)
+  if (changesPushCount.textContent !== pushText) changesPushCount.textContent = pushText
+  const title = `文件变更 · 待拉取 ${behind} 个提交 · 待提交 ${uncommitted} 个文件`
+  if (btnToggleChanges.title !== title) btnToggleChanges.title = title
+  const ariaLabel = `文件变更，待拉取 ${behind} 个提交，待提交 ${uncommitted} 个文件`
+  if (btnToggleChanges.getAttribute('aria-label') !== ariaLabel) {
+    btnToggleChanges.setAttribute('aria-label', ariaLabel)
+  }
+}
+
+// 收起分支选单，恢复按钮的 aria-expanded 与外壳高亮状态
+function closeBranchMenu() {
+  if (!branchMenuOpen) return
+  branchMenuOpen = false
+  branchMenu.hidden = true
+  branchPicker.classList.remove('open')
+  btnBranch.setAttribute('aria-expanded', 'false')
+}
+
+// 渲染分支选单内容：加载中、错误提示、本地分支列表（当前分支带标记）
+function renderBranchMenu() {
+  if (!branchMenuOpen) return
+  if (branchLoading) {
+    branchMenu.innerHTML = '<div class="branch-menu-note">正在读取分支…</div>'
+    return
+  }
+  const items = branchList
+    .map((name) => {
+      const current = name === branchCurrent
+      return `<button class="branch-item${current ? ' current' : ''}" type="button" role="option"
+          aria-selected="${current}" data-branch="${escapeHtml(name)}"${branchSwitching ? ' disabled' : ''}>
+          <span class="branch-item-name">${escapeHtml(name)}</span>
+          ${current ? '<span class="branch-item-badge">当前</span>' : ''}
+        </button>`
+    })
+    .join('')
+  const errorHtml = branchError
+    ? `<div class="branch-menu-note error">${escapeHtml(branchError)}</div>`
+    : ''
+  branchMenu.innerHTML = errorHtml + (items || '<div class="branch-menu-note">暂无本地分支</div>')
+}
+
+// 通过服务端读取当前项目的本地分支列表与当前分支
+async function loadBranchList() {
+  const cwd = state.cwd
+  if (!cwd) return
+  branchLoading = true
+  branchError = ''
+  renderBranchMenu()
+  try {
+    const res = await client.gitRequest('branches', { cwd })
+    if (state.cwd !== cwd) return
+    branchList = Array.isArray(res?.branches) ? res.branches : []
+    branchCurrent = res?.current || state.gitBranches[cwd] || ''
+  } catch (error) {
+    if (state.cwd !== cwd) return
+    branchError = error?.message || '读取分支失败'
+  } finally {
+    if (state.cwd === cwd) {
+      branchLoading = false
+      renderBranchMenu()
+    }
+  }
+}
+
+// 打开分支选单并拉取分支列表
+async function openBranchMenu() {
+  if (branchMenuOpen || !state.cwd) return
+  branchMenuOpen = true
+  branchError = ''
+  branchMenu.hidden = false
+  branchPicker.classList.add('open')
+  btnBranch.setAttribute('aria-expanded', 'true')
+  await loadBranchList()
+}
+
+// 切换到指定分支：成功后同步本地状态、收起选单，并立即重读 git 状态刷新计数
+async function switchBranch(name) {
+  const cwd = state.cwd
+  if (!cwd || !name || branchSwitching) return
+  branchSwitching = true
+  branchError = ''
+  renderBranchMenu()
+  try {
+    const res = await client.gitRequest('checkout', { cwd, branch: name })
+    const nextBranch = res?.branch || name
+    if (state.cwd === cwd) state.gitBranches[cwd] = nextBranch
+    branchSwitching = false
+    closeBranchMenu()
+    renderComposerGit()
+    renderThreadList()
+    // 切换后立即重读一次 git 状态，刷新待拉取与未提交计数（新增未跟踪文件不改 .git）
+    scheduleGitRefresh(0)
+  } catch (error) {
+    branchSwitching = false
+    branchError = error?.message || '切换分支失败'
+    renderBranchMenu()
+  }
 }
 
 // 把 unified diff 文本渲染成带高亮的行（+ 新增 / - 删除 / @@ 块头）
@@ -2898,6 +3045,9 @@ function askUserInput(id, params) {
 // ---------- 工作目录 ----------
 function setCwd(path) {
   state.cwd = path || null
+  // 切换项目时收起可能还开着的分支选单，并刷新输入框顶部的分支与计数
+  closeBranchMenu()
+  renderComposerGit()
   const cwdEl = document.querySelector('#cwd')
   if (cwdEl) {
     const nextText = state.cwd || '—'
@@ -4050,22 +4200,33 @@ client.onAsk(handleAsk)
 client.onGitState((states) => {
   let branchesChanged = false
   let uncommittedChanged = false
+  let currentGitChanged = false
   for (const [cwd, snapshot] of Object.entries(states)) {
+    let changedForCwd = false
     const prevBranch = state.gitBranches[cwd] || null
     const nextBranch = snapshot?.branch || null
     if (prevBranch !== nextBranch) {
       if (nextBranch) state.gitBranches[cwd] = nextBranch
       else delete state.gitBranches[cwd]
       branchesChanged = true
+      changedForCwd = true
+    }
+    const nextBehind = Number(snapshot?.behind) || 0
+    if ((state.gitBehind[cwd] ?? 0) !== nextBehind) {
+      state.gitBehind[cwd] = nextBehind
+      changedForCwd = true
     }
     const nextFiles = Array.isArray(snapshot?.uncommitted) ? new Set(snapshot.uncommitted) : null
     const hasPrev = Object.hasOwn(state.gitUncommitted, cwd)
     if (!hasPrev || !sameFileSet(state.gitUncommitted[cwd], nextFiles)) {
       state.gitUncommitted[cwd] = nextFiles
       uncommittedChanged = true
+      changedForCwd = true
     }
+    if (changedForCwd && cwd === state.cwd) currentGitChanged = true
   }
   if (branchesChanged) renderThreadList()
+  if (currentGitChanged) renderComposerGit()
   if (uncommittedChanged && state.cwd && Object.hasOwn(states, state.cwd)) renderFileChanges()
 })
 
@@ -4209,6 +4370,40 @@ btnToggleChanges.addEventListener('click', () => {
   if (!state.sidebarCollapsed.changes) scheduleGitRefresh(0)
 })
 btnCollapseChanges.addEventListener('click', () => toggleSidebar('changes'))
+
+// 输入框顶部：点击分支名打开/收起分支选单
+btnBranch.addEventListener('click', (e) => {
+  e.stopPropagation()
+  if (branchMenuOpen) {
+    closeBranchMenu()
+    return
+  }
+  openBranchMenu()
+})
+
+// 点击选单里的分支：当前分支直接收起，其余分支执行切换
+branchMenu.addEventListener('click', (e) => {
+  const item = e.target.closest('[data-branch]')
+  if (!item || item.disabled) return
+  const name = item.dataset.branch
+  if (!name) return
+  if (name === branchCurrent) {
+    closeBranchMenu()
+    return
+  }
+  switchBranch(name)
+})
+
+// 点击空白处或按 Esc 收起分支选单
+document.addEventListener('click', (e) => {
+  if (!branchMenuOpen) return
+  if (branchPicker.contains(e.target)) return
+  closeBranchMenu()
+})
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && branchMenuOpen) closeBranchMenu()
+})
 
 // 文件变更栏宽度拖拽：手柄贴在左侧边，向左拖变宽、向右拖变窄
 let changesResize = null

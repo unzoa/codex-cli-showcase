@@ -85,6 +85,20 @@ export class CodexClient {
     })
   }
 
+  // 项目 git 分支操作（列出分支 / 切换分支）：由本地 Vite 服务处理，
+  // 响应沿用 res 信封，因此直接复用 request 的 id 匹配与 Promise 机制
+  async gitRequest(method, params) {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error('与本地 Codex 服务的连接已断开，请刷新页面重试')
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ t: 'git-req', id, method, params }))
+    })
+  }
+
   // 回复服务端发起的审批 / 用户输入请求
   answer(id, result) {
     this.ws.send(JSON.stringify({ t: 'answer', id, result }))

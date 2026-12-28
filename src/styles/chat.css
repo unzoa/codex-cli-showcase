@@ -386,6 +386,157 @@
 
 .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
+/* 输入框顶部状态条：左侧当前项目分支切换，右侧文件变更入口（待拉取↓ / 待提交↑） */
+.composer-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: 24px;
+  margin-bottom: 8px;
+}
+
+/* 分支选择器：按钮 + 向上弹出的分支列表 */
+.branch-picker {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.branch-picker[hidden] { display: none; }
+
+.branch-trigger {
+  height: 24px;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px 0 6px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.branch-trigger:hover,
+.branch-picker.open .branch-trigger {
+  background: var(--bg-hover);
+  border-color: var(--border-hover);
+  color: var(--text);
+}
+
+.branch-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.branch-trigger svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.branch-caret {
+  width: 10px;
+  height: 10px;
+  transition: transform 0.15s;
+}
+
+.branch-picker.open .branch-caret { transform: rotate(180deg); }
+
+.branch-name {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 分支列表向上弹出，避免被页面底部裁切 */
+.branch-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 60;
+  min-width: 200px;
+  max-width: 320px;
+  max-height: 300px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--bg-window);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.branch-menu[hidden] { display: none; }
+
+.branch-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.branch-item:hover { background: var(--bg-hover); color: var(--text); }
+.branch-item.current { color: var(--accent); }
+.branch-item:disabled { opacity: 0.5; cursor: default; }
+
+.branch-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-item-badge {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.branch-menu-note {
+  padding: 6px 8px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.branch-menu-note.error { color: var(--red); }
+
+/* 输入框右侧的文件变更入口：只显示「待拉取↓ 待提交↑」计数 */
+.composer-changes {
+  font-family: var(--mono);
+}
+
+.changes-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.changes-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
 /* 输入行：提示符 + 文本域 + 发送按钮，保持原先单行居中对齐 */
 .composer-row {
   display: flex;

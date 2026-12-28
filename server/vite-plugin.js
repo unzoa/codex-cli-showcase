@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { CodexBridge, codexProfileHash } from './codex-bridge.js'
 import { readProfileFavorites, writeProfileFavorites } from './favorites-store.js'
-import { GitBranchTracker } from './git-branch.js'
+import { GitBranchTracker, checkoutGitBranch, listGitBranches } from './git-branch.js'
 
 export function codexAppServer() {
   const token = randomBytes(24).toString('hex')
@@ -103,6 +103,29 @@ export function codexAppServer() {
 
           if (message.t === 'answer') {
             codex.respond(message.id, message.result)
+          }
+
+          // 输入框顶部的分支切换：列出本地分支 / 切换分支，响应沿用 req/res 的 id 匹配
+          if (message.t === 'git-req') {
+            try {
+              let result
+              if (message.method === 'branches') {
+                result = await listGitBranches(message.params?.cwd)
+              } else if (message.method === 'checkout') {
+                result = await checkoutGitBranch(message.params?.cwd, message.params?.branch)
+                // 切换成功后立即重读并向订阅该项目的所有页面推送最新分支与计数
+                await gitTracker.refresh(message.params?.cwd)
+              } else {
+                throw new Error(`未知 git 操作：${message.method}`)
+              }
+              send({ t: 'res', id: message.id, result })
+            } catch (error) {
+              send({
+                t: 'res',
+                id: message.id,
+                error: { message: error?.message || 'git 操作失败' },
+              })
+            }
           }
 
           // 收藏由本地服务共享存储：Chrome PWA 与原生 WKWebView 读写同一份数据
