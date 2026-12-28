@@ -131,6 +131,23 @@ export class CodexClient {
     this.gitStateHandlers.add(fn)
   }
 
+  // 取最近一次上游错误响应（含响应体/响应头）；没有或超时都返回 null，不打断报错展示
+  async providerError() {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) return null
+    const id = this.nextId++
+    return new Promise((resolve) => {
+      const finish = (value) => {
+        clearTimeout(timer)
+        if (this.pending.get(id)) this.pending.delete(id)
+        resolve(value)
+      }
+      const timer = setTimeout(() => finish(null), 2000)
+      this.pending.set(id, { resolve: finish, reject: () => finish(null) })
+      this.ws.send(JSON.stringify({ t: 'provider-error-get', id }))
+    })
+  }
+
   // 收藏同步：通过本地 Vite 服务共享存储，跨 Chrome PWA 与原生 WKWebView
   loadFavorites(profile) {
     this.opened

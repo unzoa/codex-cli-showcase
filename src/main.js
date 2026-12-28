@@ -7,6 +7,7 @@ import './styles/chat.css'
 import './styles/markdown.css'
 import { renderMarkdown } from './core/markdown'
 import { CodexClient } from './core/codex-client'
+import { formatUsageLimitText, isUsageLimitError } from './core/usage-limit'
 
 // ---------- 基础工具 ----------
 const escapeHtml = (str) =>
@@ -2310,7 +2311,7 @@ function handleNotify(method, params) {
         const turnId = params.turnId || state.turnId || null
         // 若 turn/completed 已经先展示过同一 turn 的报错则跳过，其余情况正常展示（含可重试的中间报错）
         if (!turnId || lastTurnCompletedErrorTurnId !== turnId || lastTurnCompletedErrorMessage !== message) {
-          appendError(message)
+          appendCodexError(message, errorInfo)
         }
         lastErrorNotifiedTurnId = turnId
         lastErrorNotifiedMessage = message
@@ -2478,8 +2479,29 @@ function syncThreadStatus(thread) {
 }
 
 function appendError(message) {
-  conversation.appendChild(el(`<div class="msg-error">${escapeHtml(message)}</div>`))
+  const node = el(`<div class="msg-error">${escapeHtml(message)}</div>`)
+  conversation.appendChild(node)
   maybeScroll(true)
+  return node
+}
+
+/** 展示 codex 报错；命中用量限制时先给即时中文提示，再异步补齐代理捕获的上游恢复时间 */
+function appendCodexError(message, errorInfo) {
+  if (!isUsageLimitError(message, errorInfo)) return appendError(message)
+  const node = appendError(formatUsageLimitText(message, errorInfo, null))
+  client
+    .providerError()
+    .then((providerError) => {
+      // 只认 2 分钟内捕获到的上游错误，避免拿上一次旧报错的时间误导
+      if (!providerError || Date.now() - (providerError.at || 0) > 120_000) return
+      const next = formatUsageLimitText(message, errorInfo, providerError)
+      if (next !== node.textContent) {
+        node.textContent = next
+        maybeScroll()
+      }
+    })
+    .catch(() => {})
+  return node
 }
 
 function appendSystem(message) {
@@ -2562,7 +2584,7 @@ function showTurnFailedError(turn) {
   lastTurnCompletedErrorTurnId = turn.id
   lastTurnCompletedErrorMessage = message
   if (lastErrorNotifiedTurnId === turn.id && lastErrorNotifiedMessage === message) return
-  appendError(message)
+  appendCodexError(message, turn?.error?.codexErrorInfo)
 }
 
 /**

@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { ProviderUsageProxy, readActiveProviderBaseUrl } from './provider-proxy.js'
 
 // codex 配置目录：优先 CODEX_HOME，否则 ~/.codex
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex')
@@ -45,13 +46,36 @@ export class CodexBridge {
     this.profileHash = null
     this.profileWatcher = null
     this.profileTimer = null
+    this.proxy = null
+    this.launching = false
   }
 
   start() {
-    if (this.child) return this.ready
+    // #launch 需要先等本地代理监听端口，期间可能被再次调用，用 launching 防止重复拉起子进程
+    if (this.child || this.launching) return this.ready
 
     this.profileHash = codexProfileHash()
-    const child = spawn('codex', ['app-server', '--stdio'], {
+    this.launching = true
+    this.ready = this.#launch()
+    // 仅用于复位 launching 标记，避免把 #launch 的失败吞掉或产生未处理的 rejection
+    this.ready.then(
+      () => {
+        this.launching = false
+      },
+      () => {
+        this.launching = false
+      },
+    )
+    return this.ready
+  }
+
+  // 启动 app-server。若 config.toml 里配置了自定义 model_provider 且能解析出 base_url，
+  // 则起一个本地转发代理并通过 -c 临时覆盖 base_url（不改用户的 config.toml），
+  // 用来留住 codex 自己会丢弃的上游 429 响应体（服务商返回的超限说明与恢复时间）。
+  async #launch() {
+    this.#closeProxy()
+    const args = await this.#prepareProxyArgs()
+    const child = spawn('codex', [...args, 'app-server', '--stdio'], {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     this.child = child
@@ -91,8 +115,33 @@ export class CodexBridge {
     })
 
     this.#watchProfile()
-    this.ready = this.#initialize()
-    return this.ready
+    await this.#initialize()
+  }
+
+  // 返回传给 codex 的 -c 覆盖参数；解析失败或代理起不来时返回空数组，退化为直连上游
+  async #prepareProxyArgs() {
+    const provider = readActiveProviderBaseUrl(codexHome())
+    if (!provider?.baseUrl) return []
+    const proxy = new ProviderUsageProxy(provider.baseUrl)
+    try {
+      const port = await proxy.start()
+      this.proxy = proxy
+      return ['-c', `model_providers.${provider.id}.base_url="http://127.0.0.1:${port}"`]
+    } catch (error) {
+      proxy.close()
+      console.error('[provider-proxy] 启动失败，本次直连上游', error)
+      return []
+    }
+  }
+
+  // 最近一次上游错误响应（含响应体与响应头），供前端解析用量限制与恢复时间
+  getProviderError() {
+    return this.proxy?.getLastError() ?? null
+  }
+
+  #closeProxy() {
+    this.proxy?.close()
+    this.proxy = null
   }
 
   // 监听 ~/.codex 目录，仅关心 auth.json / config.toml；防抖合并 cx -s 的连续改动
@@ -236,6 +285,7 @@ export class CodexBridge {
     clearTimeout(this.profileTimer)
     this.profileWatcher?.close()
     this.profileWatcher = null
+    this.#closeProxy()
     this.child?.kill()
   }
 }

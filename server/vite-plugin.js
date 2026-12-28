@@ -134,6 +134,12 @@ export function codexAppServer() {
             send({ t: 'favorites', profile, favorites: readProfileFavorites(profile) })
           }
 
+          // 最近一次上游错误响应（429 等）：codex 会丢弃响应体，由本地代理捕获后按需取回，
+          // 复用 res 信封走请求-响应匹配
+          if (message.t === 'provider-error-get') {
+            send({ t: 'res', id: message.id, result: codex.getProviderError() ?? null })
+          }
+
           if (message.t === 'favorites-save') {
             const profile = typeof message.profile === 'string' ? message.profile : ''
             const favorites = writeProfileFavorites(profile, message.favorites)
