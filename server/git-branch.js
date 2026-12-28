@@ -181,12 +181,61 @@ export async function checkoutGitBranch(cwd, branch) {
   return { branch: readBranch(repo.gitDir) }
 }
 
+// 读取指定本地分支配置的 upstream：remote 为远端名，branch 为远端分支名（去掉 refs/heads/ 前缀）；
+// 未配置 upstream 时返回 null
+async function readUpstream(repo, branch) {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      [
+        'for-each-ref',
+        '--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)',
+        `refs/heads/${branch}`,
+      ],
+      { cwd: repo.root, maxBuffer: 1024 * 1024 },
+    )
+    // for-each-ref 是前缀匹配，可能带出 refs/heads/<branch>/xxx，这里只取精确匹配当前分支的那一行
+    const line = stdout
+      .split('\n')
+      .find((item) => item.startsWith(`refs/heads/${branch}\0`))
+    if (!line) return null
+    const [, remote, ref] = line.split('\0')
+    if (!remote || !ref) return null
+    return { remote, branch: ref.replace(/^refs\/heads\//, '') }
+  } catch {
+    return null
+  }
+}
+
+// 读取 push.default 配置；未配置时返回 git 的默认值 simple
+async function readPushDefault(repo) {
+  try {
+    const { stdout } = await execFileAsync('git', ['config', '--get', 'push.default'], {
+      cwd: repo.root,
+      maxBuffer: 1024 * 1024,
+    })
+    return stdout.trim() || 'simple'
+  } catch {
+    return 'simple'
+  }
+}
+
 // 对当前项目执行 git push；禁用交互式终端提示，避免本地服务在等待输入时卡住
 export async function pushGit(cwd) {
   const repo = findRepo(cwd)
   if (!repo) throw new Error('当前项目不是 git 仓库')
+  const branch = readBranch(repo.gitDir)
+  let args = ['push']
+  // 默认 push.default=simple 时，本地分支名与 upstream 分支名不一致会被 git 拒绝（常见于分支改名后
+  // upstream 仍指向旧名字）；此时按 git 的提示显式推送到 upstream 分支，避免 push 按钮直接报错
+  if (branch) {
+    const upstream = await readUpstream(repo, branch)
+    if (upstream && upstream.branch !== branch && (await readPushDefault(repo)) === 'simple') {
+      args = ['push', upstream.remote, `HEAD:${upstream.branch}`]
+    }
+  }
   try {
-    await execFileAsync('git', ['push'], {
+    await execFileAsync('git', args, {
       cwd: repo.root,
       maxBuffer: 16 * 1024 * 1024,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
