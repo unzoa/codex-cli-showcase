@@ -2553,6 +2553,24 @@ let branchQuery = ''
 let pushing = false
 let pushFeedbackTimer = 0
 const COMMIT_QUICK_PROMPT = 'commit'
+// commit / push 快捷按钮防抖：点击后进入冷却期，冷却期内按钮禁用并忽略重复点击，避免连续生效
+const GIT_ACTION_DEBOUNCE_MS = 1500
+const gitActionLockTimers = { commit: 0, push: 0 }
+
+// 按钮是否处于防抖冷却期（定时器存在即锁定）
+function isGitActionLocked(action) {
+  return Boolean(gitActionLockTimers[action])
+}
+
+// 锁定指定按钮 ms 毫秒，到点后自动解锁并重绘按钮状态
+function lockGitAction(action, ms = GIT_ACTION_DEBOUNCE_MS) {
+  clearTimeout(gitActionLockTimers[action])
+  gitActionLockTimers[action] = setTimeout(() => {
+    gitActionLockTimers[action] = 0
+    renderComposerGit()
+  }, ms)
+  renderComposerGit()
+}
 
 // 当前项目的 git 状态快照：分支、待推送提交数、待拉取提交数、待提交（未提交）文件数
 function currentProjectGit() {
@@ -2636,6 +2654,8 @@ function renderComposerGit() {
     pushTitle = '当前项目不是 git 仓库'
   } else if (pushing) {
     pushTitle = '正在执行 git push'
+  } else if (isGitActionLocked('push')) {
+    pushTitle = 'push 已触发，请稍候'
   } else if (!branch) {
     pushTitle = '当前分支没有待推送的提交'
   } else if (merging) {
@@ -2659,6 +2679,8 @@ function renderComposerGit() {
     commitTitle = '请先解决合并冲突'
   } else if (merging) {
     commitTitle = '请先完成当前合并'
+  } else if (isGitActionLocked('commit')) {
+    commitTitle = 'commit 已发送，请稍候'
   } else {
     commitDisabled = false
     commitTitle = '发送 commit 快捷提示词'
@@ -2996,8 +3018,10 @@ function abortConflictMerge() {
 // 输入框顶部 push 快捷操作：执行 git push，期间禁用按钮避免重复触发
 async function pushCurrentProject() {
   const cwd = state.cwd
-  if (!cwd || pushing) return
+  // 防抖：正在 push 或处于冷却期时直接忽略，避免连点重复触发
+  if (!cwd || pushing || isGitActionLocked('push')) return
   pushing = true
+  lockGitAction('push')
   clearTimeout(pushFeedbackTimer)
   btnPush.textContent = 'pushing…'
   btnPush.setAttribute('aria-busy', 'true')
@@ -3016,7 +3040,8 @@ async function pushCurrentProject() {
   } finally {
     pushing = false
     btnPush.removeAttribute('aria-busy')
-    renderComposerGit()
+    // 请求结束后重新开始冷却：反馈期间按钮保持禁用，避免立刻再次 push
+    lockGitAction('push')
   }
 }
 
@@ -5673,7 +5698,12 @@ btnToggleChanges.addEventListener('click', () => {
   if (!state.sidebarCollapsed.changes) scheduleGitRefresh(0)
 })
 btnCollapseChanges.addEventListener('click', () => toggleSidebar('changes'))
-btnCommit.addEventListener('click', () => send(COMMIT_QUICK_PROMPT))
+btnCommit.addEventListener('click', () => {
+  // 防抖：冷却期内忽略重复点击，避免连续发送多个 commit 提示词
+  if (isGitActionLocked('commit')) return
+  lockGitAction('commit')
+  send(COMMIT_QUICK_PROMPT)
+})
 btnPush.addEventListener('click', pushCurrentProject)
 
 // 输入框顶部：点击分支名打开/收起分支选单
