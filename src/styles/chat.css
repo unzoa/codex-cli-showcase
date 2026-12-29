@@ -1985,7 +1985,11 @@
 .file-row.open .file-chevron { transform: rotate(90deg); }
 
 /* 文件变更抽屉里每个文件行右侧的「在 VS Code 中打开」小按钮 */
+.file-list .file-path { flex: 1 1 auto; min-width: 0; }
 .changes-list .file-path { flex: 1 1 auto; min-width: 0; }
+
+/* 对话流文件行：路径本身就是「在 VS Code 中打开」的点击目标，悬停给出可点提示 */
+.file-list .file-path:hover { color: var(--accent); text-decoration: underline; }
 
 .file-vscode-btn {
   flex: none;

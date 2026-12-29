@@ -127,7 +127,12 @@ export function codexAppServer() {
           // 工作流「结果」里点击文件：用本机 VS Code 打开（code -g <file>），响应沿用 res 信封
           if (message.t === 'open-file') {
             try {
-              const result = await openInVsCode(message.params?.path)
+              const result = await openInVsCode(
+                message.params?.path,
+                process.cwd(),
+                message.params?.line,
+                message.params?.column,
+              )
               send({ t: 'res', id: message.id, result })
             } catch (error) {
               send({

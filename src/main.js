@@ -1296,15 +1296,75 @@ function revealWorkflowFile(path) {
 }
 
 // 用本机 VS Code 打开会话里的文件；打不开（没装 code 命令等）时退回展开右侧「文件变更」栏定位该文件
-async function openWorkflowFileInVsCode(path) {
+async function openWorkflowFileInVsCode(path, line = null, column = null) {
   if (!path) return
   try {
-    await client.openInEditor(toAbsolutePath(path))
+    await client.openInEditor(toAbsolutePath(path), line, column)
   } catch (error) {
     console.warn('[codex] VS Code 打开失败，退回文件变更栏：', error)
     revealWorkflowFile(path)
   }
 }
+
+// 解析对话流 markdown 里的本地文件链接：支持绝对路径、相对路径、file:// 以及 :行:列 / #L行 后缀；
+// 普通网页链接返回 null，交给浏览器按原逻辑处理
+function parseLocalFileLink(href) {
+  if (!href || typeof href !== 'string') return null
+  let raw = href.trim()
+  if (!raw || raw.startsWith('#')) return null
+  if (raw.startsWith('file://')) {
+    try {
+      raw = decodeURIComponent(new URL(raw).pathname)
+    } catch {
+      return null
+    }
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+    // http(s) / mailto / 其它协议不是本机文件
+    return null
+  }
+
+  // 去掉行号后缀：path:181、path:181:24 或 path#L181
+  let line = null
+  let column = null
+  const hashLine = /^(.*?)#L(\d+)(?:C(\d+))?$/i.exec(raw)
+  if (hashLine) {
+    raw = hashLine[1]
+    line = Number(hashLine[2])
+    column = hashLine[3] ? Number(hashLine[3]) : null
+  } else {
+    const colonLine = /^(.*?):(\d+)(?::(\d+))?$/.exec(raw)
+    if (colonLine) {
+      raw = colonLine[1]
+      line = Number(colonLine[2])
+      column = colonLine[3] ? Number(colonLine[3]) : null
+    }
+  }
+  try {
+    raw = decodeURIComponent(raw)
+  } catch {}
+
+  const isAbsolutePath = raw.startsWith('/') && !raw.startsWith('//')
+  const basename = raw.split('/').pop() || ''
+  const hasFileExt = /\.[A-Za-z0-9]{1,12}$/.test(basename)
+  // 绝对路径只认常见本机根目录或有扩展名的文件，避免把 /foo/bar 这类站内路径误判为文件
+  const isKnownAbsoluteRoot = /^\/(Users|home|private|tmp|var|etc|opt|Volumes|Applications|Library)\//.test(raw)
+  const isRelativePath =
+    !isAbsolutePath && (raw.startsWith('./') || raw.startsWith('../') || raw.includes('/') || hasFileExt)
+  if (!isRelativePath && !((isKnownAbsoluteRoot || hasFileExt) && isAbsolutePath)) return null
+  return { path: raw, line, column }
+}
+
+// 对话流 markdown 里的本地文件链接：点击后直接用本机 VS Code 打开（带行号时定位到对应行），
+// 拦截默认的 target=_blank 跳转，避免落到 localhost 的 404 页面
+document.addEventListener('click', (e) => {
+  const link = e.target instanceof Element ? e.target.closest('a[href]') : null
+  if (!link || !link.closest('.markdown')) return
+  const target = parseLocalFileLink(link.getAttribute('href'))
+  if (!target) return
+  e.preventDefault()
+  e.stopPropagation()
+  openWorkflowFileInVsCode(target.path, target.line, target.column)
+})
 
 // 步骤条每段 label 前的 SVG icon：统一 currentColor 描边，颜色跟着步骤状态走
 const WORKFLOW_ICON_ATTRS = 'fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"'
@@ -1989,6 +2049,11 @@ function renderFileChangeItem(item) {
     const row = e.target.closest('.file-row')
     if (!row || !entry.fileList.contains(row)) return
     const path = row.dataset.path
+    // 点击文件路径或 VS Code 按钮：直接跳编辑器查看，不触发展开/收起 diff
+    if (e.target.closest('[data-open-vscode], .file-path')) {
+      openWorkflowFileInVsCode(path)
+      return
+    }
     const diffEl = row.nextElementSibling
     const isOpen = row.classList.contains('open')
     row.classList.toggle('open', !isOpen)
@@ -2389,6 +2454,16 @@ function fileStructureSignature(changes) {
     .join('\u0001')
 }
 
+// 文件行右侧「在 VS Code 中打开」小按钮，对话流与右侧文件变更栏共用同一份结构
+function vscodeOpenButtonHtml(path) {
+  return `<button class="file-vscode-btn" type="button" data-open-vscode="${escapeHtml(path)}" title="在 VS Code 中打开" aria-label="在 VS Code 中打开">
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+      <path d="M9.2 2.6h4.2v4.2M13.1 2.9 7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </button>`
+}
+
 // 复用已存在的 .file-row / .file-diff，只同步展开状态、索引和已展开的 diff
 function syncFileRows(container, changes, expanded) {
   let changed = false
@@ -2445,7 +2520,8 @@ function renderFileList(entry) {
         return `
           <div class="file-row${open}" data-path="${escapeHtml(change.path)}" data-index="${index}">
             <span class="file-kind ${label.toLowerCase()}">${label}</span>
-            <span class="file-path">${escapeHtml(change.path)}</span>
+            <span class="file-path" title="在 VS Code 中打开：${escapeHtml(change.path)}">${escapeHtml(change.path)}</span>
+            ${vscodeOpenButtonHtml(change.path)}
             <span class="file-chevron">▸</span>
           </div>
           <div class="file-diff${open}" data-index="${index}"></div>`
@@ -2547,12 +2623,7 @@ function renderFileChanges() {
           <div class="file-row${open}" data-change-path="${escapeHtml(change.path)}" data-index="${index}">
             <span class="file-kind ${label.toLowerCase()}">${label}</span>
             <span class="file-path" title="${escapeHtml(change.path)}">${escapeHtml(change.path)}</span>
-            <button class="file-vscode-btn" type="button" data-open-vscode="${escapeHtml(change.path)}" title="在 VS Code 中打开" aria-label="在 VS Code 中打开">
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-                <path d="M9.2 2.6h4.2v4.2M13.1 2.9 7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </button>
+            ${vscodeOpenButtonHtml(change.path)}
             <span class="file-chevron">▸</span>
           </div>
           <div class="file-diff${open}" data-index="${index}"></div>`

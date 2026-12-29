@@ -10,14 +10,29 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 
-export async function openInVsCode(filePath, cwd = process.cwd()) {
+export async function openInVsCode(filePath, cwd = process.cwd(), line = null, column = null) {
   if (!filePath || typeof filePath !== 'string') throw new Error('缺少文件路径')
+  let target = filePath
+  let lineNo = Number.isFinite(Number(line)) && Number(line) > 0 ? Number(line) : null
+  let colNo = Number.isFinite(Number(column)) && Number(column) > 0 ? Number(column) : null
+  // 兼容把行列号直接拼在路径尾部的写法（如 /a/b.vue:181 或 /a/b.vue:181:24）
+  const suffix = /^(.*?):(\d+)(?::(\d+))?$/.exec(target)
+  if (suffix) {
+    const base = isAbsolute(suffix[1]) ? suffix[1] : resolve(cwd, suffix[1])
+    if (existsSync(base)) {
+      target = suffix[1]
+      if (lineNo == null) lineNo = Number(suffix[2])
+      if (colNo == null && suffix[3]) colNo = Number(suffix[3])
+    }
+  }
   // 相对路径按调用方给的 cwd（当前会话工作目录）解析，绝对路径原样使用
-  const absPath = isAbsolute(filePath) ? filePath : resolve(cwd, filePath)
+  const absPath = isAbsolute(target) ? target : resolve(cwd, target)
   if (!existsSync(absPath)) throw new Error(`文件不存在：${absPath}`)
 
+  // code -g 支持 file:line:col 直接定位到指定行
+  const goto = lineNo ? (colNo ? `${absPath}:${lineNo}:${colNo}` : `${absPath}:${lineNo}`) : absPath
   try {
-    await execFileAsync('code', ['-g', absPath])
+    await execFileAsync('code', ['-g', goto])
     return { ok: true, path: absPath, via: 'code' }
   } catch (error) {
     // 只有「命令不存在」才继续尝试兜底，其它错误（比如 VS Code 启动失败）直接抛出
