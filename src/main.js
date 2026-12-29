@@ -5858,6 +5858,16 @@ document.addEventListener('keydown', (e) => {
   toggleSidebar('changes')
 })
 
+// 全局快捷键：Cmd/Ctrl + ↓ 把当前对话流滚到最底部，并恢复自动跟随
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+  if (e.key !== 'ArrowDown' && e.code !== 'ArrowDown') return
+  e.preventDefault()
+  if (e.isComposing || e.repeat) return
+  autoFollow.on = true
+  maybeScroll(true)
+})
+
 applyChangesWidth(state.changesWidth)
 applySidebarCollapsed()
 
