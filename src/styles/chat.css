@@ -2705,6 +2705,11 @@
   cursor: default;
 }
 
+/* 非 active 阶段禁用：不可点击展开，仅保留禁用态提示 */
+.workflow-step:disabled {
+  cursor: default;
+}
+
 /* 每段 label 前的 SVG icon：颜色跟随步骤状态 */
 .workflow-step-icon {
   flex: none;

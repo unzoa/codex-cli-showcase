@@ -1113,6 +1113,8 @@ const workflowResultRules = new Map(
 let workflowActiveId = null
 let workflowActiveHit = ''
 let workflowExpandedId = null
+// 面板是否处于展开意图：展开时 active 变化要同步切换内容，切会话时也要继续跟随新会话的 active
+let workflowPanelOpen = false
 let workflowSig = ''
 let workflowPanelSig = ''
 let workflowTimer = 0
@@ -1336,7 +1338,7 @@ function renderWorkflowStepper() {
       const open = stage.id === workflowExpandedId
       const tip = active && workflowActiveHit ? `${stage.title}（自动识别：${workflowActiveHit}）` : stage.title
       return `<button class="workflow-step${done ? ' done' : active ? ' active' : ''}${open ? ' open' : ''}" type="button" role="tab"
-        aria-selected="${active}" data-workflow-stage="${escapeHtml(stage.id)}" title="${escapeHtml(tip)}">
+        aria-selected="${active}"${active ? '' : ' disabled'} data-workflow-stage="${escapeHtml(stage.id)}" title="${escapeHtml(tip)}">
         <span class="workflow-step-icon" aria-hidden="true">${WORKFLOW_ICONS[stage.id] || ''}</span>
         <span class="workflow-step-label">${escapeHtml(stage.short || stage.title)}</span>
       </button>`
@@ -1349,11 +1351,10 @@ function renderWorkflowPanel() {
   if (!workflowPanelEl) return
   const stage = workflowStageById.get(workflowExpandedId)
   if (!stage) {
-    if (workflowPanelSig !== '') {
-      workflowPanelSig = ''
-      workflowPanelEl.hidden = true
-      workflowPanelEl.innerHTML = ''
-    }
+    // 展开阶段被清空时必须真正隐藏面板：不能只看签名，签名可能已被调用方提前置空
+    workflowPanelSig = ''
+    workflowPanelEl.hidden = true
+    workflowPanelEl.innerHTML = ''
     return
   }
   const activeOrder = workflowStageById.get(workflowActiveId)?.order ?? 0
@@ -1433,9 +1434,8 @@ function renderWorkflowPanel() {
 
 // 执行过程中 active 阶段变化时，若展开面板正开着，让面板内容跟随切到新的 active 阶段
 function followWorkflowActiveOnChange(prevActiveId) {
-  if (workflowExpandedId && workflowActiveId && workflowActiveId !== prevActiveId) {
-    workflowExpandedId = workflowActiveId
-  }
+  if (!workflowPanelOpen || workflowActiveId === prevActiveId) return
+  workflowExpandedId = workflowActiveId || null
 }
 
 // 重新识别当前会话的 active 阶段并刷新步骤条与面板
@@ -1507,26 +1507,36 @@ function resetWorkflowForThread() {
   workflowActiveId = null
   workflowActiveHit = ''
   workflowExpandedId = null
+  workflowPanelOpen = false
   workflowSig = ''
   workflowPanelSig = ''
   renderWorkflowStepper()
   renderWorkflowPanel()
 }
 
-// 步骤条点击：点同一阶段收起，点其它阶段切换展开
+// 切换当前 active 步骤折叠面板的展开/收起（点击 active 步骤与 Cmd/Ctrl + S 共用）
+function toggleWorkflowPanelForActive() {
+  if (!workflowActiveId) return
+  workflowExpandedId = workflowExpandedId === workflowActiveId ? null : workflowActiveId
+  workflowPanelOpen = workflowExpandedId !== null
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+}
+
+// 步骤条点击：只允许点击 active 阶段，点一下展开、再点一下收起
 workflowTrackEl?.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-workflow-stage]')
   if (!btn) return
   const stageId = btn.dataset.workflowStage
-  workflowExpandedId = workflowExpandedId === stageId ? null : stageId
-  renderWorkflowStepper()
-  renderWorkflowPanel()
+  if (stageId !== workflowActiveId) return
+  toggleWorkflowPanelForActive()
 })
 
 // 面板点击：收起、发送动作到输入框、复制 prompt、点击结果定位文件
 workflowPanelEl?.addEventListener('click', async (e) => {
   if (e.target.closest('[data-workflow-close]')) {
     workflowExpandedId = null
+    workflowPanelOpen = false
     renderWorkflowStepper()
     renderWorkflowPanel()
     return
@@ -5043,6 +5053,8 @@ async function openThread(threadId) {
   const savedWorkflow = state.workflowByThread.get(threadId)
   workflowActiveId = savedWorkflow?.activeId ?? null
   workflowActiveHit = savedWorkflow?.activeHit ?? ''
+  // 切到新会话时展开面板不能沿用上一条会话的阶段，先对齐新会话已保存的 active（没有就隐藏，等对话流识别后再跟随）
+  workflowExpandedId = workflowPanelOpen ? workflowActiveId : null
   workflowSig = ''
   workflowPanelSig = ''
   state.tokenUsage = cached?.tokenUsage || null
@@ -5826,6 +5838,24 @@ document.addEventListener('keydown', (e) => {
   // 阻止浏览器默认的后退/前进（macOS 上 Cmd + [ / ] 会触发导航）
   e.preventDefault()
   toggleSidebar(isLeft ? 'left' : 'right')
+})
+
+// 全局快捷键：Cmd/Ctrl + S 切换当前对话流 active 步骤折叠面板的展开/收起，阻止浏览器默认的保存页面
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+  if (e.key.toLowerCase() !== 's' && e.code !== 'KeyS') return
+  e.preventDefault()
+  if (e.isComposing || e.repeat) return
+  toggleWorkflowPanelForActive()
+})
+
+// 全局快捷键：Cmd/Ctrl + L 切换右侧文件变更抽屉的打开/关闭，阻止浏览器默认的聚焦地址栏
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+  if (e.key.toLowerCase() !== 'l' && e.code !== 'KeyL') return
+  e.preventDefault()
+  if (e.isComposing || e.repeat) return
+  toggleSidebar('changes')
 })
 
 applyChangesWidth(state.changesWidth)
