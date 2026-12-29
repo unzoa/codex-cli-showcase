@@ -1455,6 +1455,8 @@ function refreshWorkflowFromConversation() {
   }
   renderWorkflowStepper()
   renderWorkflowPanel()
+  // 最近记录里展示当前步骤，工作流状态变化后同步刷新该列表
+  renderRecentList()
   // 关键词结果先上屏，安静 900ms 后再让 AI 判定复核（每轮对话一次）
   scheduleWorkflowAiJudge()
 }
@@ -1483,6 +1485,8 @@ function scheduleCachedWorkflowRefresh(threadId) {
       activeId: detected?.id ?? null,
       activeHit: detected?.hit ?? '',
     })
+    // 后台会话识别出步骤后同步最近记录的「当前步骤」列
+    renderRecentList()
   }, 200)
   cachedWorkflowTimers.set(threadId, timer)
 }
@@ -1694,6 +1698,7 @@ function handleWorkflowJudgeNotify(method, params) {
   }
   renderWorkflowStepper()
   renderWorkflowPanel()
+  renderRecentList()
 }
 
 // 防抖调度：流式输出期间反复刷新只会在安静 900ms 后判一次
@@ -4562,8 +4567,9 @@ function finishFavoriteDrag(commit) {
   renderFavoriteList()
 }
 
-// 会话记录项：左侧项目分组与右侧「最近记录」共用，showProject 时在时间行补充所属项目名
-function renderThreadItem(thread, { showProject = false } = {}) {
+// 会话记录项：左侧项目分组与右侧「最近记录」共用，showProject 时在时间行补充所属项目名，
+// showWorkflow 时用当前工作流步骤替代时间显示（最近记录专用）
+function renderThreadItem(thread, { showProject = false, showWorkflow = false } = {}) {
   const active = thread.id === state.threadId ? ' active' : ''
   const favorited = isFavoriteThread(thread.id)
   const time = new Date(thread.updatedAt * 1000).toLocaleString('zh-CN', {
@@ -4572,6 +4578,9 @@ function renderThreadItem(thread, { showProject = false } = {}) {
     hour: '2-digit',
     minute: '2-digit',
   })
+  // 当前步骤：取该会话已识别的工作流阶段短名，没识别过就显示「未识别」占位
+  const stage = showWorkflow ? workflowStageById.get(state.workflowByThread.get(thread.id)?.activeId) : null
+  const stepLabel = stage ? stage.short || stage.title : '未识别'
   // 侧边栏只标记运行中的会话，ready 不显示
   const working = thread.status?.type === 'active'
   const cwd = thread.cwd || ''
@@ -4590,7 +4599,9 @@ function renderThreadItem(thread, { showProject = false } = {}) {
               </div>
               <div class="thread-time">
                 ${showProject ? `<span class="favorite-project">${escapeHtml(projectName)}</span>` : ''}
-                <span>${time}</span>
+                ${showWorkflow
+                  ? `<span class="thread-step${stage ? '' : ' empty'}" title="${escapeHtml(stage?.title || '尚未识别工作流步骤')}">${escapeHtml(stepLabel)}</span>`
+                  : `<span>${time}</span>`}
                 ${working ? '<span class="thread-state working">working</span>' : ''}
               </div>
             </div>`
@@ -4679,7 +4690,7 @@ function renderRecentList() {
             </button>
           </div>
           <div class="project-threads recent-threads">${recentThreads
-            .map((thread) => renderThreadItem(thread, { showProject: true }))
+            .map((thread) => renderThreadItem(thread, { showProject: true, showWorkflow: true }))
             .join('')}</div>
         </div>`
     : ''

@@ -1504,6 +1504,14 @@
   color: var(--text-faint);
 }
 
+/* 最近记录里用当前工作流步骤替代时间显示：已识别用强调色（与步骤条 active 一致），未识别弱化占位 */
+.thread-step {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.thread-step.empty { color: var(--text-faint); }
+
 /* 会话列表中的工作状态标记 */
 .thread-state {
   margin-left: auto;
