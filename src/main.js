@@ -1113,8 +1113,9 @@ const workflowResultRules = new Map(
 let workflowActiveId = null
 let workflowActiveHit = ''
 let workflowExpandedId = null
-// 面板是否处于展开意图：展开时 active 变化要同步切换内容，切会话时也要继续跟随新会话的 active
-let workflowPanelOpen = false
+// 面板是否处于「跟随 active」模式：只有点回 active 步骤展开时才为 true；
+// 手动展开其它步骤时固定显示该步骤内容，不被对话流里的 active 变化带走
+let workflowFollowActive = false
 let workflowSig = ''
 let workflowPanelSig = ''
 let workflowTimer = 0
@@ -1338,7 +1339,7 @@ function renderWorkflowStepper() {
       const open = stage.id === workflowExpandedId
       const tip = active && workflowActiveHit ? `${stage.title}（自动识别：${workflowActiveHit}）` : stage.title
       return `<button class="workflow-step${done ? ' done' : active ? ' active' : ''}${open ? ' open' : ''}" type="button" role="tab"
-        aria-selected="${active}"${active ? '' : ' disabled'} data-workflow-stage="${escapeHtml(stage.id)}" title="${escapeHtml(tip)}">
+        aria-selected="${active}" data-workflow-stage="${escapeHtml(stage.id)}" title="${escapeHtml(tip)}">
         <span class="workflow-step-icon" aria-hidden="true">${WORKFLOW_ICONS[stage.id] || ''}</span>
         <span class="workflow-step-label">${escapeHtml(stage.short || stage.title)}</span>
       </button>`
@@ -1432,9 +1433,10 @@ function renderWorkflowPanel() {
   `
 }
 
-// 执行过程中 active 阶段变化时，若展开面板正开着，让面板内容跟随切到新的 active 阶段
+// 执行过程中 active 阶段变化时：仅「跟随 active」模式同步切到新 active；
+// 用户手动展开其它步骤时保持原内容，直到点回 active 步骤才恢复跟随
 function followWorkflowActiveOnChange(prevActiveId) {
-  if (!workflowPanelOpen || workflowActiveId === prevActiveId) return
+  if (!workflowFollowActive || workflowActiveId === prevActiveId) return
   workflowExpandedId = workflowActiveId || null
 }
 
@@ -1507,9 +1509,19 @@ function resetWorkflowForThread() {
   workflowActiveId = null
   workflowActiveHit = ''
   workflowExpandedId = null
-  workflowPanelOpen = false
+  workflowFollowActive = false
   workflowSig = ''
   workflowPanelSig = ''
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+}
+
+// 点击任意步骤：展开/收起该步骤；展开 active 步骤时进入跟随模式，展开其它步骤时固定在当前步骤
+function toggleWorkflowStage(stageId) {
+  if (!stageId) return
+  const opening = workflowExpandedId !== stageId
+  workflowExpandedId = opening ? stageId : null
+  workflowFollowActive = opening && stageId === workflowActiveId
   renderWorkflowStepper()
   renderWorkflowPanel()
 }
@@ -1517,26 +1529,21 @@ function resetWorkflowForThread() {
 // 切换当前 active 步骤折叠面板的展开/收起（点击 active 步骤与 Cmd/Ctrl + S 共用）
 function toggleWorkflowPanelForActive() {
   if (!workflowActiveId) return
-  workflowExpandedId = workflowExpandedId === workflowActiveId ? null : workflowActiveId
-  workflowPanelOpen = workflowExpandedId !== null
-  renderWorkflowStepper()
-  renderWorkflowPanel()
+  toggleWorkflowStage(workflowActiveId)
 }
 
-// 步骤条点击：只允许点击 active 阶段，点一下展开、再点一下收起
+// 步骤条点击：任意步骤都可以点一下展开、再点一下收起
 workflowTrackEl?.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-workflow-stage]')
   if (!btn) return
-  const stageId = btn.dataset.workflowStage
-  if (stageId !== workflowActiveId) return
-  toggleWorkflowPanelForActive()
+  toggleWorkflowStage(btn.dataset.workflowStage)
 })
 
 // 面板点击：收起、发送动作到输入框、复制 prompt、点击结果定位文件
 workflowPanelEl?.addEventListener('click', async (e) => {
   if (e.target.closest('[data-workflow-close]')) {
     workflowExpandedId = null
-    workflowPanelOpen = false
+    workflowFollowActive = false
     renderWorkflowStepper()
     renderWorkflowPanel()
     return
@@ -5053,8 +5060,8 @@ async function openThread(threadId) {
   const savedWorkflow = state.workflowByThread.get(threadId)
   workflowActiveId = savedWorkflow?.activeId ?? null
   workflowActiveHit = savedWorkflow?.activeHit ?? ''
-  // 切到新会话时展开面板不能沿用上一条会话的阶段，先对齐新会话已保存的 active（没有就隐藏，等对话流识别后再跟随）
-  workflowExpandedId = workflowPanelOpen ? workflowActiveId : null
+  // 切到新会话时：跟随模式对齐新会话已保存的 active（没有就隐藏，等对话流识别后再跟随）；手动固定的步骤保持不变
+  if (workflowFollowActive) workflowExpandedId = workflowActiveId
   workflowSig = ''
   workflowPanelSig = ''
   state.tokenUsage = cached?.tokenUsage || null

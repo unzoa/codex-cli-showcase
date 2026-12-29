@@ -2695,19 +2695,13 @@
   pointer-events: none;
 }
 
-/* 非 active 步骤 hover：样式与底部 push 的 disabled 状态一致（紫边 + 55% 透明度 + 默认指针） */
+/* 非 active 步骤 hover：紫边提示可点击展开 */
 .workflow-step:not(.active):not(.open):hover {
   background: var(--bg-window);
   border-color: #8250df;
   color: var(--text-dim);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
-  opacity: 0.55;
-  cursor: default;
-}
-
-/* 非 active 阶段禁用：不可点击展开，仅保留禁用态提示 */
-.workflow-step:disabled {
-  cursor: default;
+  cursor: pointer;
 }
 
 /* 每段 label 前的 SVG icon：颜色跟随步骤状态 */
