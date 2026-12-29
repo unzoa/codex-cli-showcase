@@ -1082,6 +1082,22 @@ const workflowSignalRules = [...workflowStages]
   }))
   .sort((a, b) => (WORKFLOW_SIGNAL_RANK[b.id] ?? 0) - (WORKFLOW_SIGNAL_RANK[a.id] ?? 0))
 
+// 用户整条消息就是一句快捷命令（如 commit、记录bug、校验点）：这是最强的阶段意图
+const workflowQuickCommands = new Map()
+for (const stage of workflowStages) {
+  for (const command of stage.quickCommands || []) {
+    workflowQuickCommands.set(String(command).trim().toLowerCase(), stage.id)
+  }
+}
+
+// 去掉 【】「」“” 里引用的内容：讨论样式 / UI 时提到的阶段名（如「边框用【commit】的紫色」）不代表当前阶段
+function stripWorkflowQuotes(text) {
+  return String(text || '')
+    .replace(/【[^】]*】/g, ' ')
+    .replace(/「[^」]*」/g, ' ')
+    .replace(/“[^”]*”/g, ' ')
+}
+
 // 每个阶段的结果规则：__fileChange__ / __commit__ 为特殊标记，其余是匹配产物路径或对话文本的正则
 const workflowResultRules = new Map(
   workflowStages.map((stage) => [
@@ -1139,14 +1155,28 @@ function workflowItemText(entry) {
  * 返回 { id, hit }，hit 为命中的关键词原文，用于面板上的「自动识别依据」。
  */
 function detectWorkflowFromEntries(entries) {
-  let detected = null
+  // 证据分级：3 = 用户整条消息就是快捷命令；2 = 用户消息 / 命令行里出现阶段关键词；
+  // 1 = 文件变更、MCP 工具名等间接证据。同级取最后出现的，高级别优先。
+  let best = null
+  let index = 0
   for (const entry of entries) {
     const item = entry?.item
     if (!item) continue
+    const currentIndex = index++
     // 助手正文是总结/复述，经常把前面阶段的词（接口对齐、待后端确认…）再提一遍，噪声太大不参与识别；
     // 只认用户消息、命令、工具调用和文件变更这几类「强信号」。
     if (item.type === 'agentMessage' || item.type === 'plan') continue
-    const haystack = workflowItemText(entry)
+    const rawText = workflowItemText(entry)
+    if (!rawText) continue
+    // 用户输入整条就是快捷命令时直接采信，不再看后面的工具/文件证据
+    if (item.type === 'userMessage') {
+      const quickId = workflowQuickCommands.get(rawText.trim().toLowerCase())
+      if (quickId) {
+        best = { level: 3, id: quickId, hit: rawText.trim(), index: currentIndex }
+        continue
+      }
+    }
+    const haystack = stripWorkflowQuotes(rawText)
     let matched = null
     if (haystack) {
       for (const rule of workflowSignalRules) {
@@ -1161,9 +1191,13 @@ function detectWorkflowFromEntries(entries) {
     }
     // 任意文件变更都算进入编码实现阶段（没有命中任何关键词时的兜底）
     if (!matched && item.type === 'fileChange') matched = { id: 'implement', hit: '文件变更' }
-    if (matched) detected = matched
+    if (!matched) continue
+    const level = item.type === 'userMessage' || item.type === 'commandExecution' ? 2 : 1
+    if (!best || level > best.level || (level === best.level && currentIndex >= best.index)) {
+      best = { level, id: matched.id, hit: matched.hit, index: currentIndex }
+    }
   }
-  return detected
+  return best ? { id: best.id, hit: best.hit } : null
 }
 
 // 最新一轮对话：最后一条用户消息及其之后的所有条目（含本轮的工具调用、文件变更、助手回复）
@@ -1421,6 +1455,8 @@ function refreshWorkflowFromConversation() {
   }
   renderWorkflowStepper()
   renderWorkflowPanel()
+  // 关键词结果先上屏，安静 900ms 后再让 AI 判定复核（每轮对话一次）
+  scheduleWorkflowAiJudge()
 }
 
 // 流式输出期间节流刷新：150ms 内多次条目变化只识别一次
@@ -1525,6 +1561,192 @@ workflowPanelEl?.addEventListener('click', async (e) => {
 
 // 首屏先画出步骤条（全部未命中），后续由对话条目驱动 active
 renderWorkflowStepper()
+
+// ---------- 工作流阶段 AI 判定 ----------
+// 关键词判定很快但不够准；每轮对话结束后再让一个 ephemeral 判定会话（不落历史、不进侧边栏）复核：
+// developerInstructions 用 workflow-stage-judge skill 的规则，turn/start 用 outputSchema 强制输出 JSON，
+// 只有 confidence >= 0.6 才覆盖关键词结果；判定失败就保持关键词结果，不影响主流程。
+const WORKFLOW_JUDGE_SKILL = 'workflow-stage-judge'
+const WORKFLOW_JUDGE_MIN_CONFIDENCE = 0.6
+const WORKFLOW_JUDGE_OUTPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    stage: { type: 'string', enum: [...workflowStages.map((stage) => stage.id), 'none'] },
+    confidence: { type: 'number' },
+    reason: { type: 'string' },
+  },
+  required: ['stage', 'confidence'],
+  additionalProperties: false,
+}
+
+const workflowJudge = {
+  threadId: null, // 复用的临时判定线程 id
+  skill: '', // workflow-stage-judge 的 skill 正文（读到后缓存）
+  timer: 0, // 防抖定时器
+  running: false, // 是否正在发起判定
+  queued: false, // 运行期间又有新对话，结束后补跑一次
+  turnPending: false, // 判定线程上是否有一轮还没跑完（同一线程不能并发 turn/start）
+  turnTimer: 0, // 判定超时兜底定时器
+  judgedThreadId: null, // 本次判定针对的会话 id：切走会话后结果作废
+  lastKey: '', // 上一次判定用的「会话 + 输入」指纹，避免相同内容重复调用
+}
+
+// 组装给判定用的「最新一轮」摘要：用户消息 + 助手回复（截断）+ 文件变更 + 命令
+function buildWorkflowJudgeInput() {
+  const entries = latestTurnEntries()
+  const userTexts = []
+  const agentTexts = []
+  const files = []
+  const commands = []
+  for (const entry of entries) {
+    const item = entry?.item
+    if (!item) continue
+    if (item.type === 'userMessage') {
+      const text = (item.content || [])
+        .filter((part) => part?.type === 'text')
+        .map((part) => part.text)
+        .join('\n')
+        .trim()
+      if (text) userTexts.push(text)
+    } else if (item.type === 'agentMessage') {
+      const text = (entry.text || item.text || '').trim()
+      if (text) agentTexts.push(text)
+    } else if (item.type === 'fileChange') {
+      for (const change of item.changes || []) if (change?.path) files.push(change.path)
+    } else if (item.type === 'commandExecution') {
+      if (item.command) commands.push(item.command)
+    }
+  }
+  // 最新一轮没有用户消息（欢迎屏 / 空白会话）不判
+  if (!userTexts.length) return ''
+  const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…（截断）` : text)
+  const lines = ['请判断下面这轮对话对应的工作流阶段，只输出 JSON。', '']
+  lines.push('【用户消息】', clip(userTexts.join('\n---\n'), 1200))
+  if (agentTexts.length) lines.push('', '【助手回复】', clip(agentTexts.join('\n---\n'), 800))
+  if (files.length) lines.push('', '【文件变更】', [...new Set(files)].slice(0, 40).join('\n'))
+  if (commands.length) lines.push('', '【执行命令】', commands.slice(0, 20).map((cmd) => clip(cmd, 160)).join('\n'))
+  return lines.join('\n')
+}
+
+// 复用同一个 ephemeral 判定线程：首次创建时把 skill 正文作为 developerInstructions 注入
+async function ensureWorkflowJudgeThread() {
+  if (workflowJudge.threadId) return workflowJudge.threadId
+  if (!workflowJudge.skill) {
+    try {
+      workflowJudge.skill = await client.skillContent(WORKFLOW_JUDGE_SKILL)
+    } catch {
+      workflowJudge.skill = ''
+    }
+  }
+  // 读不到 skill 就放弃 AI 判定，保持关键词结果
+  if (!workflowJudge.skill) return null
+  const started = await client.request('thread/start', {
+    ephemeral: true,
+    cwd: state.cwd || undefined,
+    approvalPolicy: 'never',
+    sandbox: 'read-only',
+    developerInstructions: workflowJudge.skill,
+  })
+  workflowJudge.threadId = started?.thread?.id || null
+  return workflowJudge.threadId
+}
+
+// 从判定输出里解析 JSON（兼容被 ```json 包裹或带前后缀文字的情况）
+function parseWorkflowJudgeResult(text) {
+  const raw = String(text || '').trim()
+  const match = raw.match(/\{[\s\S]*\}/)
+  if (!match) return null
+  try {
+    const data = JSON.parse(match[0])
+    return {
+      stage: typeof data.stage === 'string' ? data.stage : 'none',
+      confidence: Number.isFinite(Number(data.confidence)) ? Number(data.confidence) : 0,
+      reason: typeof data.reason === 'string' ? data.reason : '',
+    }
+  } catch {
+    return null
+  }
+}
+
+// 判定线程的通知：只关心 turn/completed，取 agentMessage 里的 JSON 结果
+function handleWorkflowJudgeNotify(method, params) {
+  if (method !== 'turn/completed') return
+  workflowJudge.turnPending = false
+  clearTimeout(workflowJudge.turnTimer)
+  // 判定期间又来了新对话：等这轮结束后再补判一次
+  if (workflowJudge.queued) {
+    workflowJudge.queued = false
+    scheduleWorkflowAiJudge()
+  }
+  const items = params?.turn?.items || []
+  const agentText = [...items].reverse().find((item) => item?.type === 'agentMessage')?.text || ''
+  const parsed = parseWorkflowJudgeResult(agentText)
+  if (!parsed) return
+  // 切走会话后旧判定作废，避免把 A 会话的结果套到 B 上
+  if (workflowJudge.judgedThreadId !== state.threadId) return
+  const { stage, confidence, reason } = parsed
+  // 置信度不足、判定为 none 或非法阶段时保持关键词结果
+  if (stage === 'none' || confidence < WORKFLOW_JUDGE_MIN_CONFIDENCE || !workflowStageById.has(stage)) return
+  workflowActiveId = stage
+  workflowActiveHit = `AI：${(reason || stage).slice(0, 48)}`
+  if (state.threadId) {
+    state.workflowByThread.set(state.threadId, { activeId: workflowActiveId, activeHit: workflowActiveHit })
+  }
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+}
+
+// 防抖调度：流式输出期间反复刷新只会在安静 900ms 后判一次
+function scheduleWorkflowAiJudge() {
+  clearTimeout(workflowJudge.timer)
+  workflowJudge.timer = setTimeout(() => {
+    runWorkflowAiJudge()
+  }, 900)
+}
+
+async function runWorkflowAiJudge() {
+  if (workflowJudge.running || workflowJudge.turnPending) {
+    workflowJudge.queued = true
+    return
+  }
+  if (!state.threadId) return
+  const input = buildWorkflowJudgeInput()
+  if (!input) return
+  // 同一会话、同一份输入不重复调用
+  const key = `${state.threadId}§${input}`
+  if (key === workflowJudge.lastKey) return
+  workflowJudge.running = true
+  workflowJudge.judgedThreadId = state.threadId
+  try {
+    const threadId = await ensureWorkflowJudgeThread()
+    if (!threadId) return
+    workflowJudge.lastKey = key
+    workflowJudge.turnPending = true
+    // 兜底：判定一轮超过 30s 没回音就释放占用，避免卡死后续判定
+    clearTimeout(workflowJudge.turnTimer)
+    workflowJudge.turnTimer = setTimeout(() => {
+      workflowJudge.turnPending = false
+    }, 30000)
+    await client.request('turn/start', {
+      threadId,
+      input: [{ type: 'text', text: input, text_elements: [] }],
+      outputSchema: WORKFLOW_JUDGE_OUTPUT_SCHEMA,
+    })
+  } catch (error) {
+    // 临时判定线程可能已失效：丢弃，下次判定重新创建
+    workflowJudge.turnPending = false
+    clearTimeout(workflowJudge.turnTimer)
+    workflowJudge.threadId = null
+    workflowJudge.lastKey = ''
+    console.warn('[codex] 工作流 AI 判定调用失败：', error)
+  } finally {
+    workflowJudge.running = false
+    if (workflowJudge.queued) {
+      workflowJudge.queued = false
+      scheduleWorkflowAiJudge()
+    }
+  }
+}
 
 // ---------- item 渲染 ----------
 // 按服务端 item id 或发送时生成的 clientId 查找条目：乐观插入的用户气泡由后者与服务端事件对齐
@@ -3064,6 +3286,11 @@ function renderCachedThreadSession(session) {
 function handleNotify(method, params) {
   const threadId = params?.threadId
   const isCurrent = !threadId || threadId === state.threadId
+  // AI 判定线程是 ephemeral 的：它的通知不进入会话流 / 缓存，只用来读取判定结果
+  if (threadId && threadId === workflowJudge.threadId) {
+    handleWorkflowJudgeNotify(method, params)
+    return
+  }
   // 后台会话的条目变化只更新它自己那条对话流的工作流状态，不影响当前显示的步骤条
   if (!isCurrent) scheduleCachedWorkflowRefresh(threadId)
 

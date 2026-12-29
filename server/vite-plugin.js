@@ -3,6 +3,9 @@
  * 把浏览器消息桥接到 codex app-server。
  */
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
 import {
   CodexBridge,
@@ -133,6 +136,21 @@ export function codexAppServer() {
                 error: { message: error?.message || '打开 VS Code 失败' },
               })
             }
+          }
+
+          // 读取本机 Codex skill 正文：工作流阶段 AI 判定用 workflow-stage-judge 的规则做指令
+          if (message.t === 'skill-get') {
+            const name = String(message.name || '')
+            let content = ''
+            // 只允许合法的 skill 目录名，避免任意路径读取
+            if (/^[a-z0-9][a-z0-9_-]*$/i.test(name)) {
+              try {
+                content = readFileSync(join(homedir(), '.codex', 'skills', name, 'SKILL.md'), 'utf8')
+              } catch {
+                content = ''
+              }
+            }
+            send({ t: 'res', id: message.id, result: { content } })
           }
 
           // 输入框顶部的 git 操作：分支列表 / 切换分支 / merge / 冲突解决 / push，

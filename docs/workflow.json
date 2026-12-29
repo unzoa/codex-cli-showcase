@@ -61,6 +61,10 @@
           "label": "图片和附件/",
           "pattern": "图片和附件"
         }
+      ],
+      "quickCommands": [
+        "禅道转需求",
+        "禅道需求文档"
       ]
     },
     {
@@ -119,6 +123,9 @@
           "label": "<需求>开发文档-vN.md",
           "pattern": "开发文档[^\\s]*\\.md"
         }
+      ],
+      "quickCommands": [
+        "文档基线"
       ]
     },
     {
@@ -190,6 +197,11 @@
           "label": "开发文档回写",
           "pattern": "开发文档"
         }
+      ],
+      "quickCommands": [
+        "待后端确认",
+        "对接/1",
+        "对接/2"
       ]
     },
     {
@@ -244,7 +256,11 @@
         "页面调整",
         "开发",
         "实现",
-        "修复"
+        "修复",
+        "修改",
+        "改一下",
+        "修一下",
+        "调整"
       ],
       "results": [
         {
@@ -255,6 +271,9 @@
           "label": "ESLint 校验",
           "pattern": "eslint"
         }
+      ],
+      "quickCommands": [
+        "按开发文档实现"
       ]
     },
     {
@@ -346,7 +365,8 @@
           "label": "路由权限清单",
           "pattern": "路由[^\\n]*权限|权限[^\\n]*路由"
         }
-      ]
+      ],
+      "quickCommands": []
     },
     {
       "id": "record",
@@ -397,6 +417,10 @@
           "label": "bugs/bugs.md",
           "pattern": "bugs\\.md"
         }
+      ],
+      "quickCommands": [
+        "记录bug",
+        "补一条bug"
       ]
     },
     {
@@ -448,6 +472,12 @@
           "label": "todo-tree.md",
           "pattern": "todo-tree"
         }
+      ],
+      "quickCommands": [
+        "校验点",
+        "输出校验点",
+        "自测清单",
+        "回归清单"
       ]
     },
     {
@@ -500,6 +530,10 @@
           "label": "回复测试文字",
           "pattern": "回复测试|一句话版"
         }
+      ],
+      "quickCommands": [
+        "回复测试",
+        "回测测试"
       ]
     },
     {
@@ -549,6 +583,11 @@
           "label": "git commit 记录",
           "pattern": "__commit__"
         }
+      ],
+      "quickCommands": [
+        "commit",
+        "提交",
+        "提交代码"
       ]
     }
   ],
