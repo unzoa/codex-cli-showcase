@@ -223,7 +223,7 @@ document.querySelector('#app').innerHTML = `
             <path d="M9.8 5.8L12 8l-2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
-        <button class="sidebar-icon-btn" id="btn-rename-thread" type="button" title="编辑对话标题" aria-label="编辑对话标题" hidden>
+        <button class="sidebar-icon-btn" id="btn-rename-thread" type="button" title="编辑对话标题（Enter 保存 · Esc 取消）" aria-label="编辑对话标题" aria-keyshortcuts="Enter Escape" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M10.8 2.6l2.6 2.6-7.7 7.7-3.3.7.7-3.3 7.7-7.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
             <path d="M9.5 3.9l2.6 2.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
@@ -243,7 +243,7 @@ document.querySelector('#app').innerHTML = `
       </div>
       <div class="workflow-panel" id="workflow-panel" hidden></div>
       <div class="conversation-wrap">
-        <div class="conversation" id="conversation"></div>
+        <div class="conversation" id="conversation" title="⌘/Ctrl + ↓ 将对话流滚动到底部并恢复自动跟随"></div>
         <nav class="turn-rail" id="turn-rail" aria-label="对话轮次导航" hidden></nav>
         <div class="turn-rail-tip" id="turn-rail-tip" role="tooltip" hidden>
           <span class="turn-rail-tip-index" id="turn-rail-tip-index"></span>
@@ -268,13 +268,13 @@ document.querySelector('#app').innerHTML = `
                 <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </button>
-            <div class="branch-menu" id="branch-menu" hidden>
+            <div class="branch-menu" id="branch-menu" title="Esc 关闭分支菜单" hidden>
               <input class="branch-search" id="branch-search" type="text" placeholder="搜索分支…"
                 aria-label="搜索分支" autocomplete="off" spellcheck="false">
               <div class="branch-menu-list" id="branch-menu-list" role="listbox" aria-label="切换分支"></div>
             </div>
           </div>
-          <button class="titlebar-action composer-changes" id="btn-toggle-changes" type="button" title="文件变更" aria-label="文件变更" aria-pressed="false">
+          <button class="titlebar-action composer-changes" id="btn-toggle-changes" type="button" title="文件变更（⌘/Ctrl + L 打开/收起）" aria-label="文件变更" aria-pressed="false" aria-keyshortcuts="Meta+L Control+L">
             <span class="changes-counts" id="composer-changes-counts">
               <span class="changes-metric"><span id="changes-pull-count">0</span>↓</span>
               <span class="changes-metric"><span id="changes-push-count">0</span>↑</span>
@@ -287,8 +287,8 @@ document.querySelector('#app').innerHTML = `
           <div class="composer-attachments" id="composer-attachments" hidden></div>
           <div class="composer-row">
             <span class="prompt-mark">›</span>
-            <textarea id="input" rows="1" placeholder="给 Codex 下达任务，Shift+Enter 发送，Enter 换行（支持粘贴图片）"></textarea>
-            <button class="composer-action" id="composer-action" type="button" title="发送" aria-label="发送">
+            <textarea id="input" rows="1" placeholder="给 Codex 下达任务，Shift+Enter 发送，Enter 换行（支持粘贴图片）" title="Shift + Enter 发送消息 · Enter 换行" aria-keyshortcuts="Shift+Enter"></textarea>
+            <button class="composer-action" id="composer-action" type="button" title="发送（Shift + Enter）" aria-label="发送" aria-keyshortcuts="Shift+Enter">
               <svg class="icon-send" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
@@ -351,12 +351,12 @@ document.querySelector('#app').innerHTML = `
 
     <aside class="changes-sidebar" id="changes-sidebar" aria-label="本次文件变更">
       <div class="sidebar-resizer" id="changes-resizer" role="separator" aria-orientation="vertical"
-        aria-label="拖拽调整文件变更栏宽度" tabindex="0"></div>
+        aria-label="拖拽调整文件变更栏宽度" title="拖拽调整宽度；聚焦后按 ← / → 每次调整 16px" aria-keyshortcuts="ArrowLeft ArrowRight" tabindex="0"></div>
       <div class="sidebar-head">
         <span class="brand">文件变更</span>
         <div class="sidebar-head-actions">
           <span class="changes-count" id="changes-count">0</span>
-          <button class="sidebar-icon-btn" id="btn-collapse-changes" type="button" title="收起文件变更栏" aria-label="收起文件变更栏">
+          <button class="sidebar-icon-btn" id="btn-collapse-changes" type="button" title="收起文件变更栏（⌘/Ctrl + L）" aria-label="收起文件变更栏" aria-keyshortcuts="Meta+L Control+L">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
               <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -381,12 +381,12 @@ document.querySelector('#app').innerHTML = `
         <span class="favorites-count" id="favorites-count">0</span>
       </div>
       <div class="favorite-list" id="favorite-list"></div>
-      <div class="recent-list" id="recent-list"></div>
+      <div class="recent-list" id="recent-list" title="↑ / ↓ 切换最近记录中的会话"></div>
     </aside>
   </div>
 
   <div id="modal-root"></div>
-  <div class="context-menu" id="context-menu" hidden>
+  <div class="context-menu" id="context-menu" title="Esc 关闭菜单" hidden>
     <button class="context-menu-item" type="button" data-context-action="rename-thread" hidden>重命名</button>
     <button class="context-menu-item danger" type="button" data-context-action="delete-thread" hidden>删除</button>
     <button class="context-menu-item danger" type="button" data-context-action="remove-project" hidden>移除</button>
@@ -1381,6 +1381,7 @@ const WORKFLOW_ICONS = {
 }
 
 // 渲染步骤条：icon 前导（已走过绿色、active 蓝色、未到灰色）；active 用 2px 圆角边框标出，不加背景
+// active 步骤的 hover 提示同步展示 Cmd/Ctrl + S 快捷键，方便直接从步骤条发现面板折叠操作
 function renderWorkflowStepper() {
   if (!workflowTrackEl) return
   const activeOrder = workflowStageById.get(workflowActiveId)?.order ?? 0
@@ -1397,9 +1398,16 @@ function renderWorkflowStepper() {
       const done = stage.order < activeOrder
       const active = stage.id === workflowActiveId
       const open = stage.id === workflowExpandedId
-      const tip = active && workflowActiveHit ? `${stage.title}（自动识别：${workflowActiveHit}）` : stage.title
+      // 只有 active 步骤受 Cmd/Ctrl + S 控制，因此仅在该步骤的 tooltip 中追加快捷键说明
+      const shortcutTip = active ? `⌘/Ctrl + S ${open ? '收起' : '展开'}详情` : ''
+      const tip = [
+        active && workflowActiveHit ? `${stage.title}（自动识别：${workflowActiveHit}）` : stage.title,
+        shortcutTip,
+      ]
+        .filter(Boolean)
+        .join(' · ')
       return `<button class="workflow-step${done ? ' done' : active ? ' active' : ''}${open ? ' open' : ''}" type="button" role="tab"
-        aria-selected="${active}" data-workflow-stage="${escapeHtml(stage.id)}" title="${escapeHtml(tip)}">
+        aria-selected="${active}" data-workflow-stage="${escapeHtml(stage.id)}" title="${escapeHtml(tip)}"${active ? ' aria-keyshortcuts="Meta+S Control+S"' : ''}>
         <span class="workflow-step-icon" aria-hidden="true">${WORKFLOW_ICONS[stage.id] || ''}</span>
         <span class="workflow-step-label">${escapeHtml(stage.short || stage.title)}</span>
       </button>`
@@ -2740,7 +2748,8 @@ function renderComposerGit() {
   if (changesPullCount.textContent !== pullText) changesPullCount.textContent = pullText
   const pushText = String(uncommitted)
   if (changesPushCount.textContent !== pushText) changesPushCount.textContent = pushText
-  const title = `文件变更 · 待拉取 ${behind} 个提交 · 待提交 ${uncommitted} 个文件`
+  // 文件变更入口的 tooltip 同时提醒打开/收起快捷键，且保留当前 git 统计
+  const title = `文件变更 · 待拉取 ${behind} 个提交 · 待提交 ${uncommitted} 个文件 · ⌘/Ctrl + L 打开/收起`
   if (btnToggleChanges.title !== title) btnToggleChanges.title = title
   const ariaLabel = `文件变更，待拉取 ${behind} 个提交，待提交 ${uncommitted} 个文件`
   if (btnToggleChanges.getAttribute('aria-label') !== ariaLabel) {
@@ -3671,11 +3680,20 @@ function markActiveTurnStreaming() {
 }
 
 // 输入框右侧图标按钮：ready 显示向上箭头（发送），working 显示圆圈内闪烁圆点（停止）
+// tooltip 同步展示当前动作对应的快捷键，避免用户只看到图标却不知道可用按键
 function renderComposerAction(active) {
   if (btnAction.classList.contains('working') !== active) btnAction.classList.toggle('working', active)
+  // 运行中当前动作是停止，对应 Esc；空闲时是发送，对应 Shift + Enter
   const label = active ? '停止' : '发送'
-  if (btnAction.title !== label) btnAction.title = label
+  const shortcut = active ? 'Esc' : 'Shift + Enter'
+  const title = `${label}（${shortcut}）`
+  if (btnAction.title !== title) btnAction.title = title
   if (btnAction.getAttribute('aria-label') !== label) btnAction.setAttribute('aria-label', label)
+  // 无障碍属性与 tooltip 使用同一套当前快捷键，状态切换时保持同步
+  const ariaShortcut = active ? 'Escape' : 'Shift+Enter'
+  if (btnAction.getAttribute('aria-keyshortcuts') !== ariaShortcut) {
+    btnAction.setAttribute('aria-keyshortcuts', ariaShortcut)
+  }
 }
 
 // 将 token 数量压缩成 K/M/B/T 文本，避免底部长数字挤压状态栏
@@ -4759,7 +4777,7 @@ function renderFavoriteList() {
           return `
         <div class="thread-item favorite-item${active}" data-favorite-thread="${escapeHtml(fav.id)}">
           <div class="thread-top">
-            <span class="favorite-drag-handle" title="拖拽调整顺序" aria-hidden="true">
+            <span class="favorite-drag-handle" title="拖拽调整顺序 · Esc 取消" aria-hidden="true">
               ${FAVORITE_DRAG_ICON}
             </span>
             <div class="thread-preview">${escapeHtml(preview)}</div>
@@ -4821,7 +4839,7 @@ function renderRecentList() {
         <div class="project-group recent-group${recentCollapsed ? ' collapsed' : ''}">
           <div class="project-header">
             <button class="project-toggle" type="button" data-recent-toggle
-              aria-expanded="${!recentCollapsed}" title="按更新时间倒序展示最近 ${MAX_RECENT_THREADS} 条历史记录">
+              aria-expanded="${!recentCollapsed}" title="按更新时间倒序展示最近 ${MAX_RECENT_THREADS} 条历史记录 · ↑ / ↓ 切换会话">
               <svg class="project-arrow" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
@@ -4887,7 +4905,7 @@ function renderThreadList() {
         <div class="project-group${collapsed ? ' collapsed' : ''}${projectActive ? ' active' : ''}" data-project="${escapeHtml(group.key)}">
           <div class="project-header">
             <button class="project-toggle" type="button" data-project-toggle="${escapeHtml(group.key)}"
-              aria-expanded="${!collapsed}" title="${escapeHtml(group.cwd || '未指定项目')} · 双击项目名重命名">
+              aria-expanded="${!collapsed}" title="${escapeHtml(group.cwd || '未指定项目')} · 双击项目名重命名 · Enter 保存 · Esc 取消">
               <svg class="project-arrow" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
@@ -5028,7 +5046,8 @@ function setChatTitle(thread) {
   const nextTitle = thread?.name || thread?.preview || '新对话'
   if (titleEl.textContent !== nextTitle) titleEl.textContent = nextTitle
   if (state.threadId) {
-    if (titleEl.title !== '双击编辑标题') titleEl.title = '双击编辑标题'
+    const titleHint = '双击编辑标题 · Enter 保存 · Esc 取消'
+    if (titleEl.title !== titleHint) titleEl.title = titleHint
   } else if (titleEl.hasAttribute('title')) {
     titleEl.removeAttribute('title')
   }

@@ -127,6 +127,8 @@ npm run dev
 ## 快捷键
 
 > macOS 使用 `⌘`，Windows / Linux 使用 `Ctrl`。
+>
+> 将鼠标悬停在对应按钮或区域上，可查看该处的快捷键 tooltip 提示。
 
 ### 输入与对话
 
