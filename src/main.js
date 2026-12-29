@@ -4714,16 +4714,36 @@ function renderFavoriteList() {
   renderRecentList()
 }
 
+// 最近记录按更新时间倒序截取前 N 条，过滤已移除项目；渲染与上下切换共用同一顺序
+function getRecentThreads() {
+  return state.threads
+    .filter((thread) => !state.hiddenProjects.has(thread.cwd || ''))
+    .slice()
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+    .slice(0, MAX_RECENT_THREADS)
+}
+
+// 按最近记录展示顺序把 active 切到上一条/下一条；当前会话不在列表里时落到第一条
+function stepRecentThread(direction) {
+  const recentThreads = getRecentThreads()
+  if (!recentThreads.length) return
+  const currentIndex = recentThreads.findIndex((thread) => thread.id === state.threadId)
+  if (currentIndex === -1) {
+    openThread(recentThreads[0].id).then(() => revealThreadInSidebar(recentThreads[0].id))
+    return
+  }
+  const nextIndex = currentIndex + (direction === 'prev' ? -1 : 1)
+  const nextThread = recentThreads[nextIndex]
+  if (!nextThread || nextThread.id === state.threadId) return
+  openThread(nextThread.id).then(() => revealThreadInSidebar(nextThread.id))
+}
+
 // 右侧「最近记录」：跨项目按更新时间倒序取最近 10 条，不受项目折叠状态影响
 function renderRecentList() {
   // 行内编辑标题或拖拽排序期间暂停重绘，避免替换节点打断交互
   if (titleEditing || favoriteDrag) return
   // 从侧边栏移除的项目同样不出现，避免与右键「移除项目」的意图冲突
-  const recentThreads = state.threads
-    .filter((thread) => !state.hiddenProjects.has(thread.cwd || ''))
-    .slice()
-    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
-    .slice(0, MAX_RECENT_THREADS)
+  const recentThreads = getRecentThreads()
   const recentCollapsed = state.recentCollapsed
   const html = recentThreads.length
     ? `
@@ -5873,6 +5893,20 @@ document.addEventListener('keydown', (e) => {
   if (e.isComposing || e.repeat) return
   autoFollow.on = true
   maybeScroll(true)
+})
+
+// 全局快捷键：↑/↓ 在右侧「最近记录」里上下切换 active 会话；
+// 输入控件、弹窗与临时菜单打开时保留原生行为
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing || e.repeat) return
+  const target = e.target
+  if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]'))) return
+  if (modalRoot.childElementCount || branchMenuOpen || !contextMenu.hidden || favoriteDrag?.started || titleEditing) return
+  if (state.sidebarCollapsed.right || state.recentCollapsed) return
+  if (!getRecentThreads().length) return
+  e.preventDefault()
+  stepRecentThread(e.key === 'ArrowUp' ? 'prev' : 'next')
 })
 
 applyChangesWidth(state.changesWidth)
