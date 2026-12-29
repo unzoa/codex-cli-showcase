@@ -2743,12 +2743,8 @@
 
 /* ============ 工作流展开面板（步骤条下方三栏） ============ */
 .workflow-panel {
-  /* 绝对定位浮在对话流上方：展开/收起不参与 flex 布局，不会挤动对话流 */
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 6;
+  /* 正常文档流排在步骤条与对话流之间：展开时占据高度把对话流顶下去，不覆盖消息 */
+  flex: none;
   display: grid;
   grid-template-columns: minmax(200px, 1fr) minmax(240px, 1.15fr) minmax(210px, 1fr);
   gap: 18px;

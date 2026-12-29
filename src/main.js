@@ -241,8 +241,8 @@ document.querySelector('#app').innerHTML = `
       <div class="workflow-stepper" id="workflow-stepper" aria-label="工作流步骤条">
         <div class="workflow-track" id="workflow-track" role="tablist" aria-label="需求到提交的 9 个阶段"></div>
       </div>
+      <div class="workflow-panel" id="workflow-panel" hidden></div>
       <div class="conversation-wrap">
-        <div class="workflow-panel" id="workflow-panel" hidden></div>
         <div class="conversation" id="conversation"></div>
         <nav class="turn-rail" id="turn-rail" aria-label="对话轮次导航" hidden></nav>
         <div class="turn-rail-tip" id="turn-rail-tip" role="tooltip" hidden>
@@ -1431,8 +1431,16 @@ function renderWorkflowPanel() {
   `
 }
 
+// 执行过程中 active 阶段变化时，若展开面板正开着，让面板内容跟随切到新的 active 阶段
+function followWorkflowActiveOnChange(prevActiveId) {
+  if (workflowExpandedId && workflowActiveId && workflowActiveId !== prevActiveId) {
+    workflowExpandedId = workflowActiveId
+  }
+}
+
 // 重新识别当前会话的 active 阶段并刷新步骤条与面板
 function refreshWorkflowFromConversation() {
+  const prevActiveId = workflowActiveId
   // 只拿最新一轮对话来判定（最后一条用户消息之后的条目），更早的轮次不再干扰当前步骤
   let detected = detectWorkflowFromEntries(latestTurnEntries())
   if (!detected && !workflowActiveId) {
@@ -1449,6 +1457,7 @@ function refreshWorkflowFromConversation() {
     workflowActiveId = null
     workflowActiveHit = ''
   }
+  followWorkflowActiveOnChange(prevActiveId)
   // 写回当前会话自己的状态：每个会话的对话流各记各的，切走再切回不会串
   if (state.threadId) {
     state.workflowByThread.set(state.threadId, { activeId: workflowActiveId, activeHit: workflowActiveHit })
@@ -1691,8 +1700,10 @@ function handleWorkflowJudgeNotify(method, params) {
   const { stage, confidence, reason } = parsed
   // 置信度不足、判定为 none 或非法阶段时保持关键词结果
   if (stage === 'none' || confidence < WORKFLOW_JUDGE_MIN_CONFIDENCE || !workflowStageById.has(stage)) return
+  const prevActiveId = workflowActiveId
   workflowActiveId = stage
   workflowActiveHit = `AI：${(reason || stage).slice(0, 48)}`
+  followWorkflowActiveOnChange(prevActiveId)
   if (state.threadId) {
     state.workflowByThread.set(state.threadId, { activeId: workflowActiveId, activeHit: workflowActiveHit })
   }
