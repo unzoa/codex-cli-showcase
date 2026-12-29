@@ -3,6 +3,9 @@
   height: 100vh;
   display: flex;
   background: var(--bg-window);
+  /* 作为文件变更抽屉的定位容器，并裁掉抽屉收起时滑出视口右侧的部分，避免出现横向滚动条 */
+  position: relative;
+  overflow: hidden;
 }
 
 /* ============ 会话流 ============ */
@@ -1478,9 +1481,8 @@
 .thread-state.working { color: var(--yellow); }
 
 /* ============ 右侧文件变更栏 + 收藏栏 ============ */
-/* 侧边栏收起后整体隐藏，由标题栏的对应 icon 恢复 */
+/* 侧边栏收起后整体隐藏，由标题栏的对应 icon 恢复；文件变更栏改为抽屉，不走 display:none，保留滑出动画 */
 .app.left-collapsed .sidebar,
-.app.changes-collapsed .changes-sidebar,
 .app.right-collapsed .favorites-sidebar { display: none; }
 
 .changes-sidebar,
@@ -1502,10 +1504,34 @@
   gap: 6px;
 }
 
-/* 文件变更栏单独滚动列表、保留固定表头，并作为左侧拖拽手柄的定位容器 */
+/* 文件变更栏：从右向左滑出的抽屉，脱离 flex 布局浮在对话区上方，展开时不挤压对话窗口 */
 .changes-sidebar {
-  position: relative;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
   overflow: hidden;
+  box-shadow: var(--shadow-menu);
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform 0.22s ease, visibility 0.22s;
+}
+
+/* 收藏栏展开时抽屉贴着收藏栏左缘滑出，不遮挡收藏栏 */
+.app:not(.right-collapsed) .changes-sidebar { right: 240px; }
+
+/* 收起态：向右平移自身宽度隐藏，同时禁用交互与焦点，等待下一次点击滑入 */
+.app.changes-collapsed .changes-sidebar {
+  transform: translateX(100%);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 收藏栏盖在抽屉上方，让抽屉收起态藏在收藏栏后面，展开时从收藏栏左缘滑出 */
+.favorites-sidebar {
+  position: relative;
+  z-index: 31;
 }
 
 .changes-count,
