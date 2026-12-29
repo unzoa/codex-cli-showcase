@@ -4,15 +4,88 @@
  * 2. 提供 request/respond 通道，并把服务端通知与审批请求转发给订阅方
  * 3. 监听 ~/.codex 下 auth.json / config.toml 变化，profile 切换后自动重启子进程
  */
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, realpathSync, watch } from 'node:fs'
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  watch,
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import { ProviderUsageProxy, readActiveProviderBaseUrl } from './provider-proxy.js'
 
 // codex 配置目录：优先 CODEX_HOME，否则 ~/.codex
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex')
+
+const execFileAsync = promisify(execFile)
+
+// profile 列表与 cx -s 保持一致：取 ~/.codex/auth/*.json 的文件名（去后缀），按版本号顺序排序
+export function listProfiles() {
+  const dir = join(codexHome(), 'auth')
+  let names = []
+  try {
+    names = readdirSync(dir)
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => name.slice(0, -'.json'.length))
+  } catch {
+    // auth 目录不存在时返回空列表
+  }
+  return names.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+}
+
+// 当前 profile：auth.json 软链指向 ~/.codex/auth/<name>.json 时取 <name>，否则返回 null
+export function currentProfile() {
+  try {
+    const authDir = realpathSync(join(codexHome(), 'auth'))
+    const target = realpathSync(join(codexHome(), 'auth.json'))
+    if (dirname(target) !== authDir) return null
+    return basename(target).replace(/\.json$/, '')
+  } catch {
+    return null
+  }
+}
+
+// 等价于终端执行 `cx -s <name>`：把 auth.json 软链切到目标账号，并同步顶层 config.toml
+export async function switchProfile(name) {
+  if (typeof name !== 'string' || !/^[A-Za-z0-9._-]+$/.test(name)) {
+    throw new Error('无效的 profile 名称')
+  }
+  const authDir = join(codexHome(), 'auth')
+  const authPath = join(authDir, `${name}.json`)
+  let target
+  try {
+    target = realpathSync(authPath)
+  } catch {
+    throw new Error(`profile 不存在：${name}`)
+  }
+  // 防止名称校验之外仍通过软链逃出 auth 目录
+  if (dirname(target) !== realpathSync(authDir)) {
+    throw new Error(`无效的 profile：${name}`)
+  }
+
+  // 与 cx 函数一致：用 cx-sync.py 把 profile 的 model / provider / 推理强度写回顶层配置
+  // 先同步配置再切软链：避免文件监听在 auth.json 已变、config.toml 还没写完时提前重启 app-server
+  const syncScript = join(codexHome(), 'cx-sync.py')
+  if (existsSync(syncScript)) {
+    // cx-sync.py 用 Path.home() 定位 ~/.codex；CODEX_HOME 指向自定义的 .codex 目录时同步修正 HOME
+    const env = { ...process.env }
+    if (basename(codexHome()) === '.codex') env.HOME = dirname(codexHome())
+    await execFileAsync('python3', [syncScript, name], { env })
+  }
+
+  // 先建临时软链再 rename 覆盖，避免先删后建出现 auth.json 短暂缺失
+  const authJson = join(codexHome(), 'auth.json')
+  const tempLink = join(codexHome(), `.auth.json.${process.pid}.${Date.now()}`)
+  symlinkSync(target, tempLink)
+  renameSync(tempLink, authJson)
+  return { profiles: listProfiles(), current: currentProfile() }
+}
 
 // 当前 profile 指纹：只看 auth.json（软链指向 + 文件内容）
 // 不能把 config.toml 算进来：codex 会往里写项目信任等无关配置，文件一变指纹就变，

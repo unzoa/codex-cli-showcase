@@ -4,7 +4,13 @@
  */
 import { randomBytes } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
-import { CodexBridge, codexProfileHash } from './codex-bridge.js'
+import {
+  CodexBridge,
+  codexProfileHash,
+  currentProfile,
+  listProfiles,
+  switchProfile,
+} from './codex-bridge.js'
 import { readProfileFavorites, writeProfileFavorites } from './favorites-store.js'
 import { openInVsCode } from './open-in-editor.js'
 import {
@@ -189,6 +195,30 @@ export function codexAppServer() {
             const profile = typeof message.profile === 'string' ? message.profile : ''
             const favorites = writeProfileFavorites(profile, message.favorites)
             broadcast({ t: 'favorites', profile, favorites })
+          }
+
+          // 底部 profile 下拉：列出 ~/.codex/auth 下的账号
+          if (message.t === 'profile-list') {
+            send({
+              t: 'res',
+              id: message.id,
+              result: { profiles: listProfiles(), current: currentProfile() },
+            })
+          }
+
+          // 等价于 cx -s：切换软链 + 同步顶层配置，随后让桥接器重启 app-server 并广播新指纹
+          if (message.t === 'profile-switch') {
+            try {
+              const result = await switchProfile(message.name)
+              await codex.ensureFresh()
+              send({ t: 'res', id: message.id, result })
+            } catch (error) {
+              send({
+                t: 'res',
+                id: message.id,
+                error: { message: error?.message || '切换 profile 失败', code: null },
+              })
+            }
           }
 
           // 前端同步当前可见项目的 cwd 列表：退订已消失的项目，订阅新增项目并返回最新状态；

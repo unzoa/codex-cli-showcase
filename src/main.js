@@ -301,6 +301,12 @@ document.querySelector('#app').innerHTML = `
               <span class="work-state" id="work-state">ready</span>
             </span>
             <span class="select-field">
+              <select id="profile-select" class="status-select" title="Codex profile（cx -s）" aria-label="Codex profile"></select>
+              <svg class="select-icon" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span class="select-field">
               <select id="model-select" class="status-select" title="模型"></select>
               <svg class="select-icon" viewBox="0 0 12 12" aria-hidden="true">
                 <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -399,6 +405,7 @@ const input = document.querySelector('#input')
 const attachmentsEl = document.querySelector('#composer-attachments')
 const btnAction = document.querySelector('#composer-action')
 const workState = document.querySelector('#work-state')
+const profileSelect = document.querySelector('#profile-select')
 const modelSelect = document.querySelector('#model-select')
 const effortSelect = document.querySelector('#effort-select')
 const permissionSelect = document.querySelector('#permission-select')
@@ -743,6 +750,8 @@ const state = {
   booting: true,
   // 当前 codex profile 指纹（cx -s 切换后变化）
   profileHash,
+  // 当前 profile 名称（对应 ~/.codex/auth/<name>.json），底部下拉框回显用
+  profile: null,
   sidebarCollapsed: loadSidebarCollapsed(),
   threads: [],
   // 项目 cwd -> 当前 git 分支，由服务端监听 .git 推送
@@ -5310,6 +5319,7 @@ client.onProfileChange(async ({ hash } = {}) => {
   // profile 切换会重启 app-server，旧的自动恢复流程已失效
   cancelContextRecovery()
   setTurnActive(false)
+  await refreshProfiles()
   await refreshModels()
   if (state.threadId) {
     try {
@@ -5781,6 +5791,24 @@ modelSelect.addEventListener('change', () => {
   saveCurrentThreadPref()
 })
 
+// 选择 profile 后自动执行 cx -s 的等价切换，随后由 profile-changed 广播刷新模型与会话偏好
+profileSelect.addEventListener('change', async () => {
+  const name = profileSelect.value
+  if (!name || name === state.profile) return
+  const previous = state.profile
+  profileSelect.disabled = true
+  try {
+    const result = await client.switchProfile(name)
+    state.profile = result?.current || name
+    profileSelect.value = state.profile
+  } catch (error) {
+    profileSelect.value = previous || ''
+    appendError(`切换 profile 失败：${error?.message || error}`)
+  } finally {
+    profileSelect.disabled = false
+  }
+})
+
 effortSelect.addEventListener('change', () => {
   state.effort = effortSelect.value || null
   saveCurrentThreadPref()
@@ -5880,6 +5908,22 @@ conversation.addEventListener('click', async (e) => {
 })
 
 // ---------- 初始化 ----------
+// 读取本机 profile 列表并回显当前选中的账号
+async function refreshProfiles() {
+  try {
+    const res = await client.profileList()
+    const profiles = res?.profiles || []
+    state.profile = res?.current || null
+    profileSelect.innerHTML = profiles
+      .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+      .join('')
+    if (state.profile && profiles.includes(state.profile)) profileSelect.value = state.profile
+    profileSelect.disabled = !profiles.length
+  } catch {
+    // profile 列表获取失败时保留现有下拉，不阻塞页面启动
+  }
+}
+
 // 按当前 profile 刷新模型列表、默认模型与推理强度
 async function refreshModels() {
   try {
@@ -5916,7 +5960,7 @@ async function init() {
   client.loadFavorites(state.profileHash)
   renderFileChanges()
   // 模型与会话列表并行加载，缩短启动空白时间
-  const [, threads] = await Promise.all([refreshModels(), refreshThreads()])
+  const [, , threads] = await Promise.all([refreshProfiles(), refreshModels(), refreshThreads()])
   // 刷新页面时自动打开最近一次历史会话，而不是新建会话
   if (threads.length) {
     try {

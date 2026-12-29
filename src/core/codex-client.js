@@ -118,6 +118,24 @@ export class CodexClient {
     })
   }
 
+  // 读取本机 ~/.codex/skills/<name>/SKILL.md 正文（工作流阶段 AI 判定用它的规则做指令）；
+  // 读不到返回空字符串，调用方退回纯关键词判定
+  async skillContent(name) {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) return ''
+    const id = this.nextId++
+    return new Promise((resolve) => {
+      const finish = (value) => {
+        clearTimeout(timer)
+        if (this.pending.get(id)) this.pending.delete(id)
+        resolve(value)
+      }
+      const timer = setTimeout(() => finish(''), 2000)
+      this.pending.set(id, { resolve: (result) => finish(result?.content || ''), reject: () => finish('') })
+      this.ws.send(JSON.stringify({ t: 'skill-get', id, name }))
+    })
+  }
+
   onNotify(fn) {
     this.notifyHandlers.add(fn)
   }
@@ -183,5 +201,31 @@ export class CodexClient {
 
   onFavorites(fn) {
     this.favoriteHandlers.add(fn)
+  }
+
+  // 读取本机 profile 列表及当前选中项（对应终端 cx -s 的候选账号）
+  async profileList() {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error('与本地 Codex 服务的连接已断开，请刷新页面重试')
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ t: 'profile-list', id }))
+    })
+  }
+
+  // 切换 profile：服务端执行 cx -s 等价操作并重启 app-server
+  async switchProfile(name) {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error('与本地 Codex 服务的连接已断开，请刷新页面重试')
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ t: 'profile-switch', id, name }))
+    })
   }
 }
