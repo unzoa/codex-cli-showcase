@@ -253,6 +253,7 @@ document.querySelector('#app').innerHTML = `
 
       <div class="composer">
         <div class="composer-top">
+          <span class="composer-project" id="composer-project" hidden></span>
           <div class="branch-picker" id="branch-picker" hidden>
             <button class="branch-trigger" id="btn-branch" type="button" title="切换分支" aria-haspopup="listbox" aria-expanded="false">
               <svg class="branch-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -423,6 +424,7 @@ const btnCollapseRight = document.querySelector('#btn-collapse-right')
 const btnOpenRight = document.querySelector('#btn-open-right')
 const btnToggleChanges = document.querySelector('#btn-toggle-changes')
 const btnCollapseChanges = document.querySelector('#btn-collapse-changes')
+const composerProjectEl = document.querySelector('#composer-project')
 const branchPicker = document.querySelector('#branch-picker')
 const btnBranch = document.querySelector('#btn-branch')
 const branchNameEl = document.querySelector('#branch-name')
@@ -2344,8 +2346,23 @@ function currentProjectGit() {
   }
 }
 
-// 输入框顶部状态条：分支名、文件变更计数，以及 commit / push 快捷按钮状态
+// 输入框顶部状态条：项目名、分支名、文件变更计数，以及 commit / push 快捷按钮状态
 function renderComposerGit() {
+  // 当前项目名排在分支前面，支持用户自定义项目名；悬停时用 title 补全完整目录
+  const cwd = state.cwd || ''
+  const projectName = cwd ? projectDisplayName(cwd) : ''
+  const hasProject = Boolean(projectName)
+  if (composerProjectEl.hidden === hasProject) composerProjectEl.hidden = !hasProject
+  if (projectName) {
+    if (composerProjectEl.textContent !== projectName) composerProjectEl.textContent = projectName
+    const projectTitle = `项目目录：${cwd}`
+    if (composerProjectEl.title !== projectTitle) composerProjectEl.title = projectTitle
+    const projectAria = `当前项目：${projectName}`
+    if (composerProjectEl.getAttribute('aria-label') !== projectAria) {
+      composerProjectEl.setAttribute('aria-label', projectAria)
+    }
+  }
+
   const { branch, ahead, behind, uncommitted, isRepo, conflictCount, merging } =
     currentProjectGit()
   const hasBranch = Boolean(branch)
@@ -4131,6 +4148,7 @@ function setProjectName(cwd, name) {
   if (next === defaultProjectName(cwd)) state.projectNames.delete(cwd)
   else state.projectNames.set(cwd, next)
   persistProjectNames()
+  renderComposerGit()
   return true
 }
 
@@ -5283,6 +5301,7 @@ client.onProfileChange(async ({ hash } = {}) => {
   renderContextUsage()
   state.hiddenProjects = loadHiddenProjects(state.profileHash)
   state.projectNames = loadProjectNames(state.profileHash)
+  renderComposerGit()
   state.favoriteThreads = loadFavoriteThreads(state.profileHash)
   // 收藏与运行状态都随 profile 切换，必须让侧边栏渲染缓存失效
   invalidateSidebarRenderCaches()
