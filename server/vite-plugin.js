@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import { CodexBridge, codexProfileHash } from './codex-bridge.js'
 import { readProfileFavorites, writeProfileFavorites } from './favorites-store.js'
+import { openInVsCode } from './open-in-editor.js'
 import {
   GitBranchTracker,
   abortGitMerge,
@@ -112,6 +113,20 @@ export function codexAppServer() {
 
           if (message.t === 'answer') {
             codex.respond(message.id, message.result)
+          }
+
+          // 工作流「结果」里点击文件：用本机 VS Code 打开（code -g <file>），响应沿用 res 信封
+          if (message.t === 'open-file') {
+            try {
+              const result = await openInVsCode(message.params?.path)
+              send({ t: 'res', id: message.id, result })
+            } catch (error) {
+              send({
+                t: 'res',
+                id: message.id,
+                error: { message: error?.message || '打开 VS Code 失败' },
+              })
+            }
           }
 
           // 输入框顶部的 git 操作：分支列表 / 切换分支 / merge / 冲突解决 / push，

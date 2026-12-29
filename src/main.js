@@ -8,6 +8,7 @@ import './styles/markdown.css'
 import { renderMarkdown } from './core/markdown'
 import { CodexClient } from './core/codex-client'
 import { formatUsageLimitText, isUsageLimitError } from './core/usage-limit'
+import workflow from '../docs/workflow.json'
 
 // ---------- 基础工具 ----------
 const escapeHtml = (str) =>
@@ -237,7 +238,11 @@ document.querySelector('#app').innerHTML = `
           </svg>
         </button>
       </div>
+      <div class="workflow-stepper" id="workflow-stepper" aria-label="工作流步骤条">
+        <div class="workflow-track" id="workflow-track" role="tablist" aria-label="需求到提交的 9 个阶段"></div>
+      </div>
       <div class="conversation-wrap">
+        <div class="workflow-panel" id="workflow-panel" hidden></div>
         <div class="conversation" id="conversation"></div>
         <nav class="turn-rail" id="turn-rail" aria-label="对话轮次导航" hidden></nav>
         <div class="turn-rail-tip" id="turn-rail-tip" role="tooltip" hidden>
@@ -789,6 +794,8 @@ const state = {
   threadPrefs: loadThreadPrefs(profileHash),
   // 按 threadId 缓存会话数据：切走后后台流式事件继续写入，切回时据此重建对话流
   threadSessions: new Map(),
+  // 按 threadId 保存各自的工作流步骤状态（{ activeId, activeHit }）：步骤条只跟着当前 active 会话的对话流走
+  workflowByThread: new Map(),
   // 最近一次发送内容（输入、模型参数），上下文超限后用于自动重试
   lastTurnRequest: null,
 }
@@ -1031,6 +1038,482 @@ function renderWelcome() {
   `
   refreshTurnRail()
 }
+
+// ---------- 工作流步骤条 ----------
+// 数据来自 docs/workflow.json：9 个阶段 + 识别关键词(signals) + 结果规则(results)。
+// 步骤条贴在标题栏下方常驻；active 阶段由当前会话条目自动识别；点步骤展开动作与结果面板。
+const workflowTrackEl = document.querySelector('#workflow-track')
+const workflowPanelEl = document.querySelector('#workflow-panel')
+const workflowStages = [...(workflow.stages || [])].sort((a, b) => a.order - b.order)
+const workflowStageById = new Map(workflowStages.map((stage) => [stage.id, stage]))
+
+// 正则转义：识别关键词是普通字符串，避免其中的 / . * 被当成正则元字符
+const escapeWorkflowRegExp = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// 同一条消息命中多个阶段关键词时的取舍优先级：越具体的阶段越优先，通用的「编码实现」垫底兜底
+const WORKFLOW_SIGNAL_RANK = {
+  commit: 9,
+  reply: 8,
+  verify: 7,
+  record: 6,
+  specialty: 5,
+  alignment: 4,
+  baseline: 3,
+  intake: 2,
+  implement: 1,
+}
+
+// 每条识别规则编译成大小写不敏感的正则，并按 rank 降序排列（命中即停，取最具体的那条）
+const workflowSignalRules = [...workflowStages]
+  .map((stage) => ({
+    id: stage.id,
+    patterns: (stage.signals || []).map((keyword) => new RegExp(escapeWorkflowRegExp(keyword), 'i')),
+  }))
+  .sort((a, b) => (WORKFLOW_SIGNAL_RANK[b.id] ?? 0) - (WORKFLOW_SIGNAL_RANK[a.id] ?? 0))
+
+// 每个阶段的结果规则：__fileChange__ / __commit__ 为特殊标记，其余是匹配产物路径或对话文本的正则
+const workflowResultRules = new Map(
+  workflowStages.map((stage) => [
+    stage.id,
+    (stage.results || []).map((result) => ({
+      label: result.label,
+      pattern: result.pattern,
+      re: result.pattern?.startsWith('__') ? null : new RegExp(result.pattern, 'i'),
+    })),
+  ]),
+)
+
+let workflowActiveId = null
+let workflowActiveHit = ''
+let workflowExpandedId = null
+let workflowSig = ''
+let workflowPanelSig = ''
+let workflowTimer = 0
+
+/**
+ * 把单条会话条目压成可检索文本：只看用户输入、助手正文、命令、MCP 名称和文件变更路径。
+ * 输出、diff、审批之类的噪声文本不参与识别，避免误判阶段。
+ */
+function workflowItemText(entry) {
+  const item = entry?.item
+  if (!item) return ''
+  const parts = []
+  const push = (value) => {
+    if (typeof value === 'string' && value) parts.push(value)
+  }
+  switch (item.type) {
+    case 'userMessage':
+      for (const part of item.content || []) if (part?.type === 'text') push(part.text)
+      break
+    case 'agentMessage':
+    case 'plan':
+      push(entry.text ?? item.text ?? '')
+      break
+    case 'commandExecution':
+      push(item.command)
+      break
+    case 'mcpToolCall':
+      push(item.server)
+      push(item.tool)
+      break
+    case 'fileChange':
+      for (const change of item.changes || []) push(change?.path)
+      break
+  }
+  return parts.join('\n')
+}
+
+/**
+ * 对一组会话条目按时间顺序匹配识别关键词：最后一条命中的阶段即当前 active 阶段。
+ * 返回 { id, hit }，hit 为命中的关键词原文，用于面板上的「自动识别依据」。
+ */
+function detectWorkflowFromEntries(entries) {
+  let detected = null
+  for (const entry of entries) {
+    const item = entry?.item
+    if (!item) continue
+    // 助手正文是总结/复述，经常把前面阶段的词（接口对齐、待后端确认…）再提一遍，噪声太大不参与识别；
+    // 只认用户消息、命令、工具调用和文件变更这几类「强信号」。
+    if (item.type === 'agentMessage' || item.type === 'plan') continue
+    const haystack = workflowItemText(entry)
+    let matched = null
+    if (haystack) {
+      for (const rule of workflowSignalRules) {
+        // commit 只认用户输入和命令行，避免助手正文里提到 commit 就误判为提交阶段
+        if (rule.id === 'commit' && item.type !== 'userMessage' && item.type !== 'commandExecution') continue
+        const hit = rule.patterns.find((re) => re.test(haystack))
+        if (hit) {
+          matched = { id: rule.id, hit: haystack.match(hit)?.[0] || '' }
+          break
+        }
+      }
+    }
+    // 任意文件变更都算进入编码实现阶段（没有命中任何关键词时的兜底）
+    if (!matched && item.type === 'fileChange') matched = { id: 'implement', hit: '文件变更' }
+    if (matched) detected = matched
+  }
+  return detected
+}
+
+// 最新一轮对话：最后一条用户消息及其之后的所有条目（含本轮的工具调用、文件变更、助手回复）
+function latestTurnEntries() {
+  const entries = [...state.items.values()]
+  for (let i = entries.length - 1; i >= 0; i--) {
+    if (entries[i]?.item?.type === 'userMessage') return entries.slice(i)
+  }
+  return entries
+}
+
+// 汇总当前会话证据：纯文本、被改动的文件路径、是否有文件变更、是否执行过 git commit
+function collectWorkflowEvidence() {
+  const texts = []
+  const files = []
+  let hasFileChange = false
+  let hasCommit = false
+  for (const entry of state.items.values()) {
+    const item = entry?.item
+    if (!item) continue
+    const text = workflowItemText(entry)
+    if (text) texts.push(text)
+    if (item.type === 'commandExecution' && /git\s+commit\b/i.test(item.command || '')) hasCommit = true
+    if (item.type === 'fileChange') {
+      hasFileChange = true
+      for (const change of item.changes || []) if (change?.path) files.push(change.path)
+    }
+  }
+  return { text: texts.join('\n'), files, hasFileChange, hasCommit }
+}
+
+// 阶段的结果列表：把 workflow.json 的结果规则落到当前会话的实际产物上——
+// 能定位到本次会话改动文件的，直接列出真实文件路径（点击用 VS Code 打开）；
+// 匹配不到文件时才回退成规则里写的预期产物名（只读展示，不能点）
+function workflowPanelResults(stage, evidence) {
+  const rows = []
+  const files = [...new Set(evidence.files)]
+  for (const rule of workflowResultRules.get(stage.id) || []) {
+    if (rule.pattern === '__fileChange__') {
+      // 「代码改动」只给一行汇总，详情交给右侧「本次文件变更」栏，避免两处重复列同一批文件
+      if (files.length) rows.push({ label: `代码改动 · ${files.length} 个文件`, path: '', found: true, action: 'changes' })
+      else rows.push({ label: rule.label, path: '', found: false })
+      continue
+    }
+    if (rule.pattern === '__commit__') {
+      rows.push({ label: rule.label, path: '', found: evidence.hasCommit })
+      continue
+    }
+    const matched = files.filter((file) => rule.re.test(file))
+    if (matched.length) {
+      for (const file of matched) rows.push({ label: file, path: file, found: true })
+      continue
+    }
+    // 没有对应改动文件时，文本里提到过也只算「已出现」，不能点击
+    rows.push({ label: rule.label, path: '', found: rule.re.test(evidence.text) })
+  }
+  return rows
+}
+
+// 动作是否完成：已经走过的阶段整段算完成；当前阶段按动作关键词是否在对话里出现过粗略判断
+function workflowActionDone(stage, action, activeOrder, evidence) {
+  if (stage.order < activeOrder) return true
+  if (stage.order > activeOrder) return false
+  const tokens = action.match(/[\u4e00-\u9fa5]{2,}|[a-zA-Z][a-zA-Z0-9_./-]{2,}/g) || []
+  return tokens.some((token) => evidence.text.includes(token))
+}
+
+// 把一段文字填入现有输入框并触发自动高度调整，用户接着按 Shift+Enter 发送
+function fillWorkflowPrompt(text) {
+  if (!text) return
+  input.value = text
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.focus()
+}
+
+// 展开右侧「本次文件变更」栏（结果里的「代码改动」汇总行、以及 VS Code 打开失败时的回退都用它）
+function openWorkflowChanges() {
+  if (!state.sidebarCollapsed.changes) return
+  state.sidebarCollapsed.changes = false
+  persistSidebarCollapsed()
+  applySidebarCollapsed()
+  scheduleGitRefresh(0)
+}
+
+// 点击结果文件：展开右侧「文件变更」栏并定位到对应文件的 diff 行
+function revealWorkflowFile(path) {
+  if (!path) return
+  openWorkflowChanges()
+  state.expandedChanges.add(path)
+  renderFileChanges()
+  const row = changesList.querySelector(`[data-change-path="${CSS.escape(path)}"]`)
+  if (row) row.scrollIntoView({ block: 'nearest' })
+}
+
+// 用本机 VS Code 打开会话里的文件；打不开（没装 code 命令等）时退回展开右侧「文件变更」栏定位该文件
+async function openWorkflowFileInVsCode(path) {
+  if (!path) return
+  try {
+    await client.openInEditor(toAbsolutePath(path))
+  } catch (error) {
+    console.warn('[codex] VS Code 打开失败，退回文件变更栏：', error)
+    revealWorkflowFile(path)
+  }
+}
+
+// 步骤条每段 label 前的 SVG icon：统一 currentColor 描边，颜色跟着步骤状态走
+const WORKFLOW_ICON_ATTRS = 'fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"'
+const WORKFLOW_ICONS = {
+  intake: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M4 2.5h5.3l3.2 3.2v7.8H4z"/><path d="M9.3 2.5v3.2h3.2"/></svg>`,
+  baseline: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M8 2.5 13 5 8 7.5 3 5z"/><path d="M3.5 8 8 10.3 12.5 8"/><path d="M3.5 10.8 8 13.1l4.5-2.3"/></svg>`,
+  alignment: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M6.5 9.5 9.5 6.5"/><path d="M7.2 5.3 8.6 3.9a2.4 2.4 0 0 1 3.4 3.4l-1.4 1.4"/><path d="M8.8 10.7l-1.4 1.4a2.4 2.4 0 0 1-3.4-3.4l1.4-1.4"/></svg>`,
+  implement: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M5.5 4.5 2 8l3.5 3.5"/><path d="M10.5 4.5 14 8l-3.5 3.5"/><path d="M9 3.5 7 12.5"/></svg>`,
+  specialty: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M8 2.2l1.7 3.6 3.9.5-2.9 2.7.7 3.9L8 11l-3.4 1.9.7-3.9L2.4 6.3l3.9-.5z"/></svg>`,
+  record: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><rect x="5" y="5.5" width="6" height="8" rx="3"/><path d="M8 2.5v3M3 6.5l1.9 1.5M13 6.5l-1.9 1.5M3.2 12.4l2.1-1.5M12.8 12.4l-2.1-1.5"/></svg>`,
+  verify: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><rect x="2.5" y="2.5" width="11" height="11" rx="1.6"/><path d="M5 8.2l2 2 4-4.2"/></svg>`,
+  reply: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M2.5 3.5h11V11h-6L4.5 13.5V11h-2z"/><path d="M5 6.2h6M5 8.4h4"/></svg>`,
+  commit: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><circle cx="8" cy="8" r="2.4"/><path d="M2 8h3.6M10.4 8H14"/></svg>`,
+}
+
+// 渲染步骤条：icon 前导（已走过绿色、active 蓝色、未到灰色）；active 用 2px 圆角边框标出，不加背景
+function renderWorkflowStepper() {
+  if (!workflowTrackEl) return
+  const activeOrder = workflowStageById.get(workflowActiveId)?.order ?? 0
+  const sig = workflowStages
+    .map((stage) => {
+      const stateKey = stage.order < activeOrder ? 'd' : stage.id === workflowActiveId ? 'a' : 'p'
+      return `${stage.id}:${stateKey}:${stage.id === workflowExpandedId ? 'o' : ''}`
+    })
+    .join('|')
+  if (sig === workflowSig) return
+  workflowSig = sig
+  workflowTrackEl.innerHTML = workflowStages
+    .map((stage) => {
+      const done = stage.order < activeOrder
+      const active = stage.id === workflowActiveId
+      const open = stage.id === workflowExpandedId
+      const tip = active && workflowActiveHit ? `${stage.title}（自动识别：${workflowActiveHit}）` : stage.title
+      return `<button class="workflow-step${done ? ' done' : active ? ' active' : ''}${open ? ' open' : ''}" type="button" role="tab"
+        aria-selected="${active}" data-workflow-stage="${escapeHtml(stage.id)}" title="${escapeHtml(tip)}">
+        <span class="workflow-step-icon" aria-hidden="true">${WORKFLOW_ICONS[stage.id] || ''}</span>
+        <span class="workflow-step-label">${escapeHtml(stage.short || stage.title)}</span>
+      </button>`
+    })
+    .join('')
+}
+
+// 渲染展开面板：左列阶段信息、中列动作、右列结果；签名不变时跳过重建，避免流式输出期间反复闪烁
+function renderWorkflowPanel() {
+  if (!workflowPanelEl) return
+  const stage = workflowStageById.get(workflowExpandedId)
+  if (!stage) {
+    if (workflowPanelSig !== '') {
+      workflowPanelSig = ''
+      workflowPanelEl.hidden = true
+      workflowPanelEl.innerHTML = ''
+    }
+    return
+  }
+  const activeOrder = workflowStageById.get(workflowActiveId)?.order ?? 0
+  const evidence = collectWorkflowEvidence()
+  const actions = (stage.actions || []).map((action) => ({
+    text: action,
+    done: workflowActionDone(stage, action, activeOrder, evidence),
+  }))
+  const results = workflowPanelResults(stage, evidence)
+  const isActive = stage.id === workflowActiveId
+  const sig = [
+    stage.id,
+    workflowActiveId,
+    workflowActiveHit,
+    actions.map((action) => (action.done ? '1' : '0')).join(''),
+    results.map((result) => `${result.found ? '1' : '0'}${result.path || result.label}`).join('|'),
+  ].join('§')
+  if (sig === workflowPanelSig) return
+  workflowPanelSig = sig
+
+  const reason = isActive
+    ? `自动识别：对话命中「${workflowActiveHit || stage.short}」`
+    : activeOrder && stage.order < activeOrder
+      ? '已完成（后面的阶段已被对话命中）'
+      : '尚未在本次对话中命中'
+
+  workflowPanelEl.hidden = false
+  workflowPanelEl.innerHTML = `
+    <div class="workflow-panel-info">
+      <div class="workflow-panel-head">
+        <span class="workflow-panel-order">${stage.order}</span>
+        <span class="workflow-panel-title">${escapeHtml(stage.title)}</span>
+        <button class="workflow-panel-close" type="button" data-workflow-close title="收起面板" aria-label="收起面板">×</button>
+      </div>
+      <p class="workflow-panel-summary">${escapeHtml(stage.summary || '')}</p>
+      <p class="workflow-panel-reason${isActive ? ' active' : ''}">${escapeHtml(reason)}</p>
+      <div class="workflow-chips">${(stage.skills || []).map((skill) => `<span class="workflow-chip">${escapeHtml(skill)}</span>`).join('')}</div>
+      <div class="workflow-panel-buttons">
+        <button class="workflow-mini-btn" type="button" data-workflow-copy-prompt>复制 prompt</button>
+      </div>
+      ${stage.promptExample ? `<div class="workflow-example" title="${escapeHtml(stage.promptExample)}">${escapeHtml(stage.promptExample)}</div>` : ''}
+    </div>
+    <div class="workflow-col">
+      <div class="workflow-col-title">动作</div>
+      ${actions
+        .map(
+          (action, index) => `
+        <div class="workflow-action${action.done ? ' done' : ''}">
+          <span class="workflow-check">${action.done ? '✓' : ''}</span>
+          <span class="workflow-action-text">${escapeHtml(action.text)}</span>
+          ${action.done ? '' : `<button class="workflow-send-btn" type="button" data-workflow-send="${index}" title="把这条动作填进输入框">发送 →</button>`}
+        </div>`,
+        )
+        .join('')}
+    </div>
+    <div class="workflow-col">
+      <div class="workflow-col-title">结果${results.some((result) => result.path) ? '（点击文件用 VS Code 打开）' : ''}</div>
+      ${results
+        .map((result) => {
+          const cls = `workflow-result${result.found ? ' found' : ' dim'}`
+          const badge = result.action === 'changes' ? '右侧查看' : result.path ? 'VS Code' : result.found ? '已出现' : '未出现'
+          const inner = `
+          <span class="workflow-result-name">${result.action === 'changes' ? '📁 ' : result.found ? '📄 ' : ''}${escapeHtml(result.label)}</span>
+          <span class="workflow-result-badge">${badge}</span>`
+          if (result.action === 'changes') {
+            return `<button class="${cls}" type="button" data-workflow-changes title="展开右侧「本次文件变更」栏查看改动">${inner}</button>`
+          }
+          if (result.path) {
+            return `<button class="${cls}" type="button" data-workflow-file="${escapeHtml(result.path)}" title="在 VS Code 中打开">${inner}</button>`
+          }
+          return `<div class="${cls}"${result.found ? '' : ' aria-disabled="true"'}>${inner}</div>`
+        })
+        .join('')}
+    </div>
+  `
+}
+
+// 重新识别当前会话的 active 阶段并刷新步骤条与面板
+function refreshWorkflowFromConversation() {
+  // 只拿最新一轮对话来判定（最后一条用户消息之后的条目），更早的轮次不再干扰当前步骤
+  let detected = detectWorkflowFromEntries(latestTurnEntries())
+  if (!detected && !workflowActiveId) {
+    // 最新一轮没有任何命中、该会话又没有历史步骤时，才回退整段对话兜底（首次打开旧会话的场景）
+    detected = detectWorkflowFromEntries(state.items.values())
+  }
+  // 最新一轮没有命中时保持该会话上一次的步骤（闲聊不清空进度）
+  if (detected) {
+    workflowActiveId = detected.id
+    workflowActiveHit = detected.hit
+  }
+  // 清空会话（无条目）时回到未命中状态
+  if (!state.items.size) {
+    workflowActiveId = null
+    workflowActiveHit = ''
+  }
+  // 写回当前会话自己的状态：每个会话的对话流各记各的，切走再切回不会串
+  if (state.threadId) {
+    state.workflowByThread.set(state.threadId, { activeId: workflowActiveId, activeHit: workflowActiveHit })
+  }
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+}
+
+// 流式输出期间节流刷新：150ms 内多次条目变化只识别一次
+function scheduleWorkflowRefresh() {
+  if (workflowTimer) return
+  workflowTimer = setTimeout(() => {
+    workflowTimer = 0
+    refreshWorkflowFromConversation()
+  }, 150)
+}
+
+// 后台会话（非当前 active 会话）的条目变化：只更新它自己那一条工作流状态，不动当前显示的步骤条
+const cachedWorkflowTimers = new Map()
+function scheduleCachedWorkflowRefresh(threadId) {
+  if (!threadId || threadId === state.threadId) return
+  if (cachedWorkflowTimers.has(threadId)) return
+  const timer = setTimeout(() => {
+    cachedWorkflowTimers.delete(threadId)
+    if (threadId === state.threadId) return
+    const session = getCachedThreadSession(threadId)
+    if (!session) return
+    const detected = detectWorkflowFromEntries(session.items.values())
+    state.workflowByThread.set(threadId, {
+      activeId: detected?.id ?? null,
+      activeHit: detected?.hit ?? '',
+    })
+  }, 200)
+  cachedWorkflowTimers.set(threadId, timer)
+}
+
+// 新建/清空会话时回到全部未命中的状态，并收起面板
+function resetWorkflowForThread() {
+  if (workflowTimer) clearTimeout(workflowTimer)
+  workflowTimer = 0
+  workflowActiveId = null
+  workflowActiveHit = ''
+  workflowExpandedId = null
+  workflowSig = ''
+  workflowPanelSig = ''
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+}
+
+// 步骤条点击：点同一阶段收起，点其它阶段切换展开
+workflowTrackEl?.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-workflow-stage]')
+  if (!btn) return
+  const stageId = btn.dataset.workflowStage
+  workflowExpandedId = workflowExpandedId === stageId ? null : stageId
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+})
+
+// 面板点击：收起、发送动作到输入框、复制 prompt、点击结果定位文件
+workflowPanelEl?.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-workflow-close]')) {
+    workflowExpandedId = null
+    renderWorkflowStepper()
+    renderWorkflowPanel()
+    return
+  }
+  const sendBtn = e.target.closest('[data-workflow-send]')
+  if (sendBtn) {
+    const stage = workflowStageById.get(workflowExpandedId)
+    const action = stage?.actions?.[Number(sendBtn.dataset.workflowSend)]
+    if (action) fillWorkflowPrompt(action)
+    return
+  }
+  const copyBtn = e.target.closest('[data-workflow-copy-prompt]')
+  if (copyBtn) {
+    const stage = workflowStageById.get(workflowExpandedId)
+    const textToCopy = stage?.promptExample || stage?.title || ''
+    if (!textToCopy) return
+    let copied = false
+    try {
+      await navigator.clipboard.writeText(textToCopy)
+      copied = true
+    } catch {
+      // 剪贴板权限不可用时退回把 prompt 填进输入框，用户可直接发送
+      fillWorkflowPrompt(textToCopy)
+    }
+    if (copied && copyBtn.isConnected) {
+      copyBtn.textContent = '已复制 ✓'
+      clearTimeout(copyBtn._copyTimer)
+      copyBtn._copyTimer = setTimeout(() => {
+        if (copyBtn.isConnected) copyBtn.textContent = '复制 prompt'
+      }, 1500)
+    }
+    return
+  }
+  const changesBtn = e.target.closest('[data-workflow-changes]')
+  if (changesBtn) {
+    openWorkflowChanges()
+    return
+  }
+  const fileBtn = e.target.closest('[data-workflow-file]')
+  if (fileBtn) {
+    const filePath = fileBtn.dataset.workflowFile
+    if (filePath) await openWorkflowFileInVsCode(filePath)
+  }
+})
+
+// 首屏先画出步骤条（全部未命中），后续由对话条目驱动 active
+renderWorkflowStepper()
 
 // ---------- item 渲染 ----------
 // 按服务端 item id 或发送时生成的 clientId 查找条目：乐观插入的用户气泡由后者与服务端事件对齐
@@ -1798,6 +2281,12 @@ function renderFileChanges() {
           <div class="file-row${open}" data-change-path="${escapeHtml(change.path)}" data-index="${index}">
             <span class="file-kind ${label.toLowerCase()}">${label}</span>
             <span class="file-path" title="${escapeHtml(change.path)}">${escapeHtml(change.path)}</span>
+            <button class="file-vscode-btn" type="button" data-open-vscode="${escapeHtml(change.path)}" title="在 VS Code 中打开" aria-label="在 VS Code 中打开">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                <path d="M9.2 2.6h4.2v4.2M13.1 2.9 7.5 8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
             <span class="file-chevron">▸</span>
           </div>
           <div class="file-diff${open}" data-index="${index}"></div>`
@@ -2549,6 +3038,8 @@ function renderCachedThreadSession(session) {
 function handleNotify(method, params) {
   const threadId = params?.threadId
   const isCurrent = !threadId || threadId === state.threadId
+  // 后台会话的条目变化只更新它自己那条对话流的工作流状态，不影响当前显示的步骤条
+  if (!isCurrent) scheduleCachedWorkflowRefresh(threadId)
 
   switch (method) {
     case 'item/started': {
@@ -2567,18 +3058,24 @@ function handleNotify(method, params) {
         if (item.type === 'userMessage') refreshTurnRail()
         // 新的 agent 条目或 turnId 补齐后，统一重算唯一的光标归属
         if (state.turnActive) markActiveTurnStreaming()
+        // 新条目可能命中工作流识别关键词，节流重算当前阶段
+        scheduleWorkflowRefresh()
       } else {
         cacheItemStarted(threadId, params.turnId, item)
       }
       break
     }
     case 'item/completed':
-      if (isCurrent) updateItem(params.item, params.turnId, { completed: true })
-      else cacheItemCompleted(threadId, params.turnId, params.item)
+      if (isCurrent) {
+        updateItem(params.item, params.turnId, { completed: true })
+        scheduleWorkflowRefresh()
+      } else cacheItemCompleted(threadId, params.turnId, params.item)
       break
     case 'item/agentMessage/delta':
       if (isCurrent) {
         appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
+        // 助手正文流式增长时同步识别（节流 150ms），到达「校验点」「回复测试」等关键词即可切换阶段
+        scheduleWorkflowRefresh()
       } else {
         appendCachedText(threadId, params.itemId, params.delta, 'agentMessage', params.turnId)
       }
@@ -2614,6 +3111,7 @@ function handleNotify(method, params) {
     case 'item/plan/delta':
       if (isCurrent) {
         appendDelta(state.items.get(params.itemId), params.delta, { markdown: true })
+        scheduleWorkflowRefresh()
       } else {
         appendCachedText(threadId, params.itemId, params.delta, 'plan', params.turnId)
       }
@@ -2672,6 +3170,8 @@ function handleNotify(method, params) {
         for (const item of params.turn.items ?? []) {
           updateItem(item, params.turn?.id, { completed: true })
         }
+        // 本轮收尾后补齐识别（completed 条目可能带来完整文本）
+        scheduleWorkflowRefresh()
         // 本轮结束分割线延后到本帧刷新完成后再插入，避免结束瞬间把对话流向上顶动
         scheduleTurnDivider(params.turn?.id)
         // 本轮可能执行过 git commit / restore，结束后刷新未提交文件列表
@@ -2730,6 +3230,7 @@ function handleNotify(method, params) {
       // 会话在任意客户端被移除后同步侧边栏，当前正在查看的会话则回到欢迎屏
       if (threadId === state.threadId) newThread()
       state.threadSessions.delete(threadId)
+      state.workflowByThread.delete(threadId)
       state.threads = state.threads.filter((t) => t.id !== threadId)
       removeFavoriteThread(threadId)
       state.threadPrefs.delete(threadId)
@@ -4237,6 +4738,12 @@ async function openThread(threadId) {
   snapshotCurrentThread()
   const cached = getCachedThreadSession(threadId)
   state.threadId = threadId
+  // 步骤条立刻切到该会话自己的状态（先用已保存的，条目渲染完后再按对话流重新识别校准）
+  const savedWorkflow = state.workflowByThread.get(threadId)
+  workflowActiveId = savedWorkflow?.activeId ?? null
+  workflowActiveHit = savedWorkflow?.activeHit ?? ''
+  workflowSig = ''
+  workflowPanelSig = ''
   state.tokenUsage = cached?.tokenUsage || null
   state.items.clear()
   state.expandedChanges = new Set(cached?.expandedChanges || [])
@@ -4270,6 +4777,10 @@ async function openThread(threadId) {
   // 历史回放期间跳过了逐条刷新，整屏渲染完成后统一刷新一次右侧文件变更栏
   renderFileChanges()
   refreshTurnRail()
+  // 历史会话加载完成后按条目重新识别工作流阶段（切换会话时用新会话的条目重算）
+  workflowSig = ''
+  workflowPanelSig = ''
+  refreshWorkflowFromConversation()
   syncThreadStatus(res.thread)
   // read 来自磁盘历史，可能尚未包含正在运行的 turn；以缓存里的运行状态兜底，等 resume 再校准
   if (cached?.turnActive && !state.turnActive) setTurnActive(true, cached.turnId)
@@ -4316,6 +4827,7 @@ async function newThread() {
   renderFileChanges()
   renderContextUsage()
   renderWelcome()
+  resetWorkflowForThread()
   renderThreadList()
   input.focus()
 }
@@ -5167,6 +5679,13 @@ window.addEventListener('keydown', (e) => {
 
 // 右侧文件变更栏：点击文件行展开/收起对应 diff
 changesList.addEventListener('click', (e) => {
+  // 文件行上的 VS Code 小按钮：直接打开文件，不触发展开/收起 diff
+  const vscodeBtn = e.target.closest('[data-open-vscode]')
+  if (vscodeBtn) {
+    e.stopPropagation()
+    openWorkflowFileInVsCode(vscodeBtn.dataset.openVscode)
+    return
+  }
   const row = e.target.closest('[data-change-path]')
   if (!row) return
   const path = row.dataset.changePath

@@ -104,6 +104,20 @@ export class CodexClient {
     this.ws.send(JSON.stringify({ t: 'answer', id, result }))
   }
 
+  // 用本机 VS Code 打开文件（工作流「结果」面板点击文件时调用）：
+  // 本地 Vite 服务收到后执行 code -g <file>，响应沿用 res 信封复用 pending 匹配
+  async openInEditor(filePath) {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error('与本地 Codex 服务的连接已断开，请刷新页面重试')
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ t: 'open-file', id, params: { path: filePath } }))
+    })
+  }
+
   onNotify(fn) {
     this.notifyHandlers.add(fn)
   }

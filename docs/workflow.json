@@ -1,0 +1,659 @@
+{
+  "version": 1,
+  "name": "Tiger 前端需求端到端工作流",
+  "source": "~/.codex/skills/*/SKILL.md",
+  "stages": [
+    {
+      "id": "intake",
+      "order": 1,
+      "title": "需求采集：禅道任务 → 需求文档",
+      "summary": "把禅道任务描述与历史记录整理成简洁、可执行的需求文档，截图全部落盘。",
+      "skills": [
+        "zentao-task-to-reqdoc"
+      ],
+      "triggers": [
+        "禅道需求文档",
+        "禅道转需求",
+        "task-view 转需求",
+        "抓取禅道任务"
+      ],
+      "inputs": [
+        "禅道任务 URL（task-view-<id>.html）"
+      ],
+      "actions": [
+        "运行 scripts/zentao_to_reqdoc.py（直连失败自动回退本机 Chrome 缓存）",
+        "核对 extraction.json 的 details / histories / images / missing_images",
+        "逐张识别截图并重命名为语义文件名",
+        "按模板整理最终需求文档"
+      ],
+      "outputs": [
+        "CHANGE_LOG/{project}/{需求目录}/需求文档.md",
+        "图片和附件/",
+        "extraction.json"
+      ],
+      "gates": [
+        "图片必须落盘，文档用相对路径，不残留 /pro/file-read-* 远程地址",
+        "待确认项只写影响前端开发/测试的原文缺口，并标注原文出处",
+        "删除任务生命周期、进度、优先级、抄送、完整禅道原文等弱相关章节",
+        "不臆造规则，不扩大需求范围，不索取账号密码，不用 Chrome headless"
+      ],
+      "promptExample": "禅道需求文档 https://zentao.tigermed.net/pro/task-view-3554.html",
+      "short": "需求采集",
+      "signals": [
+        "task-view",
+        "禅道需求文档",
+        "禅道转需求",
+        "禅道任务",
+        "zentao_to_reqdoc",
+        "extraction.json",
+        "需求文档.md"
+      ],
+      "results": [
+        {
+          "label": "需求文档.md",
+          "pattern": "需求文档[^\\s]*\\.md"
+        },
+        {
+          "label": "extraction.json",
+          "pattern": "extraction\\.json"
+        },
+        {
+          "label": "图片和附件/",
+          "pattern": "图片和附件"
+        }
+      ]
+    },
+    {
+      "id": "baseline",
+      "order": 2,
+      "title": "文档基线与冲突裁决",
+      "summary": "开工前建立四级文档优先级，冲突按级别裁决并回写，开发文档作为活文档当轮同步。",
+      "skills": [
+        "doc-priority-baseline"
+      ],
+      "triggers": [
+        "文档优先级",
+        "以哪个文档为准",
+        "文档基线",
+        "文档冲突",
+        "回写开发文档"
+      ],
+      "inputs": [
+        "需求文档（P0）",
+        "后端文档（P1）",
+        "开发文档（P2）",
+        "对接文档（P3）"
+      ],
+      "actions": [
+        "确认四份文档实际路径，缺哪份直接说明",
+        "输出冲突裁决小表：冲突点 / 各文档原话 / 采信级别 / 回写动作",
+        "高优先级胜出后回写低优先级文档",
+        "同轮把新结论写入开发文档并追加变更记录"
+      ],
+      "outputs": [
+        "冲突裁决小表",
+        "开发文档自当轮更新（页面→模块→元素 + 变更记录）"
+      ],
+      "gates": [
+        "运行时实测最高，与文档不符时以实测为准并当轮回写",
+        "优先级：需求 > 后端 > 开发 > 对接；同级新版本/后端原文优先",
+        "四级都覆盖不了就停下提问，不猜、不按“看起来合理”实现",
+        "权限只认 action，接口未返回的字段不能当权限依据"
+      ],
+      "promptExample": "两边说法不一致，以哪个文档为准？",
+      "short": "文档基线",
+      "signals": [
+        "文档基线",
+        "文档优先级",
+        "以哪个文档为准",
+        "冲突裁决",
+        "回写开发文档",
+        "文档冲突"
+      ],
+      "results": [
+        {
+          "label": "冲突裁决表",
+          "pattern": "冲突裁决"
+        },
+        {
+          "label": "<需求>开发文档-vN.md",
+          "pattern": "开发文档[^\\s]*\\.md"
+        }
+      ]
+    },
+    {
+      "id": "alignment",
+      "order": 3,
+      "title": "前后端接口对齐闭环",
+      "summary": "比对 API 文档、开发文档与前端代码，输出待确认清单，按答复逐轮落地并递增版本。",
+      "skills": [
+        "api-doc-alignment"
+      ],
+      "triggers": [
+        "待后端确认",
+        "后端确认",
+        "API 文档对齐",
+        "前后端对接",
+        "对接/1",
+        "对接/2",
+        "我填写了回答，你继续更新"
+      ],
+      "inputs": [
+        "后端 API 文档",
+        "前端开发文档",
+        "前端代码"
+      ],
+      "actions": [
+        "建立「页面 → 模块 → 元素」映射",
+        "检查字段名/别名、必填、枚举、参数来源、回显、时间格式、分页、错误提示",
+        "输出 对接/1/待确认v1.md（带查看路径）",
+        "读答复逐条落地，未解决项递增加一版；已落地项删除并写入 后端确认vN.md"
+      ],
+      "outputs": [
+        "对接/1/待确认v1.md",
+        "对接/2/后端确认vN.md",
+        "对接/2/待后端确认vN.md",
+        "开发文档同步更新"
+      ],
+      "gates": [
+        "待确认文档只能含未解决项，禁止出现“已落地/已对齐/已处理”",
+        "每条问题能落到具体元素并写「查看路径」",
+        "API 超出开发文档范围只进附录不追问，不自行扩展需求",
+        "改代码先报「文件路径 + 大致行号」，用 apply_patch，改完跑 npx eslint，不启动 dev server"
+      ],
+      "promptExample": "待后端确认：后台 API 文档更新了，帮我做接口对齐",
+      "short": "接口对齐",
+      "signals": [
+        "待后端确认",
+        "后端确认",
+        "对接/1",
+        "对接/2",
+        "接口对齐",
+        "API 文档对齐",
+        "前后端对接",
+        "待确认v"
+      ],
+      "results": [
+        {
+          "label": "对接/1/待确认v1.md",
+          "pattern": "待确认v\\d*\\.md"
+        },
+        {
+          "label": "对接/2/后端确认vN.md",
+          "pattern": "后端确认v\\d*\\.md"
+        },
+        {
+          "label": "对接/2/待后端确认vN.md",
+          "pattern": "待后端确认v\\d*\\.md"
+        },
+        {
+          "label": "开发文档回写",
+          "pattern": "开发文档"
+        }
+      ]
+    },
+    {
+      "id": "implement",
+      "order": 4,
+      "title": "编码实现",
+      "summary": "按复用优先爬梯子，遵循 Tiger Vue2 页面规范与模板作用域契约，补三层中文注释，不启动开发服务器。",
+      "skills": [
+        "reuse-first",
+        "tiger-vue2",
+        "vue2-syntax-contract",
+        "comment-code",
+        "frontend-no-dev-server",
+        "tiger-token-apply"
+      ],
+      "triggers": [
+        "自动应用（写/改代码）",
+        "换 token / 32 位十六进制串"
+      ],
+      "inputs": [
+        "开发文档",
+        "待确认结论"
+      ],
+      "actions": [
+        "爬梯子：需不需要 → 目录结构 → 库依赖 → 已有代码 → 标准写法 → 标准组件 → 一行搞定 → 最少量代码",
+        "用 codegraph 查结构（search/context/trace/explore），不 grep+read 循环",
+        "按 tiger-vue2 标准页面结构落地",
+        "检查模板标识符都在组件实例作用域",
+        "按先总结、后逐块、再逐行补中文注释",
+        "跑 npx eslint <改动文件>"
+      ],
+      "outputs": [
+        "代码改动",
+        "ESLint 结果",
+        "开发文档回写"
+      ],
+      "gates": [
+        "不新装依赖，改动范围最小，不顺手重构周边",
+        "模板不能直接用 import/模块级常量，需封装为 computed/methods/data",
+        "不启动 npm run dev/serve/start/preview 或 vite，不截图验证页面",
+        "token 替换固定在当前项目 src/utils/http.js 的 token 数组第二个元素"
+      ],
+      "promptExample": "按开发文档实现这个页面的字段调整",
+      "short": "编码实现",
+      "signals": [
+        "apply_patch",
+        "eslint",
+        "编码实现",
+        "按开发文档实现",
+        "改代码",
+        "写代码",
+        "页面调整",
+        "开发",
+        "实现",
+        "修复"
+      ],
+      "results": [
+        {
+          "label": "代码改动（fileChange）",
+          "pattern": "__fileChange__"
+        },
+        {
+          "label": "ESLint 校验",
+          "pattern": "eslint"
+        }
+      ]
+    },
+    {
+      "id": "specialty",
+      "order": 5,
+      "title": "专项能力（按需触发）",
+      "summary": "遇到导出、联动下拉、权限、路由权限注册、角色权限树、i18n 等场景时切换到对应专项 skill。",
+      "skills": [
+        "tiger-download-export",
+        "tiger-linkage-dropdown",
+        "tiger-action-permission-diagnosis",
+        "tiger-route-permission-extract",
+        "tiger-role-permission-tree",
+        "tiger-i18n-extract"
+      ],
+      "triggers": [
+        "导出/下载",
+        "联动下拉被清空/中心显示 id",
+        "按钮不显示/不可点/表格行只读",
+        "提取路由/权限",
+        "角色权限树",
+        "提取 i18n"
+      ],
+      "inputs": [
+        "对应页面代码 / 路由文件 / 产品文档"
+      ],
+      "actions": [
+        "按专项 skill 的标准写法与坑位修复或产出文档"
+      ],
+      "outputs": [
+        "修复代码",
+        "路由权限树",
+        "角色权限 md",
+        "语言.xlsx"
+      ],
+      "gates": [
+        "按各 skill 的固定写法与禁区执行"
+      ],
+      "promptExample": "提取路由和权限，给后端注册",
+      "specialties": [
+        {
+          "skill": "tiger-download-export",
+          "when": "列表页导出/下载（后端 http.download 或前端 exportExcel）"
+        },
+        {
+          "skill": "tiger-linkage-dropdown",
+          "when": "query_dropdown_singleselect 联动下拉被清空、中心显示 id"
+        },
+        {
+          "skill": "tiger-action-permission-diagnosis",
+          "when": "按钮不显示、不可点、表格行只读等 action 权限问题"
+        },
+        {
+          "skill": "tiger-route-permission-extract",
+          "when": "从 business.route.js 提取路由与权限清单"
+        },
+        {
+          "skill": "tiger-role-permission-tree",
+          "when": "输出角色 → 页面 → 权限树 md"
+        },
+        {
+          "skill": "tiger-i18n-extract",
+          "when": "提取 i18n key 输出 语言.xlsx"
+        }
+      ],
+      "short": "专项能力",
+      "signals": [
+        "导出",
+        "联动下拉",
+        "query_dropdown_singleselect",
+        "权限排查",
+        "action 权限",
+        "提取路由",
+        "提取权限",
+        "角色权限树",
+        "提取 i18n",
+        "语言.xlsx"
+      ],
+      "results": [
+        {
+          "label": "语言.xlsx",
+          "pattern": "语言\\.xlsx"
+        },
+        {
+          "label": "角色权限树",
+          "pattern": "角色权限"
+        },
+        {
+          "label": "路由权限清单",
+          "pattern": "路由[^\\n]*权限|权限[^\\n]*路由"
+        }
+      ]
+    },
+    {
+      "id": "record",
+      "order": 6,
+      "title": "缺陷与待办树形记录",
+      "summary": "按「页面 → 模块 → 元素」锚点把 bug、待办、待后端确认记进 bugs.md，修复后原地勾选。",
+      "skills": [
+        "bug-tree-record"
+      ],
+      "triggers": [
+        "记录bug",
+        "bugs.md",
+        "补一条bug",
+        "待确认项",
+        "修复清单"
+      ],
+      "inputs": [
+        "页面路由/视图文件",
+        "页面真实结构"
+      ],
+      "actions": [
+        "路由反查 business.route.js 定页面",
+        "按折叠面板/弹窗/表格/footer 边界定模块",
+        "抄页面文案定元素，按真实 UI 继续嵌套",
+        "修复后自底向上勾选 [x]"
+      ],
+      "outputs": [
+        "CHANGE_LOG/{project}/{需求目录}/bugs/bugs.md"
+      ],
+      "gates": [
+        "元素名照抄页面文案，兄弟按视觉顺序排列",
+        "父节点 [x] 仅当所有子节点均 [x]",
+        "已修复项带 原因/修复/涉及；待确认项保持 [ ]",
+        "修复后原地勾选，不新建已修复文档"
+      ],
+      "promptExample": "记录bug：详情页底部按钮点击没反应",
+      "short": "BUG记录",
+      "signals": [
+        "记录bug",
+        "记录 bug",
+        "bugs.md",
+        "补一条bug",
+        "补一条 bug",
+        "待确认项"
+      ],
+      "results": [
+        {
+          "label": "bugs/bugs.md",
+          "pattern": "bugs\\.md"
+        }
+      ]
+    },
+    {
+      "id": "verify",
+      "order": 7,
+      "title": "前端肉眼校验 todo-tree",
+      "summary": "把改动转成只列手动操作 + 肉眼确认条目的 todo-tree.md，作为提测自测与回归清单。",
+      "skills": [
+        "page-check-tree"
+      ],
+      "triggers": [
+        "校验点",
+        "页面校验",
+        "自测清单",
+        "回归清单",
+        "todo-tree",
+        "前端校验"
+      ],
+      "inputs": [
+        "需求文档",
+        "开发文档",
+        "改动清单"
+      ],
+      "actions": [
+        "定页面清单（从文档页面清单或路由反查）",
+        "按页面真实边界拆模块",
+        "每条写成「元素原文：可观察预期」"
+      ],
+      "outputs": [
+        "CHANGE_LOG/{project}/{需求目录}/todo-tree.md"
+      ],
+      "gates": [
+        "只写能靠眼睛 + 鼠标判定的条目（文案/顺序/状态/交互结果）",
+        "删除 network、接口路径、字段 key、权限 action、CSS 数值、代码逻辑",
+        "只能靠接口返回值验证的（系数/公式/后端校验/推送）不写",
+        "出现“正常/正确”等不可判定词必须改成具体值"
+      ],
+      "promptExample": "输出这次改动的校验点",
+      "short": "校验清单",
+      "signals": [
+        "校验点",
+        "页面校验",
+        "自测清单",
+        "回归清单",
+        "todo-tree"
+      ],
+      "results": [
+        {
+          "label": "todo-tree.md",
+          "pattern": "todo-tree"
+        }
+      ]
+    },
+    {
+      "id": "reply",
+      "order": 8,
+      "title": "对外解释回复",
+      "summary": "针对“为什么这么做/是否符合文档”类问题，按三层粒度输出可直接粘贴的回复文字。",
+      "skills": [
+        "reply-test",
+        "speaking-style"
+      ],
+      "triggers": [
+        "回复测试",
+        "解释文字",
+        "是否符合需求",
+        "是否符合api文档",
+        "为什么这么设计"
+      ],
+      "inputs": [
+        "需求文档",
+        "后端确认vN / API 文档",
+        "开发文档",
+        "代码（仅佐证）"
+      ],
+      "actions": [
+        "按优先级取依据并标注出处",
+        "输出 一句话版 → 加粗要点版 → 完整依据版",
+        "结论先行、依据殿后，语气客观不辩解"
+      ],
+      "outputs": [
+        "可直接粘贴的中文解释文字（三层版本）"
+      ],
+      "gates": [
+        "每条依据标注来源（文件 + 行号或章节）",
+        "需求与后端有出入时按优先级指出差异",
+        "请假场景用完整主谓宾自然句，禁止碎片式术语句"
+      ],
+      "promptExample": "给一段回复测试的解释文字：为什么这里不提供新增按钮",
+      "short": "回复测试",
+      "signals": [
+        "回复测试",
+        "回测测试",
+        "解释文字",
+        "是否符合需求",
+        "是否符合api",
+        "为什么这么设计"
+      ],
+      "results": [
+        {
+          "label": "回复测试文字",
+          "pattern": "回复测试|一句话版"
+        }
+      ]
+    },
+    {
+      "id": "commit",
+      "order": 9,
+      "title": "提交",
+      "summary": "解析 bug/feat 编号，按 `type：【reference】中文简述` 格式提交，只暂存相关文件，不自动 push。",
+      "skills": [
+        "tiger-commit"
+      ],
+      "triggers": [
+        "commit",
+        "commit bug 8921",
+        "commit feat 3490",
+        "提交",
+        "git commit"
+      ],
+      "inputs": [
+        "用户命令与编号",
+        "git status / diff",
+        "bugs.md 对应条目"
+      ],
+      "actions": [
+        "解析编号：纯 commit 从上下文 bugs.md 的 [x] 条目匹配 bug N",
+        "git status --short + git diff --stat",
+        "逐文件暂存本次任务相关文件",
+        "git commit -m \"type：【reference】中文简述\""
+      ],
+      "outputs": [
+        "git commit 记录（不 push）"
+      ],
+      "gates": [
+        "编号无法唯一判断时问用户，不猜",
+        "不提交 .env*/密钥/node_modules/构建产物，保留无关改动",
+        "不加 --no-verify，不 amend/reset/force push",
+        "回报分支、commit hash、提交文件数"
+      ],
+      "promptExample": "commit bug 8921",
+      "short": "提交",
+      "signals": [
+        "commit",
+        "git commit",
+        "提交代码"
+      ],
+      "results": [
+        {
+          "label": "git commit 记录",
+          "pattern": "__commit__"
+        }
+      ]
+    }
+  ],
+  "artifacts": {
+    "root": "CHANGE_LOG/{project}/{需求目录}/",
+    "files": [
+      {
+        "path": "需求文档.md",
+        "stage": "intake"
+      },
+      {
+        "path": "图片和附件/",
+        "stage": "intake"
+      },
+      {
+        "path": "extraction.json",
+        "stage": "intake"
+      },
+      {
+        "path": "<需求名>开发文档-vN.md",
+        "stage": "baseline"
+      },
+      {
+        "path": "对接/1/待确认v1.md",
+        "stage": "alignment"
+      },
+      {
+        "path": "对接/2/后端确认vN.md",
+        "stage": "alignment"
+      },
+      {
+        "path": "对接/2/待后端确认vN.md",
+        "stage": "alignment"
+      },
+      {
+        "path": "bugs/bugs.md",
+        "stage": "record"
+      },
+      {
+        "path": "todo-tree.md",
+        "stage": "verify"
+      },
+      {
+        "path": "语言.xlsx",
+        "stage": "specialty"
+      }
+    ]
+  },
+  "crossCutting": [
+    {
+      "skill": "speaking-style",
+      "scope": "所有对用户输出",
+      "rule": "主谓宾完整句，先结论后理由，禁止代码式碎片句"
+    },
+    {
+      "skill": "doc-priority-baseline",
+      "scope": "全程",
+      "rule": "开发文档当轮回写，保持文档 = 代码 = 实测现状"
+    },
+    {
+      "skill": "frontend-no-dev-server",
+      "scope": "所有前端改动",
+      "rule": "只改源码跑静态检查，不启动服务不截图"
+    },
+    {
+      "skill": "reuse-first",
+      "scope": "所有写代码",
+      "rule": "先爬梯子复用，能复用就不新写"
+    },
+    {
+      "skill": "vue2-syntax-contract",
+      "scope": "Vue2 组件",
+      "rule": "模板标识符必须在组件实例作用域内"
+    },
+    {
+      "skill": "comment-code",
+      "scope": "写/改代码",
+      "rule": "先总结、后逐块、再逐行三层中文注释"
+    }
+  ],
+  "loops": [
+    {
+      "from": "alignment",
+      "to": "implement",
+      "label": "答复落地"
+    },
+    {
+      "from": "implement",
+      "to": "record",
+      "label": "发现即记录"
+    },
+    {
+      "from": "implement",
+      "to": "verify",
+      "label": "改动产出校验点"
+    },
+    {
+      "from": "baseline",
+      "to": "alignment",
+      "label": "回写基线"
+    },
+    {
+      "from": "record",
+      "to": "commit",
+      "label": "bugs.md [x] 反查编号"
+    }
+  ]
+}
