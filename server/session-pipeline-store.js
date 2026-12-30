@@ -1,6 +1,6 @@
 /**
  * 会话级角色流水线存储：
- * 一个会话（threadId）对应一份流水线状态（cycle / auto / currentRole / roles …），
+ * 一个会话（threadId）对应一份流水线状态（cycle / auto / fastMode / currentRole / roles …），
  * 由本地 Vite 服务统一落到 ~/.codex/session-pipeline.json，
  * 让 Chrome PWA 与原生 WKWebView 看到同一份流程进度。
  */

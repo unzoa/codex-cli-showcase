@@ -2660,7 +2660,7 @@
   height: 34px;
   flex: 1 1 auto;
   min-width: 0;
-  /* 角色段超出时只横向滚动角色条，右侧「来源 / 自动推进」元信息固定可见 */
+  /* 角色段超出时只横向滚动角色条，右侧「来源 / 流程模式」元信息固定可见 */
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -2747,6 +2747,15 @@
 .workflow-step.waiting .workflow-step-label { color: var(--yellow); }
 .workflow-step.waiting .workflow-step-icon { color: var(--yellow); }
 
+.workflow-step.failed {
+  color: var(--red);
+  border-color: var(--red-border);
+  background: var(--red-soft);
+}
+
+.workflow-step.failed .workflow-step-label,
+.workflow-step.failed .workflow-step-icon { color: var(--red); }
+
 .workflow-step-badge {
   flex: none;
   margin-left: 2px;
@@ -2757,6 +2766,16 @@
   line-height: 1.35;
   color: var(--on-accent);
   background: var(--yellow);
+}
+
+.workflow-step-badge.running {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.workflow-step-badge.failed {
+  color: var(--on-accent);
+  background: var(--red);
 }
 
 /* 非 active 但已展开面板：样式与 active 一致，边框改用底部 commit 标签的紫色（#8250df） */
@@ -3014,7 +3033,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   color: var(--accent);
 }
 
-/* ============ 步骤条右侧元信息：需求来源 / 自动推进 ============ */
+/* ============ 步骤条右侧元信息：需求来源 / 流程模式三选一 radio（审批模式 · 快速模式 · 极速模式） ============ */
 .workflow-meta {
   flex: none;
   display: flex;
@@ -3051,21 +3070,59 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 
 .workflow-meta-select:hover { border-color: var(--border-hover); }
 
-.workflow-meta-toggle {
+.workflow-mode-radio {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  user-select: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-window);
 }
 
-.workflow-meta-toggle input {
-  margin: 0;
-  accent-color: var(--accent);
+.workflow-mode-option {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 9px;
+  border-radius: 999px;
+  color: var(--text-dim);
   cursor: pointer;
+  user-select: none;
+  transition: background 0.12s, color 0.12s;
+}
+
+.workflow-mode-option input {
+  /* 原生 radio 只保留可访问性语义，选中态由整块胶囊背景表达 */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.workflow-mode-option:hover { color: var(--text); }
+
+.workflow-mode-option.checked {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.workflow-mode-option.checked:hover { color: var(--accent); }
+
+.workflow-mode-option:focus-within {
+  outline: 1px solid var(--accent-border);
+  outline-offset: 1px;
+}
+
+.workflow-mode-option.disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .workflow-meta-done { color: var(--green); }
+.workflow-meta-done.failed { color: var(--red); }
 
 /* 面板里追加的角色流水线状态行 */
 .workflow-panel-pipeline {
