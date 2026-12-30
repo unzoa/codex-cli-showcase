@@ -2790,22 +2790,83 @@
   text-overflow: ellipsis;
 }
 
-/* ============ 工作流展开面板（步骤条下方三栏） ============ */
-.workflow-panel {
-  /* 正常文档流排在步骤条与对话流之间：展开时占据高度把对话流顶下去，不覆盖消息 */
+/* ============ 工作流展开面板（步骤条下方三栏 · 纯 CSS 毛玻璃） ============
+   背景由 .workflow-panel-card 的 backdrop-filter + 半透明底色实现，由
+   src/components/workflow-panel.jsx 这个 React 孤岛渲染（原先的 GlassCard 已停用，组件文件仍保留）。
+   #workflow-panel 只是定位壳；圆角 20px、无边框，悬浮覆盖对话流。 */
+.workflow-shell {
+  position: relative;
+  z-index: 5;
   flex: none;
+}
+
+/* 仅负责把卡片悬浮定位到步骤条下方（覆盖对话流） */
+.workflow-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 12px;
+  left: 12px;
+  z-index: 1;
+  overflow: visible;
+}
+
+/* 纯 CSS 毛玻璃卡片：圆角 20px、无边框；半透明深色底 + 背景模糊/提饱和 + 顶部薄高光 + 柔和投影 */
+.workflow-panel-card {
+  display: block;
+  width: 100%;
+  border-radius: 20px;
+  /* 半透明深色底再压一层顶部高光，透出后面的对话流并保证文字可读 */
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 42%),
+    rgba(24, 26, 31, 0.58);
+  -webkit-backdrop-filter: blur(14px) saturate(140%) brightness(0.92);
+  backdrop-filter: blur(14px) saturate(140%) brightness(0.92);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.18),
+    0 16px 48px rgba(0, 0, 0, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+:root[data-theme='light'] .workflow-panel-card {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.08) 42%),
+    rgba(255, 255, 255, 0.52);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  box-shadow:
+    0 8px 24px rgba(31, 35, 40, 0.10),
+    0 16px 48px rgba(31, 35, 40, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+:root[data-theme='cyberpunk'] .workflow-panel-card {
+  background:
+    linear-gradient(180deg, rgba(0, 234, 255, 0.06), rgba(0, 234, 255, 0) 42%),
+    rgba(8, 14, 28, 0.6);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.4),
+    0 0 28px rgba(0, 234, 255, 0.12),
+    inset 0 1px 0 rgba(0, 234, 255, 0.16);
+}
+/* 完全不支持背景滤镜时退回高不透明底色，保证内容可读 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .workflow-panel-card { background: rgba(30, 32, 38, 0.96); }
+  :root[data-theme='light'] .workflow-panel-card { background: rgba(250, 251, 253, 0.96); }
+  :root[data-theme='cyberpunk'] .workflow-panel-card { background: rgba(8, 14, 28, 0.96); }
+}
+
+/* 三栏内容：位于玻璃层之上，不参与模糊与反光 */
+.workflow-panel-content {
+  position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: minmax(200px, 1fr) minmax(240px, 1.15fr) minmax(210px, 1fr);
   gap: 18px;
   padding: 12px 18px 14px;
-  background: var(--bg-window);
-  /* 展开面板只用一条底边框和对话流分界，不加阴影 */
-  border-bottom: 1px solid var(--border-soft);
 }
 
-/* 赛博朋克主题下左侧栏右框用的是青色描边，步骤条与展开面板底框跟着用同一个颜色 */
-:root[data-theme='cyberpunk'] .workflow-stepper,
-:root[data-theme='cyberpunk'] .workflow-panel {
+/* 赛博朋克主题下左侧栏右框用的是青色描边，步骤条跟着用同一个颜色 */
+:root[data-theme='cyberpunk'] .workflow-stepper {
   border-bottom-color: rgba(0, 234, 255, 0.24);
 }
 

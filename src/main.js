@@ -8,6 +8,7 @@ import './styles/markdown.css'
 import { renderMarkdown } from './core/markdown'
 import { CodexClient } from './core/codex-client'
 import { formatUsageLimitText, isUsageLimitError } from './core/usage-limit'
+import { mountWorkflowPanel } from './components/workflow-panel.jsx'
 import workflow from '../docs/workflow.json'
 import rolesConfig from '../docs/roles.json'
 
@@ -241,11 +242,14 @@ document.querySelector('#app').innerHTML = `
           </svg>
         </button>
       </div>
-      <div class="workflow-stepper" id="workflow-stepper" aria-label="工作流步骤条">
-        <div class="workflow-track" id="workflow-track" role="tablist" aria-label="四个角色"></div>
-        <div class="workflow-meta" id="workflow-meta" hidden></div>
+      <div class="workflow-shell">
+        <div class="workflow-stepper" id="workflow-stepper" aria-label="工作流步骤条">
+          <div class="workflow-track" id="workflow-track" role="tablist" aria-label="四个角色"></div>
+          <div class="workflow-meta" id="workflow-meta" hidden></div>
+        </div>
+        <!-- React 孤岛：内部由 src/components/workflow-panel.jsx 的 GlassCard 接管（玻璃 + 三栏内容） -->
+        <div class="workflow-panel" id="workflow-panel" hidden></div>
       </div>
-      <div class="workflow-panel" id="workflow-panel" hidden></div>
       <div class="conversation-wrap">
         <div class="conversation" id="conversation" title="⌘/Ctrl + ↓ 将对话流滚动到底部并恢复自动跟随"></div>
         <nav class="turn-rail" id="turn-rail" aria-label="对话轮次导航" hidden></nav>
@@ -1067,6 +1071,8 @@ const workflowTrackEl = document.querySelector('#workflow-track')
 const workflowPanelEl = document.querySelector('#workflow-panel')
 const workflowMetaEl = document.querySelector('#workflow-meta')
 const pipelineCardEl = document.querySelector('#pipeline-card')
+// 步骤折叠面板是 React 孤岛：GlassCard（docs/card 原版组件）负责玻璃背景，三栏内容仍由本文件拼 HTML 传入
+const workflowPanelIsland = mountWorkflowPanel(workflowPanelEl)
 const workflowStages = [...(workflow.stages || [])].sort((a, b) => a.order - b.order)
 const workflowStageById = new Map(workflowStages.map((stage) => [stage.id, stage]))
 
@@ -2605,13 +2611,13 @@ function workflowPanelDisplayOrder(stage) {
 
 // 渲染展开面板：左列阶段信息、中列动作、右列结果；签名不变时跳过重建，避免流式输出期间反复闪烁
 function renderWorkflowPanel() {
-  if (!workflowPanelEl) return
+  if (!workflowPanelEl || !workflowPanelIsland) return
   const stage = workflowStageById.get(workflowExpandedId)
   if (!stage) {
     // 展开阶段被清空时必须真正隐藏面板：不能只看签名，签名可能已被调用方提前置空
     workflowPanelSig = ''
     workflowPanelEl.hidden = true
-    workflowPanelEl.innerHTML = ''
+    workflowPanelIsland.setContent('')
     return
   }
   const activeOrder = workflowStageById.get(workflowActiveId)?.order ?? 0
@@ -2651,7 +2657,7 @@ function renderWorkflowPanel() {
       : '尚未在本次对话中命中'
 
   workflowPanelEl.hidden = false
-  workflowPanelEl.innerHTML = `
+  workflowPanelIsland.setContent(`
     <div class="workflow-panel-info">
       <div class="workflow-panel-head">
         <span class="workflow-panel-order">${panelOrder}</span>
@@ -2699,7 +2705,7 @@ function renderWorkflowPanel() {
         })
         .join('')}
     </div>
-  `
+  `)
 }
 
 // 执行过程中 active 阶段变化时：仅「跟随 active」模式同步切到新 active；
