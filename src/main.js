@@ -202,19 +202,40 @@ document.querySelector('#app').innerHTML = `
       <div class="thread-list" id="thread-list"></div>
 
       <div class="sidebar-footer">
-        <span class="sidebar-footer-label">项目 <span id="sidebar-project-count">0</span></span>
-        <div class="sidebar-footer-actions">
-          <button class="sidebar-icon-btn" id="btn-refresh-threads" type="button" title="刷新" aria-label="刷新">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M15.33 2.67V6.67H11.33M13.66 10a6 6 0 1 1-1.41-6.24L15.33 6.67" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
-          <button class="sidebar-icon-btn" id="btn-collapse-projects" type="button" title="折叠全部" aria-label="折叠全部">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M4.5 7L8 3.5 11.5 7M4.5 12L8 8.5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
+        <div class="sidebar-footer-row">
+          <span class="sidebar-footer-label">项目 <span id="sidebar-project-count">0</span></span>
+          <div class="sidebar-footer-actions">
+            <button class="sidebar-icon-btn" id="btn-refresh-threads" type="button" title="刷新" aria-label="刷新">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M15.33 2.67V6.67H11.33M13.66 10a6 6 0 1 1-1.41-6.24L15.33 6.67" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <button class="sidebar-icon-btn" id="btn-collapse-projects" type="button" title="折叠全部" aria-label="折叠全部">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M4.5 7L8 3.5 11.5 7M4.5 12L8 8.5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
         </div>
+        <!-- 项目统计栏下方的应用级快捷键速查，避免用户只能靠记忆或翻 README 查找按键 -->
+        <section class="sidebar-shortcuts" aria-label="本应用快捷键">
+          <div class="sidebar-shortcuts-head">
+            <span class="sidebar-shortcuts-title">本应用快捷键</span>
+            <span class="sidebar-shortcuts-note">⌘ = Ctrl</span>
+          </div>
+          <ul class="sidebar-shortcuts-list">
+            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + [</kbd><span>左侧栏折叠 / 展开</span></li>
+            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + ]</kbd><span>右侧栏折叠 / 展开</span></li>
+            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + S</kbd><span>折叠卡片展开 / 收起</span></li>
+            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + L</kbd><span>文件变更栏打开 / 收起</span></li>
+            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + ↓</kbd><span>对话流滚动到底部</span></li>
+            <li class="sidebar-shortcut"><kbd>Shift + Enter</kbd><span>发送消息 / 追加指令</span></li>
+            <li class="sidebar-shortcut"><kbd>Enter</kbd><span>输入框换行 / 保存编辑</span></li>
+            <li class="sidebar-shortcut"><kbd>Esc</kbd><span>中断本轮 / 关闭浮层</span></li>
+            <li class="sidebar-shortcut"><kbd>↑ / ↓</kbd><span>切换右侧最近记录</span></li>
+            <li class="sidebar-shortcut"><kbd>← / →</kbd><span>调整文件变更栏宽度</span></li>
+          </ul>
+        </section>
       </div>
     </aside>
 
@@ -2387,6 +2408,8 @@ function renderWorkflowStepper() {
   if (!workflowTrackEl) return
   const { states, pipeline } = workflowRoleStatesForRender()
   const expandedRole = stageRoleId(workflowExpandedId)
+  // Cmd/Ctrl + S 只切换当前活跃角色，提示与无障碍信息也只在对应卡片上展示
+  const shortcutRoleId = activeRoleId()
   const hasCycle = Boolean(pipeline && pipeline.cycle > 0)
   const mode = pipeline ? pipeline.mode : state.pipelineModeDraft
   const metaSig = [
@@ -2423,9 +2446,10 @@ function renderWorkflowStepper() {
         ? pipelineRoleDisplayLabel(pipeline, role.id)
         : ROLE_STATUS_LABEL[status] || '未开始'
       const active = status === 'working'
+      const shortcutTarget = role.id === shortcutRoleId
       const tip = [
         statusLabel ? `${role.name} · ${statusLabel}` : role.name,
-        active ? '⌘/Ctrl + S 展开 / 收起详情' : '',
+        shortcutTarget ? `⌘/Ctrl + S ${open ? '收起' : '展开'}详情` : `${open ? '收起' : '展开'}详情`,
       ]
         .filter(Boolean)
         .join(' · ')
@@ -2452,7 +2476,7 @@ function renderWorkflowStepper() {
         ? `<span class="workflow-step-badge${badgeClass}">${badgeLabel}</span>`
         : ''
       return `<button class="workflow-step${statusClass}${open ? ' open' : ''}" type="button" role="tab"
-        aria-selected="${active}" data-workflow-role="${escapeHtml(role.id)}" title="${escapeHtml(tip)}">
+        aria-selected="${active}" data-workflow-role="${escapeHtml(role.id)}" title="${escapeHtml(tip)}"${shortcutTarget ? ' aria-keyshortcuts="Meta+S Control+S"' : ''}>
         <span class="workflow-step-icon" aria-hidden="true">${WORKFLOW_ICONS[ROLE_STAGE_ICON[role.id]] || ''}</span>
         <span class="workflow-step-label">${escapeHtml(role.name)}</span>${badge}
       </button>`
@@ -2715,6 +2739,8 @@ function renderWorkflowPanel() {
   const pipeline = currentPipeline()
   const panelRoleId = stageRoleId(stage.id)
   const panelRole = panelRoleId ? roleById.get(panelRoleId) : null
+  // 只有当前活跃角色的卡片受 Cmd/Ctrl + S 控制，避免在其它角色面板上提示无法生效的快捷键
+  const panelShortcutTarget = Boolean(panelRoleId && panelRoleId === activeRoleId())
   const panelStatusLabel =
     pipeline && pipeline.cycle > 0 && panelRoleId ? pipelineRoleDisplayLabel(pipeline, panelRoleId) : ''
   const pipelineLine =
@@ -2744,7 +2770,8 @@ function renderWorkflowPanel() {
       <div class="workflow-panel-head">
         <span class="workflow-panel-order">${panelOrder}</span>
         <span class="workflow-panel-title">${escapeHtml(stage.title)}</span>
-        <button class="workflow-panel-close" type="button" data-workflow-close title="收起面板" aria-label="收起面板">×</button>
+        ${panelShortcutTarget ? '<span class="workflow-panel-shortcut" aria-hidden="true"><kbd>⌘/Ctrl</kbd><span>+</span><kbd>S</kbd></span>' : ''}
+        <button class="workflow-panel-close" type="button" data-workflow-close title="${panelShortcutTarget ? '收起面板（⌘/Ctrl + S）' : '收起面板'}" aria-label="收起面板"${panelShortcutTarget ? ' aria-keyshortcuts="Meta+S Control+S"' : ''}>×</button>
       </div>
       <p class="workflow-panel-summary">${escapeHtml(stage.summary || '')}</p>
       <p class="workflow-panel-reason${isActive ? ' active' : ''}">${escapeHtml(reason)}</p>

@@ -1136,16 +1136,22 @@
   border: 2px solid var(--bg-elevated);
 }
 
-/* 侧边栏底部栏：左侧项目数量，右侧刷新 / 折叠全部 */
+/* 侧边栏底部栏：上方为项目统计与刷新操作，下方为本应用快捷键速查 */
 .sidebar-footer {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 -10px;
+  padding: 7px 10px 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.sidebar-footer-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 0 -10px;
-  padding: 7px 10px;
-  border-top: 1px solid var(--border-soft);
 }
 
 .sidebar-footer-label {
@@ -1158,6 +1164,83 @@
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+/* 快捷键区独立分隔，保持与项目统计同级但视觉权重更低，不抢会话列表焦点 */
+.sidebar-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.sidebar-shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sidebar-shortcuts-title,
+.sidebar-shortcuts-note {
+  font-family: var(--mono);
+  line-height: 1.35;
+}
+
+.sidebar-shortcuts-title {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.sidebar-shortcuts-note {
+  font-size: 9px;
+  color: var(--text-faint);
+}
+
+.sidebar-shortcuts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 1px 0;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
+.sidebar-shortcut kbd,
+.workflow-panel-shortcut kbd {
+  flex: none;
+  padding: 1px 5px;
+  background: var(--bg-window);
+  border: 1px solid var(--border-soft);
+  border-bottom-color: var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.45;
+  white-space: nowrap;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.sidebar-shortcut span {
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-icon-btn {
@@ -2908,6 +2991,19 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 当前折叠卡片支持 Cmd/Ctrl + S 时，在关闭按钮旁给出可见键帽提示 */
+.workflow-panel-shortcut {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .workflow-panel-close {
