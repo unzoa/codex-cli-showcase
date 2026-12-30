@@ -1073,6 +1073,10 @@ const workflowMetaEl = document.querySelector('#workflow-meta')
 const pipelineCardEl = document.querySelector('#pipeline-card')
 // 步骤折叠面板是 React 孤岛：GlassCard（docs/card 原版组件）负责玻璃背景，三栏内容仍由本文件拼 HTML 传入
 const workflowPanelIsland = mountWorkflowPanel(workflowPanelEl)
+// 面板高度会随三栏内容、窗口宽度和侧边栏折叠状态变化：尺寸变化后重新计算对话流顶部的让位高度
+if ('ResizeObserver' in window && workflowPanelEl) {
+  new ResizeObserver(() => syncWorkflowPanelOffset()).observe(workflowPanelEl)
+}
 const workflowStages = [...(workflow.stages || [])].sort((a, b) => a.order - b.order)
 const workflowStageById = new Map(workflowStages.map((stage) => [stage.id, stage]))
 
@@ -1136,6 +1140,8 @@ let workflowExpandedId = null
 let workflowFollowActive = true
 let workflowSig = ''
 let workflowPanelSig = ''
+// 步骤折叠面板展开时写入对话流的顶部让位高度（px）；面板收起时为 0
+let workflowPanelOffset = 0
 let workflowTimer = 0
 
 /**
@@ -2609,6 +2615,34 @@ function workflowPanelDisplayOrder(stage) {
   return stage.order
 }
 
+/**
+ * 同步对话流顶部的「步骤面板让位」高度。
+ *
+ * 面板是绝对定位悬浮在对话流上的毛玻璃卡片，短对话（尤其新会话只有一轮消息）内容高度
+ * 不足以滚动，会被面板直接盖住。这里把面板实际占用的高度写入 --workflow-panel-offset，
+ * 交给 .conversation 的 padding-top 让位；面板收起或高度变化时按差额补偿 scrollTop，
+ * 保证当前阅读位置不跳动。
+ */
+function syncWorkflowPanelOffset() {
+  if (!workflowPanelEl) return
+  const panelGap = 12 // 面板底边与首条消息之间保留的呼吸间距（px）
+  // 面板隐藏时让位归零；可见时按面板实际底边到对话区顶边的距离计算
+  let next = 0
+  if (!workflowPanelEl.hidden) {
+    const panelBottom = workflowPanelEl.getBoundingClientRect().bottom
+    const conversationTop = conversation.getBoundingClientRect().top
+    next = Math.max(0, Math.ceil(panelBottom - conversationTop + panelGap))
+  }
+  if (next === workflowPanelOffset) return
+  // 先算差额再改 padding：让位增加多少，scrollTop 就同步加多少，屏幕上的消息位置保持不动
+  const delta = next - workflowPanelOffset
+  workflowPanelOffset = next
+  conversation.style.setProperty('--workflow-panel-offset', `${next}px`)
+  if (delta && conversation.scrollHeight > conversation.clientHeight) {
+    conversation.scrollTop = Math.max(0, conversation.scrollTop + delta)
+  }
+}
+
 // 渲染展开面板：左列阶段信息、中列动作、右列结果；签名不变时跳过重建，避免流式输出期间反复闪烁
 function renderWorkflowPanel() {
   if (!workflowPanelEl || !workflowPanelIsland) return
@@ -2618,6 +2652,8 @@ function renderWorkflowPanel() {
     workflowPanelSig = ''
     workflowPanelEl.hidden = true
     workflowPanelIsland.setContent('')
+    // 面板收起后撤销对话流顶部的让位留白
+    syncWorkflowPanelOffset()
     return
   }
   const activeOrder = workflowStageById.get(workflowActiveId)?.order ?? 0
@@ -2706,6 +2742,8 @@ function renderWorkflowPanel() {
         .join('')}
     </div>
   `)
+  // React 孤岛渲染完成后面板高度才会稳定，ResizeObserver 会补一次同步；这里先按当前尺寸让位，避免闪一下
+  syncWorkflowPanelOffset()
 }
 
 // 执行过程中 active 阶段变化时：仅「跟随 active」模式同步切到新 active；

@@ -28,7 +28,9 @@
   scrollbar-gutter: stable;
   /* 右侧留出空间给滚动条与轮次书签轨道，避免刻度压到用户气泡上 */
   /* 底部留白：12px 基础间距 + 输入框上方悬浮标签行（24px 高 + 8px 间距），避免末条消息被标签遮挡 */
-  padding: 20px 38px 44px 24px;
+  /* 顶部留白：20px 基础间距 + --workflow-panel-offset（步骤折叠面板展开时由 main.js 写入的面板高度），
+     避免悬浮的毛玻璃面板盖住短对话（尤其新会话只有一轮消息）的内容 */
+  padding: calc(20px + var(--workflow-panel-offset, 0px)) 38px 44px 24px;
 }
 
 .conversation::-webkit-scrollbar { width: 10px; }
