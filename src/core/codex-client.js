@@ -11,6 +11,7 @@ export class CodexClient {
     this.profileHandlers = new Set()
     this.gitStateHandlers = new Set()
     this.favoriteHandlers = new Set()
+    this.todoHandlers = new Set()
     this.pipelineHandlers = new Set()
     this.nextId = 1
 
@@ -69,6 +70,10 @@ export class CodexClient {
 
       if (message.t === 'favorites') {
         for (const fn of this.favoriteHandlers) fn(message)
+      }
+
+      if (message.t === 'todos') {
+        for (const fn of this.todoHandlers) fn(message.todos)
       }
 
       if (message.t === 'pipelines' || message.t === 'pipeline') {
@@ -206,6 +211,29 @@ export class CodexClient {
 
   onFavorites(fn) {
     this.favoriteHandlers.add(fn)
+  }
+
+  // Todo 共享存储：与收藏一样落到本地 Vite 服务，跨 Chrome PWA 与原生 WKWebView 同步
+  loadTodos() {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'todos-get' }))
+      })
+      .catch(() => {})
+  }
+
+  saveTodos(todos) {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'todos-save', todos }))
+      })
+      .catch(() => {})
+  }
+
+  onTodos(fn) {
+    this.todoHandlers.add(fn)
   }
 
   // 会话级角色流水线：页面启动时拉取全部，变更时按 threadId 落盘并广播给其它窗口

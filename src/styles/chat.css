@@ -1631,10 +1631,12 @@
 /* ============ 右侧文件变更栏 + 收藏栏 ============ */
 /* 侧边栏收起后整体隐藏，由标题栏的对应 icon 恢复；文件变更栏改为抽屉，不走 display:none，保留滑出动画 */
 .app.left-collapsed .sidebar,
-.app.right-collapsed .favorites-sidebar { display: none; }
+.app.right-collapsed .favorites-sidebar,
+.app.todo-collapsed .todo-sidebar { display: none; }
 
 .changes-sidebar,
-.favorites-sidebar {
+.favorites-sidebar,
+.todo-sidebar {
   width: 240px;
   flex: none;
   display: flex;
@@ -1647,7 +1649,8 @@
   scrollbar-gutter: stable;
 }
 
-.favorites-sidebar .sidebar-head {
+.favorites-sidebar .sidebar-head,
+.todo-sidebar .sidebar-head {
   justify-content: flex-start;
   gap: 6px;
 }
@@ -1666,8 +1669,10 @@
   transition: transform 0.22s ease, visibility 0.22s;
 }
 
-/* 收藏栏展开时抽屉贴着收藏栏左缘滑出，不遮挡收藏栏 */
-.app:not(.right-collapsed) .changes-sidebar { right: 240px; }
+/* 文件变更抽屉贴住仍在显示的右侧栏左缘：收藏栏与 Todo 栏各占 240px */
+.app:not(.right-collapsed) .changes-sidebar,
+.app:not(.todo-collapsed) .changes-sidebar { right: 240px; }
+.app:not(.right-collapsed):not(.todo-collapsed) .changes-sidebar { right: 480px; }
 
 /* 收起态：向右平移自身宽度隐藏，同时禁用交互与焦点，等待下一次点击滑入 */
 .app.changes-collapsed .changes-sidebar {
@@ -1682,8 +1687,14 @@
   z-index: 31;
 }
 
+.todo-sidebar {
+  position: relative;
+  z-index: 32;
+}
+
 .changes-count,
-.favorites-count {
+.favorites-count,
+.todo-count {
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--text-faint);
@@ -1691,7 +1702,8 @@
 
 .changes-list,
 .favorite-list,
-.recent-list {
+.recent-list,
+.todo-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1820,6 +1832,161 @@
   line-height: 1.6;
   color: var(--text-faint);
   text-align: center;
+}
+
+/* ============ 右侧 Todo 待办栏 ============ */
+.todo-add {
+  display: flex;
+  gap: 6px;
+}
+
+.todo-input,
+.todo-search,
+.todo-edit-input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 8px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--bg-code);
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+}
+
+.todo-input:focus,
+.todo-search:focus,
+.todo-edit-input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+.todo-search {
+  width: 100%;
+  flex: none;
+}
+
+.todo-search::placeholder,
+.todo-input::placeholder { color: var(--text-faint); }
+
+.todo-add-btn {
+  flex: none;
+  width: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--text-dim);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.todo-add-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.todo-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+
+.todo-item:hover { background: var(--bg-hover); }
+
+.todo-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: transparent;
+  background: transparent;
+  border: 1px solid var(--border-hover);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.todo-check svg {
+  width: 10px;
+  height: 10px;
+}
+
+.todo-check:hover { border-color: var(--accent); }
+
+.todo-item.done .todo-check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.todo-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+  word-break: break-word;
+  white-space: pre-wrap;
+  cursor: text;
+}
+
+.todo-item.done .todo-text {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+
+.todo-remove {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-faint);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
+}
+
+.todo-item:hover .todo-remove,
+.todo-remove:focus-visible { opacity: 1; }
+
+.todo-remove:hover {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.todo-edit-input {
+  flex: 1;
+  width: 100%;
+  padding: 1px 6px;
+  font-size: 12.5px;
 }
 
 /* 侧边栏右键菜单：项目为「重命名」「移除」，历史记录为「重命名」「删除」 */
@@ -2628,7 +2795,8 @@
 }
 
 :root[data-theme='cyberpunk'] .changes-sidebar,
-:root[data-theme='cyberpunk'] .favorites-sidebar {
+:root[data-theme='cyberpunk'] .favorites-sidebar,
+:root[data-theme='cyberpunk'] .todo-sidebar {
   background:
     linear-gradient(180deg, rgba(255, 46, 166, 0.055), transparent 180px),
     var(--bg-elevated);
@@ -3652,4 +3820,4 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 }
 
 /* 隐藏顶部对话标题栏：步骤条直接贴住 chat 顶部；左右侧栏有折叠时仍显示，保留重新展开侧栏的按钮 */
-.app:not(.left-collapsed):not(.right-collapsed) .chat-titlebar { display: none; }
+.app:not(.left-collapsed):not(.right-collapsed):not(.todo-collapsed) .chat-titlebar { display: none; }

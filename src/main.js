@@ -226,6 +226,7 @@ document.querySelector('#app').innerHTML = `
           <ul class="sidebar-shortcuts-list">
             <li class="sidebar-shortcut"><kbd>⌘/Ctrl + [</kbd><span>左侧栏折叠 / 展开</span></li>
             <li class="sidebar-shortcut"><kbd>⌘/Ctrl + ]</kbd><span>右侧栏折叠 / 展开</span></li>
+            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + T</kbd><span>Todo 栏折叠 / 展开</span></li>
             <li class="sidebar-shortcut"><kbd>⌘/Ctrl + S</kbd><span>折叠卡片展开 / 收起</span></li>
             <li class="sidebar-shortcut"><kbd>⌘/Ctrl + L</kbd><span>文件变更栏打开 / 收起</span></li>
             <li class="sidebar-shortcut"><kbd>⌘/Ctrl + ↓</kbd><span>对话流滚动到底部</span></li>
@@ -260,6 +261,11 @@ document.querySelector('#app').innerHTML = `
             <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
             <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
             <path d="M6.2 5.8L4 8l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="sidebar-icon-btn" id="btn-open-todo" type="button" title="打开 Todo 栏 (⌘/Ctrl + T)" aria-label="打开 Todo 栏" aria-keyshortcuts="Meta+T Control+T" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.5 4l1.2 1.2L6 2.8M2.5 8.5l1.2 1.2L6 7.3M2.5 13l1.2 1.2L6 11.8M8 4h5.5M8 8.5h5.5M8 13h5.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
       </div>
@@ -415,6 +421,26 @@ document.querySelector('#app').innerHTML = `
       <div class="favorite-list" id="favorite-list"></div>
       <div class="recent-list" id="recent-list" title="↑ / ↓ 切换最近记录中的会话"></div>
     </aside>
+
+    <aside class="todo-sidebar" id="todo-sidebar" aria-label="Todo 待办">
+      <div class="sidebar-head">
+        <button class="sidebar-icon-btn" id="btn-collapse-todo" type="button" title="收起 Todo 栏 (⌘/Ctrl + T)" aria-label="收起 Todo 栏" aria-keyshortcuts="Meta+T Control+T">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M4.8 5.8L7 8l-2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <span class="brand">Todo</span>
+        <span class="todo-count" id="todo-count" title="已完成 / 总数">0/0</span>
+      </div>
+      <form class="todo-add" id="todo-add-form" autocomplete="off">
+        <input class="todo-input" id="todo-input" type="text" maxlength="200" placeholder="添加待办，Enter 保存" aria-label="添加待办" autocomplete="off" spellcheck="false">
+        <button class="todo-add-btn" type="submit" title="添加待办" aria-label="添加待办">＋</button>
+      </form>
+      <input class="todo-search" id="todo-search" type="search" placeholder="搜索待办…" aria-label="搜索待办" autocomplete="off" spellcheck="false">
+      <div class="todo-list" id="todo-list"></div>
+    </aside>
   </div>
 
   <div id="modal-root"></div>
@@ -452,6 +478,12 @@ const favoriteList = document.querySelector('#favorite-list')
 const recentList = document.querySelector('#recent-list')
 const favoritesCount = document.querySelector('#favorites-count')
 const favoritesSidebar = document.querySelector('#favorites-sidebar')
+const todoSidebar = document.querySelector('#todo-sidebar')
+const todoList = document.querySelector('#todo-list')
+const todoCount = document.querySelector('#todo-count')
+const todoInput = document.querySelector('#todo-input')
+const todoAddForm = document.querySelector('#todo-add-form')
+const todoSearch = document.querySelector('#todo-search')
 const changesSidebar = document.querySelector('#changes-sidebar')
 const changesList = document.querySelector('#changes-list')
 const changesCount = document.querySelector('#changes-count')
@@ -461,6 +493,8 @@ const btnCollapseLeft = document.querySelector('#btn-collapse-left')
 const btnOpenLeft = document.querySelector('#btn-open-left')
 const btnCollapseRight = document.querySelector('#btn-collapse-right')
 const btnOpenRight = document.querySelector('#btn-open-right')
+const btnCollapseTodo = document.querySelector('#btn-collapse-todo')
+const btnOpenTodo = document.querySelector('#btn-open-todo')
 const btnToggleChanges = document.querySelector('#btn-toggle-changes')
 const btnCollapseChanges = document.querySelector('#btn-collapse-changes')
 const composerProjectEl = document.querySelector('#composer-project')
@@ -490,6 +524,7 @@ const THREAD_PREFS_KEY = 'codex-thread-prefs'
 const HIDDEN_PROJECTS_KEY = 'codex-hidden-projects'
 const PROJECT_NAMES_KEY = 'codex-project-names'
 const FAVORITE_THREADS_KEY = 'codex-favorite-threads'
+const TODOS_KEY = 'codex-todos'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
 const CHANGES_WIDTH_KEY = 'codex-changes-sidebar-width'
 const THEME_KEY = 'codex-theme'
@@ -512,9 +547,11 @@ function loadSidebarCollapsed() {
       right: Boolean(raw.right),
       // 文件变更栏默认收起，仅在点击标题栏 icon 后展开，避免初次进入挤占对话区
       changes: raw.changes === undefined ? true : Boolean(raw.changes),
+      // Todo 栏默认展开，位于收藏栏右侧
+      todo: Boolean(raw.todo),
     }
   } catch {
-    return { left: false, right: false, changes: true }
+    return { left: false, right: false, changes: true, todo: false }
   }
 }
 
@@ -720,6 +757,57 @@ function applyFavoriteThreadsFromServer(profile, favorites) {
   renderThreadList()
 }
 
+// ---------- Todo 待办持久化 ----------
+// 清洗 Todo 列表：只保留带 id 与文本的条目，长度与时间字段统一兜底，损坏数据直接丢弃
+function sanitizeTodos(list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .filter((todo) => todo && typeof todo.id === 'string' && todo.id && typeof todo.text === 'string')
+    .map((todo) => ({
+      id: todo.id,
+      text: todo.text.slice(0, 200),
+      done: Boolean(todo.done),
+      createdAt: Number(todo.createdAt) || Date.now(),
+      updatedAt: Number(todo.updatedAt) || Number(todo.createdAt) || Date.now(),
+    }))
+}
+
+// 读取浏览器本地缓存的 Todo，服务端数据到达前先用它首屏渲染
+function loadTodos() {
+  try {
+    return sanitizeTodos(JSON.parse(localStorage.getItem(TODOS_KEY) || '[]'))
+  } catch {
+    return []
+  }
+}
+
+function writeTodosLocal(todos) {
+  try {
+    localStorage.setItem(TODOS_KEY, JSON.stringify(todos))
+  } catch {
+    // 存储不可用时仅保留内存中的 Todo
+  }
+}
+
+// 持久化 Todo：本地缓存 + 共享服务端，Chrome PWA 与原生 App 保持一致
+function persistTodos() {
+  writeTodosLocal(state.todos)
+  client.saveTodos(state.todos)
+}
+
+// 接收服务端共享 Todo：服务端从未保存过时把本地缓存迁移上去，有记录时以服务端为准
+function applyTodosFromServer(todos) {
+  if (todos === null) {
+    if (state.todos.length) client.saveTodos(state.todos)
+    return
+  }
+  const next = sanitizeTodos(todos)
+  writeTodosLocal(next)
+  if (JSON.stringify(state.todos) === JSON.stringify(next)) return
+  state.todos = next
+  renderTodoList()
+}
+
 // 旧版 profile 指纹把整个 config.toml 也算了进去，codex 写项目信任等配置时会误判成切换。
 // 指纹改为只看 auth.json 后，把旧指纹 key 下的收藏/隐藏项目一次性并入当前 profile，避免升级后读空
 const PROFILE_STORAGE_VERSION_KEY = 'codex-profile-storage-version'
@@ -811,6 +899,8 @@ const state = {
   projectNames: loadProjectNames(profileHash),
   // 用户收藏到右侧栏的会话快照，按收藏栏当前展示顺序保存，支持拖拽调整
   favoriteThreads: loadFavoriteThreads(profileHash),
+  // 右侧 Todo 栏的待办列表，不区分 profile，通过本地服务跨窗口共享
+  todos: loadTodos(),
   // 文件变更栏里已展开 diff 的文件路径，实时更新重绘时保留展开状态
   expandedChanges: new Set(),
   // 文件变更栏宽度，支持拖拽左侧分隔条调整并跨刷新保留
@@ -6345,6 +6435,138 @@ function renderFavoriteList() {
   renderRecentList()
 }
 
+// ---------- 右侧 Todo 待办栏 ----------
+let todoListHtml = null
+// 正在行内编辑的 Todo id：编辑期间暂停重绘，结束输入后再统一刷新
+let todoEditingId = null
+
+function makeTodoId() {
+  return (
+    globalThis.crypto?.randomUUID?.() ||
+    `todo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  )
+}
+
+// 新增待办：新条目置顶，空白内容不创建
+function addTodo(text) {
+  const value = String(text || '').trim()
+  if (!value) return false
+  const now = Date.now()
+  state.todos.unshift({
+    id: makeTodoId(),
+    text: value.slice(0, 200),
+    done: false,
+    createdAt: now,
+    updatedAt: now,
+  })
+  persistTodos()
+  renderTodoList()
+  return true
+}
+
+// 勾选 / 取消勾选：只切 done 状态，不改变排序
+function toggleTodo(id) {
+  const todo = state.todos.find((item) => item.id === id)
+  if (!todo) return
+  todo.done = !todo.done
+  todo.updatedAt = Date.now()
+  persistTodos()
+  renderTodoList()
+}
+
+// 修改待办文本：空白内容视为取消，不覆盖原值
+function updateTodoText(id, text) {
+  const value = String(text || '').trim()
+  const todo = state.todos.find((item) => item.id === id)
+  if (!todo || !value || todo.text === value) return false
+  todo.text = value.slice(0, 200)
+  todo.updatedAt = Date.now()
+  persistTodos()
+  return true
+}
+
+function removeTodo(id) {
+  const next = state.todos.filter((item) => item.id !== id)
+  if (next.length === state.todos.length) return
+  state.todos = next
+  persistTodos()
+  renderTodoList()
+}
+
+// 渲染 Todo 列表：搜索框按关键字过滤，已完成条目置灰划线
+function renderTodoList() {
+  if (todoEditingId) return
+  const total = state.todos.length
+  const done = state.todos.filter((todo) => todo.done).length
+  const countText = `${done}/${total}`
+  if (todoCount.textContent !== countText) todoCount.textContent = countText
+  const keyword = todoSearch.value.trim().toLowerCase()
+  const visible = keyword
+    ? state.todos.filter((todo) => todo.text.toLowerCase().includes(keyword))
+    : state.todos
+  const html = visible.length
+    ? visible
+        .map(
+          (todo) => `
+        <div class="todo-item${todo.done ? ' done' : ''}" data-todo-id="${escapeHtml(todo.id)}">
+          <button class="todo-check" type="button" role="checkbox" aria-checked="${todo.done}"
+            data-todo-toggle="${escapeHtml(todo.id)}" title="${todo.done ? '标记为未完成' : '标记为完成'}"
+            aria-label="${todo.done ? '标记为未完成' : '标记为完成'}">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.4 2.4 4.6-5.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <span class="todo-text" data-todo-text="${escapeHtml(todo.id)}" title="双击编辑">${escapeHtml(todo.text)}</span>
+          <button class="todo-remove" type="button" data-todo-remove="${escapeHtml(todo.id)}" title="删除待办" aria-label="删除待办">×</button>
+        </div>`,
+        )
+        .join('')
+    : `<div class="favorite-empty">${total ? '没有匹配的待办' : '暂无待办，输入内容按 Enter 添加'}</div>`
+  if (todoListHtml === html) return
+  todoListHtml = html
+  syncHtmlKeepingScroll(todoList, html, todoSidebar)
+}
+
+// 双击 Todo 文本进入行内编辑：Enter 或失焦保存，Esc 取消
+function beginTodoEdit(textEl) {
+  if (todoEditingId) return
+  const item = textEl.closest('[data-todo-id]')
+  const id = item?.dataset.todoId
+  const todo = state.todos.find((entry) => entry.id === id)
+  if (!todo) return
+  todoEditingId = id
+  const editor = document.createElement('input')
+  editor.className = 'todo-edit-input'
+  editor.type = 'text'
+  editor.maxLength = 200
+  editor.value = todo.text
+  editor.setAttribute('aria-label', '编辑待办')
+  textEl.replaceWith(editor)
+  editor.focus()
+  editor.select()
+  let finished = false
+  const finish = (commit) => {
+    if (finished) return
+    finished = true
+    const value = editor.value
+    todoEditingId = null
+    if (commit) updateTodoText(id, value)
+    // 编辑期间暂停了重绘，结束时清掉缓存强制写回最新列表
+    todoListHtml = null
+    renderTodoList()
+  }
+  editor.addEventListener('keydown', (e) => {
+    if (e.isComposing) return
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      finish(true)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      finish(false)
+    }
+  })
+  editor.addEventListener('blur', () => finish(true))
+}
+
 // 最近记录按更新时间倒序截取前 N 条，过滤已移除项目；渲染与上下切换共用同一顺序
 function getRecentThreads() {
   return state.threads
@@ -7279,6 +7501,11 @@ client.onFavorites(({ profile, favorites }) => {
   applyFavoriteThreadsFromServer(profile, favorites)
 })
 
+// Todo 来自本窗口保存后的广播或其它窗口的变更，统一以服务端列表为准
+client.onTodos((todos) => {
+  applyTodosFromServer(todos)
+})
+
 // 会话级角色流水线：启动拉取全部；单条变化（按 threadId）来自本窗口保存后的广播或其它窗口
 client.onPipelines((message) => {
   if (message.t === 'pipelines') applyPipelinesFromServer(message.pipelines)
@@ -7390,14 +7617,17 @@ btnCollapseProjects.addEventListener('click', collapseAllProjects)
 
 // 左右侧边栏与文件变更栏折叠/打开：收藏栏收起后「打开」icon 出现在标题栏右侧
 function applySidebarCollapsed() {
-  const { left, right, changes } = state.sidebarCollapsed
+  const { left, right, changes, todo } = state.sidebarCollapsed
   setClassFlag(appEl, 'left-collapsed', left)
   setClassFlag(appEl, 'right-collapsed', right)
   setClassFlag(appEl, 'changes-collapsed', changes)
+  setClassFlag(appEl, 'todo-collapsed', todo)
   const hideLeftOpen = !left
   if (btnOpenLeft.hidden !== hideLeftOpen) btnOpenLeft.hidden = hideLeftOpen
   const hideRightOpen = !right
   if (btnOpenRight.hidden !== hideRightOpen) btnOpenRight.hidden = hideRightOpen
+  const hideTodoOpen = !todo
+  if (btnOpenTodo.hidden !== hideTodoOpen) btnOpenTodo.hidden = hideTodoOpen
   // 标题栏的文件变更 icon 常驻，用激活态表示侧栏当前已展开
   const changesActive = !changes
   setClassFlag(btnToggleChanges, 'active', changesActive)
@@ -7419,6 +7649,8 @@ btnCollapseLeft.addEventListener('click', () => toggleSidebar('left'))
 btnOpenLeft.addEventListener('click', () => toggleSidebar('left'))
 btnCollapseRight.addEventListener('click', () => toggleSidebar('right'))
 btnOpenRight.addEventListener('click', () => toggleSidebar('right'))
+btnCollapseTodo.addEventListener('click', () => toggleSidebar('todo'))
+btnOpenTodo.addEventListener('click', () => toggleSidebar('todo'))
 btnToggleChanges.addEventListener('click', () => {
   toggleSidebar('changes')
   // 打开文件变更栏时主动刷新一次，避免展示提交前的旧列表
@@ -7495,7 +7727,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
   if (e.isComposing || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
   if (modalRoot.childElementCount) return
-  if (branchMenuOpen || !contextMenu.hidden || favoriteDrag?.started || titleEditing) return
+  if (branchMenuOpen || !contextMenu.hidden || favoriteDrag?.started || titleEditing || todoEditingId) return
   if (!state.turnActive || !state.threadId) return
   e.preventDefault()
   stop()
@@ -7562,6 +7794,15 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault()
   if (e.isComposing || e.repeat) return
   toggleSidebar('changes')
+})
+
+// 全局快捷键：Cmd/Ctrl + T 折叠/展开右侧 Todo 栏，阻止浏览器默认的新建标签页
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+  if (e.key.toLowerCase() !== 't' && e.code !== 'KeyT') return
+  e.preventDefault()
+  if (e.isComposing || e.repeat) return
+  toggleSidebar('todo')
 })
 
 // 全局快捷键：Cmd/Ctrl + ↓ 把当前对话流滚到最底部，并恢复自动跟随
@@ -7683,6 +7924,33 @@ favoriteList.addEventListener('click', (e) => {
     // 打开会话后仅在所属项目已展开时同步定位左侧记录
     openThread(threadId).then(() => revealThreadInSidebar(threadId))
   }
+})
+
+// 右侧 Todo 栏：表单添加、搜索过滤、勾选完成、双击编辑、删除
+todoAddForm.addEventListener('submit', (e) => {
+  e.preventDefault()
+  if (addTodo(todoInput.value)) todoInput.value = ''
+  todoInput.focus()
+})
+
+todoSearch.addEventListener('input', () => {
+  todoListHtml = null
+  renderTodoList()
+})
+
+todoList.addEventListener('click', (e) => {
+  const toggle = e.target.closest('[data-todo-toggle]')
+  if (toggle) {
+    toggleTodo(toggle.dataset.todoToggle)
+    return
+  }
+  const remove = e.target.closest('[data-todo-remove]')
+  if (remove) removeTodo(remove.dataset.todoRemove)
+})
+
+todoList.addEventListener('dblclick', (e) => {
+  const textEl = e.target.closest('.todo-text')
+  if (textEl) beginTodoEdit(textEl)
 })
 
 // 收藏栏拖拽排序：按住左侧手柄后移动超过 4px 才进入拖拽，避免普通点击误触
@@ -7997,6 +8265,8 @@ async function init() {
   setCwd(document.querySelector('meta[name="codex-cwd"]')?.content ?? null)
   renderFavoriteList()
   client.loadFavorites(state.profileHash)
+  renderTodoList()
+  client.loadTodos()
   // 会话级角色流水线：启动时拉回全部进度，按 threadId 挂到对应会话上
   client.loadPipelines()
   renderFileChanges()

@@ -20,6 +20,7 @@
 - **右侧最近记录**：位于收藏栏下方，跨项目按更新时间倒序展示最新 10 条，显示所属项目和当前工作流步骤，不受左侧项目折叠状态影响，可单独折叠。当焦点不在输入控件内、右侧栏和最近记录均已展开且没有弹窗或菜单时，可用 `↑` / `↓` 切换上一条 / 下一条会话；当前会话不在列表时落到第一条。`⌘ / Ctrl + ]` 可折叠或展开整个右侧栏。
 - **会话重命名**：支持标题栏铅笔按钮、双击标题、双击左侧 / 收藏 / 最近记录中的会话标题，以及右键菜单重命名；编辑时 `Enter` 或失焦保存，`Esc` 取消，空内容视为取消。
 - **收藏与排序**：左侧会话和最近记录的星标可加入右侧收藏栏；点击收藏记录会打开会话，左侧栏收起时会恢复显示，若所属项目已手动展开则滚动定位到该记录。拖动收藏记录左侧手柄可调整顺序，靠近边缘自动滚动，`Esc` 取消本次拖拽；收藏按 profile 保存到 `~/.codex/web-controller-state.json`，Chrome PWA 与原生 WKWebView App 共享同一份顺序。
+- **Todo 待办栏**：位于收藏栏右侧，支持新增（输入后按 `Enter` 或点 `＋`）、勾选完成、双击文本行内编辑（`Enter` 或失焦保存，`Esc` 取消）、删除以及按关键字搜索；待办不区分 profile，与收藏共用 `~/.codex/web-controller-state.json` 并由 Chrome PWA 与原生 WKWebView App 共享。`⌘ / Ctrl + T` 可折叠或展开 Todo 栏。
 
 ### 工作流步骤与面板
 
@@ -70,7 +71,7 @@
 ### 界面与 PWA
 
 - **深色 / 浅色 / 赛博朋克主题**：点击主题按钮按「深色 → 浅色 → 赛博朋克」循环切换并持久化，刷新后保持当前风格。
-- **可折叠布局**：左侧项目栏、右侧收藏栏和文件变更抽屉均可收起或展开，快捷键分别为 `⌘ / Ctrl + [`、`⌘ / Ctrl + ]` 和 `⌘ / Ctrl + L`；折叠状态与文件变更栏宽度跨刷新保留。
+- **可折叠布局**：左侧项目栏、右侧收藏栏、Todo 栏和文件变更抽屉均可收起或展开，快捷键分别为 `⌘ / Ctrl + [`、`⌘ / Ctrl + ]`、`⌘ / Ctrl + T` 和 `⌘ / Ctrl + L`；折叠状态与文件变更栏宽度跨刷新保留。
 - **悬停快捷键提示**：将鼠标悬停在带快捷键的按钮或区域上（包括侧栏折叠、文件变更、工作流活跃步骤、最近记录、输入框、发送 / 停止按钮、标题编辑和菜单等）会显示对应 tooltip。
 - **PWA 支持**：构建产物包含 `manifest.webmanifest` 与 Service Worker，可安装为独立窗口应用。
 
@@ -158,7 +159,7 @@ npm run dev
 ### 9. 主题、快捷键与折叠布局
 
 - 点击主题按钮按「深色 → 浅色 → 赛博朋克」循环切换，刷新后保持当前主题。
-- `⌘ / Ctrl + [` 折叠 / 展开左侧项目栏，`⌘ / Ctrl + ]` 折叠 / 展开右侧收藏栏，`⌘ / Ctrl + L` 打开 / 收起文件变更抽屉；折叠状态跨刷新保留。
+- `⌘ / Ctrl + [` 折叠 / 展开左侧项目栏，`⌘ / Ctrl + ]` 折叠 / 展开右侧收藏栏，`⌘ / Ctrl + T` 折叠 / 展开右侧 Todo 栏，`⌘ / Ctrl + L` 打开 / 收起文件变更抽屉；折叠状态跨刷新保留。
 - 将鼠标悬停在对应按钮或区域上可查看快捷键 tooltip；完整按键清单见下方「快捷键」章节。
 
 ### 10. 安装为 PWA
@@ -189,6 +190,7 @@ npm run dev
 | --- | --- |
 | `⌘ / Ctrl + [` | 折叠或展开左侧项目栏 |
 | `⌘ / Ctrl + ]` | 折叠或展开右侧收藏栏（含最近记录） |
+| `⌘ / Ctrl + T` | 折叠或展开右侧 Todo 待办栏 |
 | `⌘ / Ctrl + S` | 展开或收起当前对话流中活跃工作流步骤的详情面板 |
 | `⌘ / Ctrl + L` | 打开或收起右侧「文件变更」抽屉 |
 | `⌘ / Ctrl + ↓` | 将当前对话流滚动到底部，并恢复自动跟随 |
@@ -217,7 +219,7 @@ npm run dev
 - `server/codex-bridge.js`：启动 `codex app-server --stdio`，转发 JSON-RPC；监听 `~/.codex` 配置与 profile 变化并重启子进程。
 - `server/provider-proxy.js`：在配置了自定义 provider 时启动本地透明代理，捕获上游 429 / 用量限制响应体和恢复时间。
 - `server/git-branch.js`：监听项目 `.git`，同步分支、待拉取 / 待推送数、未提交文件、合并状态和冲突列表，并执行 `git checkout`、`git merge`、冲突解决和 `git push`。
-- `server/favorites-store.js`：按 profile 将收藏顺序保存到 `~/.codex/web-controller-state.json`，供 Chrome PWA 与原生 App 共享。
+- `server/favorites-store.js`：按 profile 将收藏顺序、全局保存 Todo 待办到 `~/.codex/web-controller-state.json`，供 Chrome PWA 与原生 App 共享。
 - `server/session-pipeline-store.js`：按 `threadId` 保存会话级四角色流水线状态到 `~/.codex/session-pipeline.json`，供 Chrome PWA 与原生 App 共享。
 - `server/open-in-editor.js`：调用本机 VS Code 打开文件并定位到指定行、列。
 - `server/vite-plugin.js`：挂载 `/codex-ws`，用每次启动随机生成的令牌校验连接，并注入页面的 token、工作目录和 profile 指纹。

@@ -14,7 +14,12 @@ import {
   listProfiles,
   switchProfile,
 } from './codex-bridge.js'
-import { readProfileFavorites, writeProfileFavorites } from './favorites-store.js'
+import {
+  readProfileFavorites,
+  readTodos,
+  writeProfileFavorites,
+  writeTodos,
+} from './favorites-store.js'
 import { openInVsCode } from './open-in-editor.js'
 import { readSessionPipelines, writeSessionPipeline } from './session-pipeline-store.js'
 import {
@@ -219,6 +224,16 @@ export function codexAppServer() {
             const profile = typeof message.profile === 'string' ? message.profile : ''
             const favorites = writeProfileFavorites(profile, message.favorites)
             broadcast({ t: 'favorites', profile, favorites })
+          }
+
+          // Todo 待办由本地服务共享存储：不区分 profile，跨窗口读写同一份数据
+          if (message.t === 'todos-get') {
+            send({ t: 'todos', todos: readTodos() })
+          }
+
+          if (message.t === 'todos-save') {
+            const todos = writeTodos(message.todos)
+            broadcast({ t: 'todos', todos })
           }
 
           // 会话级角色流水线：读取全部会话进度；单条保存后广播给其它已打开的窗口
