@@ -3133,6 +3133,13 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 
 .workflow-meta-select:hover { border-color: var(--border-hover); }
 
+.workflow-mode-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .workflow-mode-radio {
   display: inline-flex;
   align-items: center;
@@ -3182,6 +3189,114 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 .workflow-mode-option.disabled {
   opacity: 0.48;
   cursor: not-allowed;
+}
+
+/* 「?」说明按钮：让 tooltip 可发现，并在锁定态下仍可通过键盘或鼠标查看原因 */
+.workflow-mode-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg-window);
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: help;
+  transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+
+.workflow-mode-help:hover,
+.workflow-mode-help:focus {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.workflow-mode-help:focus-visible {
+  outline: 1px solid var(--accent-border);
+  outline-offset: 1px;
+}
+
+/* 模式说明浮层：相对模式胶囊右对齐并盖在步骤面板之上，避免被步骤条裁切 */
+.workflow-mode-tooltip {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: min(360px, 80vw);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-menu);
+  color: var(--text-dim);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-3px);
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s;
+  pointer-events: none;
+}
+
+/* 鼠标悬停整组、点击 / 聚焦「?」按钮，或键盘聚焦 radio 时显示；鼠标点选选项本身不常驻 */
+.workflow-mode-switch:hover .workflow-mode-tooltip,
+.workflow-mode-switch:has(.workflow-mode-help:focus) .workflow-mode-tooltip,
+.workflow-mode-switch:has(:focus-visible) .workflow-mode-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.workflow-mode-tooltip-title {
+  margin-bottom: 6px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.workflow-mode-tooltip-list {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workflow-mode-tooltip-list strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.workflow-mode-tooltip-rule {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.workflow-mode-tooltip-rule strong {
+  color: var(--yellow);
+  font-weight: 600;
+}
+
+.workflow-mode-tooltip-lock {
+  display: block;
+  margin-top: 4px;
+  color: var(--yellow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-mode-tooltip { transition: none; }
 }
 
 .workflow-meta-done { color: var(--green); }

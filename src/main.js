@@ -1457,10 +1457,25 @@ const FAST_ROLE_STATUS_LABEL = {
 const PIPELINE_MODE_LOCKED_STATUSES = new Set(['working', 'waiting_review', 'awaiting_start', 'blocked'])
 // 流程模式三选一：审批模式保留逐角色审批，快速模式连续流转，极速模式不经过角色直接与 AI 对话
 const PIPELINE_MODE_OPTIONS = [
-  { value: 'approval', label: '审批模式', title: '角色完成后进入待审批，审批通过后自动开始下一角色' },
-  { value: 'fast', label: '快速模式', title: '跳过角色间审批并连续执行到测试员工结束' },
-  { value: 'turbo', label: '极速模式', title: '不经过四个角色，消息直接交给 AI 对话' },
+  {
+    value: 'approval',
+    label: '审批模式',
+    description: '四个角色逐角色执行，每个角色完成后需人工审批，通过后自动流转下一角色',
+  },
+  {
+    value: 'fast',
+    label: '快速模式',
+    description: '四个角色按顺序连续执行到测试结束，跳过角色间审批，保留工具级审批',
+  },
+  {
+    value: 'turbo',
+    label: '极速模式',
+    description: '不经过四个角色，消息直接交给 AI 对话',
+  },
 ]
+// 切换原则：整组模式在本轮运行中锁定，结束后改选只影响下一轮，避免中途切换改变当前轮流程
+const PIPELINE_MODE_SWITCH_RULE =
+  '本轮运行中不可切换；本轮结束或失败停止后可重新选择，新模式从下一轮开始生效。'
 const PIPELINE_MODES = PIPELINE_MODE_OPTIONS.map((option) => option.value)
 // 状态在内存与落盘里一律用英文键（pending / working / …）；旧数据可能误把中文标签存了进去，按标签反查回键
 const ROLE_STATUS_BY_LABEL = new Map(Object.entries(ROLE_STATUS_LABEL).map(([key, label]) => [label, key]))
@@ -1719,7 +1734,15 @@ function nextRoleAfter(roleId) {
   return index >= 0 ? ROLE_ORDER[index + 1] || null : null
 }
 
-// 每个角色的展示状态：流水线启动后以状态机为准；没有流水线的老会话按被动识别推断（保持旧体验）
+/**
+ * 计算步骤条展示所需的角色状态和当前会话流水线。
+ *
+ * 已启动轮次时以流水线状态机为准；没有轮次或尚未开始时按对话内容被动识别角色状态。
+ * 无论流水线是否已有轮次，都把真实流水线返回给渲染层，避免模式 radio 错读新会话草稿值，
+ * 导致点击模式后状态已落盘但界面仍显示旧模式。
+ *
+ * @returns {{states: Record<string, string>, pipeline: object|null}} 角色展示状态与当前会话流水线
+ */
 function workflowRoleStatesForRender() {
   const pipeline = currentPipeline()
   const states = {}
@@ -1727,6 +1750,7 @@ function workflowRoleStatesForRender() {
     for (const role of roleList) states[role.id] = pipelineRoleStatus(pipeline, role.id)
     return { states, pipeline }
   }
+  // 尚无轮次时角色状态仍按对话识别，但流程模式必须继续取自当前会话自己的流水线
   const activeId = stageRoleId(workflowActiveId)
   const activeIndex = activeId ? ROLE_ORDER.indexOf(activeId) : -1
   for (const role of roleList) {
@@ -1734,7 +1758,7 @@ function workflowRoleStatesForRender() {
     states[role.id] =
       activeIndex === -1 ? 'pending' : index < activeIndex ? 'approved' : index === activeIndex ? 'working' : 'pending'
   }
-  return { states, pipeline: null }
+  return { states, pipeline }
 }
 
 // ---------- 需求入口识别：禅道链接 / 本地需求文档路径 / 手动文本 ----------
@@ -2322,16 +2346,38 @@ function renderWorkflowMeta(pipeline) {
   } else if (pipeline && pipeline.status === 'failed') {
     parts.push('<span class="workflow-meta-done failed">本轮执行失败</span>')
   }
-  const lockedHint = locked ? '（本轮运行中不可切换）' : ''
   const disabled = locked ? ' disabled' : ''
   // 三选一 radio：同一时刻只能选中一项；运行中整组 disabled，点击也不改变当前模式
-  const options = PIPELINE_MODE_OPTIONS.map(
-    (option) => `<label class="workflow-mode-option${mode === option.value ? ' checked' : ''}${locked ? ' disabled' : ''}" title="${escapeHtml(option.title)}${lockedHint}">
-      <input type="radio" name="pipeline-mode" value="${option.value}" data-pipeline-mode-radio${mode === option.value ? ' checked' : ''}${disabled}>
+  const options = PIPELINE_MODE_OPTIONS.map((option) => {
+    const checked = mode === option.value ? ' checked' : ''
+    // 无障碍名称带上模式说明，读屏切换选项时不必只听到模式名
+    const ariaLabel = `${escapeHtml(option.label)}：${escapeHtml(option.description)}`
+    return `<label class="workflow-mode-option${mode === option.value ? ' checked' : ''}${locked ? ' disabled' : ''}">
+      <input type="radio" name="pipeline-mode" value="${option.value}" data-pipeline-mode-radio aria-label="${ariaLabel}"${checked}${disabled}>
       <span>${escapeHtml(option.label)}</span>
-    </label>`,
+    </label>`
+  }).join('')
+  // 模式说明与切换原则共用同一浮层：悬停 / 聚焦时显示，运行中追加锁定提示，避免用户误以为可以中途切换
+  const modeDescriptionItems = PIPELINE_MODE_OPTIONS.map(
+    (option) =>
+      `<li><strong>${escapeHtml(option.label)}</strong>：${escapeHtml(option.description)}</li>`,
   ).join('')
-  parts.push(`<div class="workflow-mode-radio" role="radiogroup" aria-label="流程模式">${options}</div>`)
+  const lockedTip = locked
+    ? '<span class="workflow-mode-tooltip-lock">当前本轮运行中，模式已锁定，结束后自动解锁。</span>'
+    : ''
+  const modeTooltip = `<div class="workflow-mode-tooltip" id="workflow-mode-tooltip" role="tooltip">
+    <div class="workflow-mode-tooltip-title">流程模式说明</div>
+    <ul class="workflow-mode-tooltip-list">${modeDescriptionItems}</ul>
+    <div class="workflow-mode-tooltip-rule">
+      <strong>切换原则</strong>：${escapeHtml(PIPELINE_MODE_SWITCH_RULE)}${lockedTip}
+    </div>
+  </div>`
+  // 说明按钮让不熟悉悬停的用户也能发现 tooltip；锁定态下按钮仍可聚焦查看原因
+  parts.push(`<div class="workflow-mode-switch">
+    <div class="workflow-mode-radio" role="radiogroup" aria-label="流程模式" aria-describedby="workflow-mode-tooltip">${options}</div>
+    <button class="workflow-mode-help" type="button" aria-label="查看流程模式说明与切换原则" aria-describedby="workflow-mode-tooltip">?</button>
+    ${modeTooltip}
+  </div>`)
   workflowMetaEl.hidden = false
   workflowMetaEl.innerHTML = parts.join('')
 }
