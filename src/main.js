@@ -815,8 +815,8 @@ const state = {
   workflowByThread: new Map(),
   // 会话级角色流水线：threadId -> { cycle, mode, auto, fastMode, status, currentRole, intake, roles, cycles }
   pipelineByThread: new Map(),
-  // 新会话（尚未 thread/start）时流程模式三选一 radio 的草稿值；默认快速模式
-  pipelineModeDraft: 'fast',
+  // 新会话（尚未 thread/start）时流程模式三选一 radio 的草稿值；默认极速模式
+  pipelineModeDraft: 'turbo',
   // 最近一次发送内容（输入、模型参数），上下文超限后用于自动重试
   lastTurnRequest: null,
 }
@@ -6568,8 +6568,8 @@ async function newThread() {
   autoFollow.on = true
   state.threadId = null
   state.tokenUsage = null
-  // 全新会话重新回到默认流程模式：快速模式
-  state.pipelineModeDraft = 'fast'
+  // 全新会话重新回到默认流程模式：极速模式
+  state.pipelineModeDraft = 'turbo'
   state.items.clear()
   state.expandedChanges = new Set()
   state.finishedTurns = new Set()
