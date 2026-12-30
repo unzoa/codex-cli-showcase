@@ -393,18 +393,24 @@
 
 .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
-/* 输入框上方浮动标签：分支切换 + 文件变更 + commit / push，固定在底部、只占自身宽度，不占整行 */
+/* 输入框上方浮动标签：左侧项目 / 分支 / 文件变更 / commit / push，右侧「继续」快捷发送 */
 .composer-top {
   position: absolute;
   /* 与输入框左侧对齐：composer 左内边距 16px 即 .composer-box 的左边框位置 */
   left: 16px;
+  /* 右侧与输入框右边缘对齐，便于把「继续」按钮推到 tag 行最右侧 */
+  right: 16px;
   /* 浮在对话流底部、输入框上方，不参与 flex 布局，不挤占对话流高度 */
   bottom: calc(100% + 8px);
   display: flex;
   align-items: center;
   gap: 6px;
   z-index: 5;
+  /* 空余区域不拦截下层对话点击，只有标签自身可交互 */
+  pointer-events: none;
 }
+
+.composer-top > * { pointer-events: auto; }
 
 /* 分支选择器：按钮 + 向上弹出的分支列表 */
 .branch-picker {
@@ -443,7 +449,8 @@
 /* 浮动标签通用外观：7px 圆角 + 描边 + 浮起阴影 */
 .composer-top .branch-trigger,
 .composer-top .composer-changes.titlebar-action,
-.composer-top .composer-git-action {
+.composer-top .composer-git-action,
+.composer-top .composer-continue {
   /* 标签底色与边框色变量，激活 / 聚焦只需改这两个值 */
   --tag-bg: var(--bg-window);
   --tag-border: var(--border);
@@ -468,14 +475,16 @@
 
 .composer-top .branch-trigger:hover,
 .composer-top .composer-changes.titlebar-action:hover,
-.composer-top .composer-git-action:hover {
+.composer-top .composer-git-action:hover,
+.composer-top .composer-continue:hover {
   color: var(--text);
   border-color: var(--border-hover);
 }
 
 .composer-top .branch-trigger:focus-visible,
 .composer-top .composer-changes.titlebar-action:focus-visible,
-.composer-top .composer-git-action:focus-visible {
+.composer-top .composer-git-action:focus-visible,
+.composer-top .composer-continue:focus-visible {
   outline: none;
   --tag-border: var(--accent);
   color: var(--accent);
@@ -493,6 +502,7 @@
 .composer:has(.composer-box:focus-within) .composer-top .branch-trigger,
 .composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action,
 .composer:has(.composer-box:focus-within) .composer-top .composer-git-action,
+.composer:has(.composer-box:focus-within) .composer-top .composer-continue,
 .composer:has(.composer-box:focus-within) .composer-top .composer-project {
   --tag-border: var(--accent);
 }
@@ -510,6 +520,18 @@
 .composer-top .composer-git-action:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+/* 「继续」快捷按钮：推到 tag 行最右侧，使用强调色描边与现有标签保持同一套外观 */
+.composer-top .composer-continue {
+  flex: none;
+  margin-left: auto;
+  padding-bottom: 2px;
+  --tag-border: var(--accent-border);
+}
+
+.composer-top .composer-continue:hover {
+  border-color: var(--accent);
 }
 
 .branch-trigger svg {
@@ -2679,6 +2701,7 @@
 :root[data-theme='cyberpunk'] .composer-top .branch-trigger,
 :root[data-theme='cyberpunk'] .composer-top .composer-changes.titlebar-action,
 :root[data-theme='cyberpunk'] .composer-top .composer-git-action,
+:root[data-theme='cyberpunk'] .composer-top .composer-continue,
 :root[data-theme='cyberpunk'] .composer-top .composer-project {
   --tag-border: rgba(0, 234, 255, 0.26);
 }
@@ -2686,6 +2709,7 @@
 :root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .branch-trigger,
 :root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action,
 :root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-git-action,
+:root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-continue,
 :root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-project {
   --tag-border: var(--accent);
 }

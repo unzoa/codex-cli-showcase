@@ -313,6 +313,7 @@ document.querySelector('#app').innerHTML = `
           </button>
           <button class="titlebar-action composer-git-action" id="btn-commit" type="button" title="发送 commit 快捷提示词" aria-label="commit">commit</button>
           <button class="titlebar-action composer-git-action" id="btn-push" type="button" title="没有待推送的提交" aria-label="git push" disabled>push</button>
+          <button class="titlebar-action composer-continue" id="btn-continue" type="button" title="发送「继续」提示词" aria-label="继续">继续</button>
         </div>
         <div class="composer-box">
           <div class="composer-attachments" id="composer-attachments" hidden></div>
@@ -474,6 +475,7 @@ const changesPullCount = document.querySelector('#changes-pull-count')
 const changesPushCount = document.querySelector('#changes-push-count')
 const btnCommit = document.querySelector('#btn-commit')
 const btnPush = document.querySelector('#btn-push')
+const btnContinue = document.querySelector('#btn-continue')
 const btnRenameThread = document.querySelector('#btn-rename-thread')
 const modalRoot = document.querySelector('#modal-root')
 const contextMenu = document.querySelector('#context-menu')
@@ -4062,6 +4064,7 @@ let branchQuery = ''
 let pushing = false
 let pushFeedbackTimer = 0
 const COMMIT_QUICK_PROMPT = 'commit'
+const CONTINUE_QUICK_PROMPT = '继续'
 // commit / push 快捷按钮防抖：点击后进入冷却期，冷却期内按钮禁用并忽略重复点击，避免连续生效
 const GIT_ACTION_DEBOUNCE_MS = 1500
 const gitActionLockTimers = { commit: 0, push: 0 }
@@ -7320,6 +7323,7 @@ btnCommit.addEventListener('click', () => {
   send(COMMIT_QUICK_PROMPT, { skipPipeline: true })
 })
 btnPush.addEventListener('click', pushCurrentProject)
+btnContinue.addEventListener('click', () => send(CONTINUE_QUICK_PROMPT))
 
 // 输入框顶部：点击分支名打开/收起分支选单
 btnBranch.addEventListener('click', (e) => {
