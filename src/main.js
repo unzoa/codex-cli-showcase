@@ -838,6 +838,10 @@ const state = {
   threadPrefs: loadThreadPrefs(profileHash),
   // 按 threadId 缓存会话数据：切走后后台流式事件继续写入，切回时据此重建对话流
   threadSessions: new Map(),
+  // 子 agent 线程归属：childThreadId -> { parentId, turnId }；父线程通过 collabAgentToolCall 的 receiverThreadIds 登记
+  subagentThreads: new Map(),
+  // 子 agent 线程的条目缓存：childThreadId -> 会话缓存（同 threadSessions 结构），只给父线程的工作流证据用，不进侧边栏
+  subagentSessions: new Map(),
   // 按 threadId 保存各自的工作流步骤状态（{ activeId, activeHit }）：步骤条只跟着当前 active 会话的对话流走
   workflowByThread: new Map(),
   // 会话级角色流水线：threadId -> { cycle, mode, auto, fastMode, status, currentRole, intake, roles, cycles }
@@ -1251,6 +1255,20 @@ function detectWorkflowFromEntries(entries) {
   return best ? { id: best.id, hit: best.hit } : null
 }
 
+// 工作流证据条目：当前会话条目 + 它派生的子 agent 线程条目。
+// 子 agent 的 userMessage 是父线程派发的 prompt（含角色契约），会污染关键词匹配，直接跳过；
+// 子 agent 的正文、命令、工具调用、文件变更才是父线程本轮「正在干活」的实时证据。
+function workflowEvidenceEntries() {
+  const entries = [...state.items.values()]
+  for (const session of subagentSessionsOf(state.threadId)) {
+    for (const entry of session.items.values()) {
+      if (entry?.item?.type === 'userMessage') continue
+      entries.push(entry)
+    }
+  }
+  return entries
+}
+
 // 最新一轮对话：最后一条用户消息及其之后的所有条目（含本轮的工具调用、文件变更、助手回复）
 function latestTurnEntries() {
   const entries = [...state.items.values()]
@@ -1260,13 +1278,13 @@ function latestTurnEntries() {
   return entries
 }
 
-// 汇总当前会话证据：纯文本、被改动的文件路径、是否有文件变更、是否执行过 git commit
+// 汇总当前会话证据（含子 agent 的实时进度，供面板「动作 / 结果」勾选）：纯文本、被改动的文件路径、是否有文件变更、是否执行过 git commit
 function collectWorkflowEvidence() {
   const texts = []
   const files = []
   let hasFileChange = false
   let hasCommit = false
-  for (const entry of state.items.values()) {
+  for (const entry of workflowEvidenceEntries()) {
     const item = entry?.item
     if (!item) continue
     const text = workflowItemText(entry)
@@ -4601,6 +4619,71 @@ function getCachedThreadSession(threadId) {
   return threadId ? state.threadSessions.get(threadId) || null : null
 }
 
+// 登记子 agent 线程归属：只记录父子关系与派生它的父线程回合，已有的非空字段不被覆盖
+function registerSubagentThread(childId, parentId, turnId = null) {
+  if (!childId || !parentId || childId === parentId) return
+  const existing = state.subagentThreads.get(childId)
+  if (existing) {
+    if (!existing.parentId && parentId) existing.parentId = parentId
+    if (!existing.turnId && turnId) existing.turnId = turnId
+    return
+  }
+  state.subagentThreads.set(childId, { parentId, turnId: turnId || null })
+}
+
+// 父线程的 collabAgentToolCall（spawnAgent / wait …）带 receiverThreadIds：
+// 记下这些子 agent 线程属于当前线程本轮，后续它们的通知才能并入父线程的工作流证据
+function registerCollabSubagentThreads(threadId, item, turnId = null) {
+  if (item?.type !== 'collabAgentToolCall' || !item.receiverThreadIds?.length) return
+  const parentId = item.senderThreadId || threadId
+  if (!parentId) return
+  for (const childId of item.receiverThreadIds) registerSubagentThread(childId, parentId, turnId)
+}
+
+// 按需为子 agent 线程建缓存：子 agent 不进侧边栏，只把条目留给父线程的工作流证据读取
+function getSubagentSession(threadId) {
+  if (!threadId || !state.subagentThreads.has(threadId)) return null
+  let session = state.subagentSessions.get(threadId)
+  if (!session) {
+    session = createThreadSession()
+    state.subagentSessions.set(threadId, session)
+  }
+  return session
+}
+
+// 通知写入的缓存目标：后台会话走 threadSessions，子 agent 线程走 subagentSessions
+function getNotifyCacheSession(threadId) {
+  return getCachedThreadSession(threadId) || getSubagentSession(threadId)
+}
+
+// 某线程派生出来的全部子 agent 会话（含子 agent 再派生的孙线程），按父子关系递归收集
+function subagentSessionsOf(threadId) {
+  if (!threadId || !state.subagentThreads.size) return []
+  const visited = new Set([threadId])
+  const sessions = []
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const [childId, info] of state.subagentThreads) {
+      if (visited.has(childId) || !visited.has(info.parentId)) continue
+      visited.add(childId)
+      changed = true
+      const session = state.subagentSessions.get(childId)
+      if (session) sessions.push(session)
+    }
+  }
+  return sessions
+}
+
+// 会话被删除 / 切换 profile 时顺手清掉它派生的子 agent 登记与缓存，避免旧线程数据长期滞留
+function forgetSubagentThreadsOf(threadId) {
+  for (const [childId, info] of [...state.subagentThreads]) {
+    if (info.parentId !== threadId) continue
+    state.subagentThreads.delete(childId)
+    state.subagentSessions.delete(childId)
+  }
+}
+
 // 切走前把当前 DOM 对应的数据快照到缓存，包含尚未刷新的输出增量
 function snapshotCurrentThread() {
   if (!state.threadId) return
@@ -4696,7 +4779,7 @@ function findCachedItem(session, item) {
 
 function cacheItemStarted(threadId, turnId, item) {
   if (!item || !SUPPORTED_ITEM_TYPES.has(item.type)) return
-  const session = getCachedThreadSession(threadId)
+  const session = getNotifyCacheSession(threadId)
   if (!session) return
   const existing = findCachedItem(session, item)
   if (existing) {
@@ -4709,7 +4792,7 @@ function cacheItemStarted(threadId, turnId, item) {
 
 function cacheItemCompleted(threadId, turnId, item) {
   if (!item || !SUPPORTED_ITEM_TYPES.has(item.type)) return
-  const session = getCachedThreadSession(threadId)
+  const session = getNotifyCacheSession(threadId)
   if (!session) return
   const existing = findCachedItem(session, item)
   if (!existing) {
@@ -4724,7 +4807,7 @@ function cacheItemCompleted(threadId, turnId, item) {
 }
 
 function appendCachedText(threadId, itemId, delta, type, turnId) {
-  const session = getCachedThreadSession(threadId)
+  const session = getNotifyCacheSession(threadId)
   if (!session || !delta) return
   let cached = session.items.get(itemId)
   if (!cached) {
@@ -4739,26 +4822,26 @@ function appendCachedText(threadId, itemId, delta, type, turnId) {
 }
 
 function appendCachedOutput(threadId, itemId, delta) {
-  const cached = getCachedThreadSession(threadId)?.items.get(itemId)
+  const cached = getNotifyCacheSession(threadId)?.items.get(itemId)
   if (!cached || !delta) return
   cached.pendingOutput += delta
 }
 
 function cachePatchUpdated(threadId, itemId, changes) {
-  const cached = getCachedThreadSession(threadId)?.items.get(itemId)
+  const cached = getNotifyCacheSession(threadId)?.items.get(itemId)
   if (!cached) return
   cached.item = { ...cached.item, changes }
 }
 
 function cacheTurnStarted(threadId, turnId) {
-  const session = getCachedThreadSession(threadId)
+  const session = getNotifyCacheSession(threadId)
   if (!session) return
   session.turnActive = true
   session.turnId = turnId || null
 }
 
 function cacheTurnCompleted(threadId, turn) {
-  const session = getCachedThreadSession(threadId)
+  const session = getNotifyCacheSession(threadId)
   if (!session) return
   const turnId = turn?.id || null
   for (const item of turn?.items ?? []) cacheItemCompleted(threadId, turnId, item)
@@ -4768,14 +4851,14 @@ function cacheTurnCompleted(threadId, turn) {
 }
 
 function cacheThreadStatus(threadId, status) {
-  const session = getCachedThreadSession(threadId)
+  const session = getNotifyCacheSession(threadId)
   if (!session) return
   session.turnActive = status?.type === 'active'
   if (!session.turnActive) session.turnId = null
 }
 
 function cacheTokenUsage(threadId, tokenUsage) {
-  const session = getCachedThreadSession(threadId)
+  const session = getNotifyCacheSession(threadId)
   if (session) session.tokenUsage = tokenUsage || null
 }
 
@@ -4826,6 +4909,16 @@ function renderCachedThreadSession(session) {
 }
 
 // ---------- 通知分发 ----------
+// 子 agent 线程通知里会影响父线程工作流证据（动作 / 结果勾选）的方法
+const SUBAGENT_EVIDENCE_METHODS = new Set([
+  'item/started',
+  'item/completed',
+  'item/agentMessage/delta',
+  'item/fileChange/patchUpdated',
+  'item/plan/delta',
+  'turn/completed',
+])
+
 function handleNotify(method, params) {
   const threadId = params?.threadId
   const isCurrent = !threadId || threadId === state.threadId
@@ -4834,14 +4927,17 @@ function handleNotify(method, params) {
     handleWorkflowJudgeNotify(method, params)
     return
   }
+  // 子 agent 线程（父线程派生的子线程）：不进侧边栏，活动只并入父线程的工作流证据
+  const subagent = threadId ? state.subagentThreads.get(threadId) : null
   // 后台会话的条目变化只更新它自己那条对话流的工作流状态，不影响当前显示的步骤条
-  if (!isCurrent) scheduleCachedWorkflowRefresh(threadId)
+  if (!isCurrent && !subagent) scheduleCachedWorkflowRefresh(threadId)
 
   switch (method) {
     case 'item/started': {
       const item = params.item
       // 白名单之外的协议类型（reasoning、hookPrompt、subAgentActivity 等）不渲染、不缓存
       if (!item || !SUPPORTED_ITEM_TYPES.has(item.type)) break
+      registerCollabSubagentThreads(threadId, item, params.turnId)
       if (isCurrent) {
         // 通知里的 turnId 比 turn/start 响应更早到达时，先补上当前 turnId 再挂光标
         if (state.turnActive && !state.turnId && params.turnId) state.turnId = params.turnId
@@ -4862,6 +4958,7 @@ function handleNotify(method, params) {
       break
     }
     case 'item/completed':
+      registerCollabSubagentThreads(threadId, params.item, params.turnId)
       if (isCurrent) {
         updateItem(params.item, params.turnId, { completed: true })
         scheduleWorkflowRefresh()
@@ -4954,6 +5051,8 @@ function handleNotify(method, params) {
       }
       break
     case 'thread/started':
+      // 万一服务端给子线程推 thread/started，也先登记父子关系，后续通知才能并入父线程证据
+      if (params.thread?.parentThreadId) registerSubagentThread(params.thread.id, params.thread.parentThreadId)
       if (params.thread?.id === state.threadId) syncThreadStatus(params.thread)
       break
     case 'thread/name/updated':
@@ -4961,6 +5060,7 @@ function handleNotify(method, params) {
       applyThreadName(params.threadId, params.threadName || '')
       break
     case 'turn/completed':
+      for (const item of params.turn?.items ?? []) registerCollabSubagentThreads(threadId, item, params.turn?.id)
       if (isCurrent) {
         setTurnActive(false)
         for (const item of params.turn.items ?? []) {
@@ -4978,8 +5078,11 @@ function handleNotify(method, params) {
       // 角色流水线：普通模式完成进入待审批；快速模式完成直接流转，失败则停止并标记「失败」
       handlePipelineTurnCompleted(threadId, params.turn)
       // 先就地结束 working 状态，避免 thread/list 尚未收录新会话时列表一直显示运行中
-      setThreadListStatus(threadId, { type: 'idle' })
-      refreshThreads()
+      // 子 agent 线程不在会话列表里，不触发列表刷新（省一次 thread/list 请求）
+      if (!subagent) {
+        setThreadListStatus(threadId, { type: 'idle' })
+        refreshThreads()
+      }
       // 轮次收尾后推进上下文超限自动恢复（压缩完成重试 / 压缩失败新建会话 / 重试失败停止）
       if (isCurrent) handleTurnCompletedRecovery(params.turn)
       // 当前轮次已结束，清掉对应的发送载荷，避免后续外部 turn 报错时误重发
@@ -5028,6 +5131,7 @@ function handleNotify(method, params) {
       // 会话在任意客户端被移除后同步侧边栏，当前正在查看的会话则回到欢迎屏
       if (threadId === state.threadId) newThread()
       state.threadSessions.delete(threadId)
+      forgetSubagentThreadsOf(threadId)
       state.workflowByThread.delete(threadId)
       state.threads = state.threads.filter((t) => t.id !== threadId)
       removeFavoriteThread(threadId)
@@ -5038,6 +5142,10 @@ function handleNotify(method, params) {
     case 'model/rerouted':
       if (isCurrent) appendSystem(`模型已切换为 ${params.model ?? ''}`)
       break
+  }
+  // 子 agent 的实时活动（正文/命令/文件变更）会进入父线程工作流证据，这里节流重算顶部面板的动作与结果
+  if (subagent && subagent.parentId === state.threadId && SUBAGENT_EVIDENCE_METHODS.has(method)) {
+    scheduleWorkflowRefresh()
   }
 }
 
@@ -7186,6 +7294,8 @@ client.onProfileChange(async ({ hash } = {}) => {
   state.threadPrefs.clear()
   persistThreadPrefs()
   state.threadSessions.clear()
+  state.subagentThreads.clear()
+  state.subagentSessions.clear()
   state.tokenUsage = null
   renderContextUsage()
   state.hiddenProjects = loadHiddenProjects(state.profileHash)
