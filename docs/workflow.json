@@ -6,6 +6,7 @@
     {
       "id": "intake",
       "order": 1,
+      "role": "req",
       "title": "需求采集：禅道任务 → 需求文档",
       "summary": "把禅道任务描述与历史记录整理成简洁、可执行的需求文档，截图全部落盘。",
       "skills": [
@@ -70,6 +71,7 @@
     {
       "id": "baseline",
       "order": 2,
+      "role": "doc",
       "title": "文档基线与冲突裁决",
       "summary": "开工前建立四级文档优先级，冲突按级别裁决并回写，开发文档作为活文档当轮同步。",
       "skills": [
@@ -131,6 +133,7 @@
     {
       "id": "alignment",
       "order": 3,
+      "role": "doc",
       "title": "前后端接口对齐闭环",
       "summary": "比对 API 文档、开发文档与前端代码，输出待确认清单，按答复逐轮落地并递增版本。",
       "skills": [
@@ -207,6 +210,7 @@
     {
       "id": "implement",
       "order": 4,
+      "role": "dev",
       "title": "编码实现",
       "summary": "按复用优先爬梯子，遵循 Tiger Vue2 页面规范与模板作用域契约，补三层中文注释，不启动开发服务器。",
       "skills": [
@@ -279,6 +283,7 @@
     {
       "id": "specialty",
       "order": 5,
+      "role": "dev",
       "title": "专项能力（按需触发）",
       "summary": "遇到导出、联动下拉、权限、路由权限注册、角色权限树、i18n 等场景时切换到对应专项 skill。",
       "skills": [
@@ -371,6 +376,7 @@
     {
       "id": "record",
       "order": 6,
+      "role": "dev",
       "title": "缺陷与待办树形记录",
       "summary": "按「页面 → 模块 → 元素」锚点把 bug、待办、待后端确认记进 bugs.md，修复后原地勾选。",
       "skills": [
@@ -426,6 +432,7 @@
     {
       "id": "verify",
       "order": 7,
+      "role": "qa",
       "title": "前端肉眼校验 todo-tree",
       "summary": "把改动转成只列手动操作 + 肉眼确认条目的 todo-tree.md，作为提测自测与回归清单。",
       "skills": [
@@ -484,6 +491,7 @@
     {
       "id": "reply",
       "order": 8,
+      "role": "aux",
       "title": "对外解释回复",
       "summary": "针对“为什么这么做/是否符合文档”类问题，按三层粒度输出可直接粘贴的回复文字。",
       "skills": [
@@ -540,6 +548,7 @@
     {
       "id": "commit",
       "order": 9,
+      "role": "aux",
       "title": "提交",
       "summary": "解析 bug/feat 编号，按 `type：【reference】中文简述` 格式提交，只暂存相关文件，不自动 push。",
       "skills": [

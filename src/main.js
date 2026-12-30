@@ -9,6 +9,7 @@ import { renderMarkdown } from './core/markdown'
 import { CodexClient } from './core/codex-client'
 import { formatUsageLimitText, isUsageLimitError } from './core/usage-limit'
 import workflow from '../docs/workflow.json'
+import rolesConfig from '../docs/roles.json'
 
 // ---------- 基础工具 ----------
 const escapeHtml = (str) =>
@@ -109,6 +110,8 @@ const SUPPORTED_ITEM_TYPES = new Set([
   'commandExecution',
   'fileChange',
   'mcpToolCall',
+  // Codex multi-agent：父线程派生 / 等待子 agent 的工具调用卡片（spawnAgent / wait / …）
+  'collabAgentToolCall',
   'webSearch',
   'plan',
   'contextCompaction',
@@ -239,7 +242,8 @@ document.querySelector('#app').innerHTML = `
         </button>
       </div>
       <div class="workflow-stepper" id="workflow-stepper" aria-label="工作流步骤条">
-        <div class="workflow-track" id="workflow-track" role="tablist" aria-label="需求到提交的 9 个阶段"></div>
+        <div class="workflow-track" id="workflow-track" role="tablist" aria-label="四个角色"></div>
+        <div class="workflow-meta" id="workflow-meta" hidden></div>
       </div>
       <div class="workflow-panel" id="workflow-panel" hidden></div>
       <div class="conversation-wrap">
@@ -250,6 +254,8 @@ document.querySelector('#app').innerHTML = `
           <span class="turn-rail-tip-text" id="turn-rail-tip-text"></span>
         </div>
       </div>
+
+      <div class="pipeline-card" id="pipeline-card" hidden></div>
 
       <div class="composer">
         <div class="composer-top">
@@ -807,6 +813,10 @@ const state = {
   threadSessions: new Map(),
   // 按 threadId 保存各自的工作流步骤状态（{ activeId, activeHit }）：步骤条只跟着当前 active 会话的对话流走
   workflowByThread: new Map(),
+  // 会话级角色流水线：threadId -> { cycle, auto, status, currentRole, intake, roles, cycles }
+  pipelineByThread: new Map(),
+  // 新会话（尚未 thread/start）时「自动推进」开关的草稿值，首次发消息建流水线时带过去
+  pipelineAutoDraft: true,
   // 最近一次发送内容（输入、模型参数），上下文超限后用于自动重试
   lastTurnRequest: null,
 }
@@ -1055,6 +1065,8 @@ function renderWelcome() {
 // 步骤条贴在标题栏下方常驻；active 阶段由当前会话条目自动识别；点步骤展开动作与结果面板。
 const workflowTrackEl = document.querySelector('#workflow-track')
 const workflowPanelEl = document.querySelector('#workflow-panel')
+const workflowMetaEl = document.querySelector('#workflow-meta')
+const pipelineCardEl = document.querySelector('#pipeline-card')
 const workflowStages = [...(workflow.stages || [])].sort((a, b) => a.order - b.order)
 const workflowStageById = new Map(workflowStages.map((stage) => [stage.id, stage]))
 
@@ -1133,7 +1145,8 @@ function workflowItemText(entry) {
   }
   switch (item.type) {
     case 'userMessage':
-      for (const part of item.content || []) if (part?.type === 'text') push(part.text)
+      // 用户消息里可能拼了角色契约隐藏块，识别阶段关键词前先剥掉，避免契约文案干扰被动识别
+      for (const part of item.content || []) if (part?.type === 'text') push(stripRoleContract(part.text))
       break
     case 'agentMessage':
     case 'plan':
@@ -1380,39 +1393,956 @@ const WORKFLOW_ICONS = {
   commit: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><circle cx="8" cy="8" r="2.4"/><path d="M2 8h3.6M10.4 8H14"/></svg>`,
 }
 
-// 渲染步骤条：icon 前导（已走过绿色、active 蓝色、未到灰色）；active 用 2px 圆角边框标出，不加背景
-// active 步骤的 hover 提示同步展示 Cmd/Ctrl + S 快捷键，方便直接从步骤条发现面板折叠操作
+// ---------- 角色流水线：会话级四角色 + 审批门 ----------
+// 每个会话包含四个角色：需求整理员工 → 文档对接员工 → 开发程序员 → 测试员工。
+// 状态机在代码层强制：角色干完（turn/completed）进入待审批，只有点「通过」才启动下一角色；
+// 打回意见必填；「自动推进」开关控制通过后是否立刻开始下一角色。
+const ROLE_ORDER = ['req', 'doc', 'dev', 'qa']
+const roleById = new Map((rolesConfig.roles || []).map((role) => [role.id, role]))
+const roleList = ROLE_ORDER.map((id) => roleById.get(id)).filter(Boolean)
+// 不归属任何角色的辅助快捷命令（commit / 回复测试等，role 为 aux 的阶段）：
+// 整句命中时跳过角色契约与流水线状态，避免 commit 被当成某个角色的工作提交
+const AUX_QUICK_COMMANDS = new Set(
+  workflowStages
+    .filter((stage) => stage.role === 'aux')
+    .flatMap((stage) => stage.quickCommands || [])
+    .map((command) => String(command).trim().toLowerCase()),
+)
+
+// 辅助快捷命令判定：整句命中，或带编号 / 参数的写法（如「commit bug 8921」「git commit」）
+function isAuxQuickCommand(text) {
+  const raw = String(text || '').trim()
+  if (!raw) return false
+  if (AUX_QUICK_COMMANDS.has(raw.toLowerCase())) return true
+  return /^(git\s+)?commit\b/i.test(raw) || /^提交代码\b/.test(raw)
+}
+// 每个角色在步骤条上的图标复用其首个阶段的图标，避免额外维护一套 SVG
+const ROLE_STAGE_ICON = { req: 'intake', doc: 'baseline', dev: 'implement', qa: 'verify' }
+const ROLE_STATUS_LABEL = {
+  pending: '未开始',
+  working: '进行中',
+  awaiting_start: '待开始',
+  waiting_review: '待审批',
+  approved: '已通过',
+  blocked: '阻塞',
+}
+const PIPELINE_STATUS_LABEL = {
+  idle: '未开始',
+  working: '进行中',
+  awaiting_start: '待开始',
+  waiting_review: '待审批',
+  blocked: '阻塞',
+  done: '已完成',
+}
+// 状态在内存与落盘里一律用英文键（pending / working / …）；旧数据可能误把中文标签存了进去，按标签反查回键
+const ROLE_STATUS_BY_LABEL = new Map(Object.entries(ROLE_STATUS_LABEL).map(([key, label]) => [label, key]))
+const PIPELINE_STATUS_BY_LABEL = new Map(
+  Object.entries(PIPELINE_STATUS_LABEL).map(([key, label]) => [label, key]),
+)
+function normalizeRoleStatus(value) {
+  if (ROLE_STATUS_LABEL[value]) return value
+  return ROLE_STATUS_BY_LABEL.get(value) || 'pending'
+}
+function normalizePipelineStatus(value) {
+  if (PIPELINE_STATUS_LABEL[value]) return value
+  return PIPELINE_STATUS_BY_LABEL.get(value) || 'idle'
+}
+const INTAKE_KIND_LABEL = { zentao: '禅道链接', text: '手动文本', file: '本地文档' }
+// 角色契约是拼在模型输入最前面的隐藏块：用固定起止标记包裹，界面展示时剥掉
+const ROLE_CONTRACT_START = '⟦ROLE-CONTRACT'
+const ROLE_CONTRACT_END = '⟦/ROLE-CONTRACT⟧'
+let pipelineCardHtmlCache = ''
+// 本页启动过的「非角色回合」turnId（commit / 回复测试等辅助指令），turn/completed 时用来排除
+const auxTurnIds = new Set()
+
+// 四个角色的初始状态：都未开始、没有提交记录
+function freshRoleStates() {
+  const roles = {}
+  for (const id of ROLE_ORDER) roles[id] = { status: 'pending', runs: [] }
+  return roles
+}
+
+function freshPipeline() {
+  return {
+    cycle: 0,
+    auto: state.pipelineAutoDraft !== false,
+    status: 'idle',
+    currentRole: null,
+    // 当前角色在途回合的 turnId：turn/completed 的 items 可能只是摘要，靠它判断这一轮是不是角色提交
+    activeTurnId: null,
+    intake: null,
+    roles: freshRoleStates(),
+    cycles: [],
+    updatedAt: Date.now(),
+  }
+}
+
+// 服务端读回的流水线做字段兜底，避免旧数据缺字段时渲染出 undefined
+function normalizePipeline(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const roles = freshRoleStates()
+  for (const id of ROLE_ORDER) {
+    const roleState = raw.roles?.[id]
+    if (!roleState || typeof roleState !== 'object') continue
+    roles[id] = {
+      status: normalizeRoleStatus(roleState.status),
+      runs: Array.isArray(roleState.runs)
+        ? roleState.runs.filter((run) => run && typeof run === 'object').slice(-50)
+        : [],
+    }
+  }
+  return {
+    cycle: Number.isFinite(Number(raw.cycle)) ? Number(raw.cycle) : 0,
+    auto: raw.auto !== false,
+    status: normalizePipelineStatus(raw.status),
+    currentRole: roleById.has(raw.currentRole) ? raw.currentRole : null,
+    activeTurnId: typeof raw.activeTurnId === 'string' && raw.activeTurnId ? raw.activeTurnId : null,
+    intake: raw.intake && typeof raw.intake === 'object' ? raw.intake : null,
+    roles,
+    cycles: Array.isArray(raw.cycles) ? raw.cycles.slice(-20) : [],
+    updatedAt: Number(raw.updatedAt) || Date.now(),
+  }
+}
+
+// 当前会话的流水线；没有 threadId（新建会话尚未发送）时返回 null
+function currentPipeline() {
+  return state.threadId ? state.pipelineByThread.get(state.threadId) || null : null
+}
+
+// 每个会话都有一份流水线对象：首次打开时建一份 idle 的，后续发送需求才会进入 working
+function ensurePipeline(threadId) {
+  if (!threadId) return null
+  let pipeline = state.pipelineByThread.get(threadId)
+  if (!pipeline) {
+    pipeline = freshPipeline()
+    state.pipelineByThread.set(threadId, pipeline)
+  }
+  return pipeline
+}
+
+// 落盘当前会话的流水线：本地 Map 立即生效，同时交给本地服务共享存储，跨窗口 / PWA 一致
+function persistPipeline(threadId = state.threadId) {
+  if (!threadId) return
+  const pipeline = state.pipelineByThread.get(threadId)
+  if (!pipeline) return
+  pipeline.updatedAt = Date.now()
+  client.savePipeline(threadId, pipeline)
+}
+
+// 记下「当前角色的在途回合 id」：turn/start 拿到 turnId 后调用。
+// turn/completed 通知的 items 可能只是摘要（itemsView=summary，不含用户消息），
+// 不能靠 items 里有没有角色契约来判断是不是角色回合，必须以这个 turnId 为准。
+function recordActivePipelineTurn(turnId) {
+  const pipeline = currentPipeline()
+  if (!pipeline || !turnId) return
+  pipeline.activeTurnId = turnId
+  persistPipeline()
+}
+
+// 启动时从服务端拉回全部会话流水线：合并进内存 Map，并刷新当前界面
+function applyPipelinesFromServer(pipelines) {
+  if (!pipelines || typeof pipelines !== 'object' || Array.isArray(pipelines)) return
+  for (const [threadId, raw] of Object.entries(pipelines)) {
+    const pipeline = normalizePipeline(raw)
+    if (pipeline) state.pipelineByThread.set(threadId, pipeline)
+  }
+  if (state.threadId) {
+    ensurePipeline(state.threadId)
+    refreshPipelineUi()
+  }
+  renderRecentList()
+}
+
+// 其它窗口保存了某个会话的流水线：本窗口同步并刷新当前界面
+function applyPipelineFromServer(threadId, raw) {
+  if (!threadId) return
+  if (!raw) {
+    state.pipelineByThread.delete(threadId)
+    if (threadId === state.threadId) {
+      ensurePipeline(threadId)
+      refreshPipelineUi()
+    }
+    return
+  }
+  const pipeline = normalizePipeline(raw)
+  if (!pipeline) return
+  const existing = state.pipelineByThread.get(threadId)
+  if (existing && JSON.stringify(existing) === JSON.stringify(pipeline)) return
+  state.pipelineByThread.set(threadId, pipeline)
+  if (threadId === state.threadId) refreshPipelineUi()
+  renderRecentList()
+}
+
+// 角色在步骤条 / 面板上的状态文案：待开始只出现在「通过后等手动开始」的那一刻
+function pipelineRoleStatus(pipeline, roleId) {
+  const status = pipeline?.roles?.[roleId]?.status || 'pending'
+  if (pipeline?.status === 'awaiting_start' && pipeline.currentRole === roleId) return 'awaiting_start'
+  return status
+}
+
+// 右侧最近记录的角色徽标：如「开发 · 待审批」；流水线还没开始时返回 null，回落到被动识别的阶段
+function pipelineThreadBadge(threadId) {
+  const pipeline = state.pipelineByThread.get(threadId)
+  if (!pipeline || pipeline.cycle <= 0 || pipeline.status === 'idle') return null
+  if (pipeline.status === 'done') return { text: '需求已完成', title: `第 ${pipeline.cycle} 轮需求已完成` }
+  const role = roleById.get(pipeline.currentRole)
+  if (!role) return null
+  const label =
+    ROLE_STATUS_LABEL[pipelineRoleStatus(pipeline, pipeline.currentRole)] ||
+    PIPELINE_STATUS_LABEL[pipeline.status] ||
+    ''
+  return {
+    text: `${role.short || role.name} · ${label}`,
+    title: `${role.name} · ${label}（第 ${pipeline.cycle} 轮需求）`,
+  }
+}
+
+function stageRoleId(stageId) {
+  const role = workflowStageById.get(stageId)?.role
+  return roleById.has(role) ? role : null
+}
+
+// 当前活跃角色：流水线已启动时以状态机为准，否则按被动识别的阶段反查所属角色
+function activeRoleId() {
+  const pipeline = currentPipeline()
+  if (pipeline && pipeline.cycle > 0 && pipeline.status !== 'idle') return pipeline.currentRole || null
+  return stageRoleId(workflowActiveId)
+}
+
+// 角色对应的展开阶段：该角色有多个阶段时优先用当前被动识别到的那个
+function stageForRole(roleId) {
+  const role = roleById.get(roleId)
+  if (!role) return null
+  if (stageRoleId(workflowActiveId) === roleId) return workflowActiveId
+  return role.stages?.[0] || null
+}
+
+function nextRoleAfter(roleId) {
+  const index = ROLE_ORDER.indexOf(roleId)
+  return index >= 0 ? ROLE_ORDER[index + 1] || null : null
+}
+
+// 每个角色的展示状态：流水线启动后以状态机为准；没有流水线的老会话按被动识别推断（保持旧体验）
+function workflowRoleStatesForRender() {
+  const pipeline = currentPipeline()
+  const states = {}
+  if (pipeline && pipeline.cycle > 0 && pipeline.status !== 'idle') {
+    for (const role of roleList) states[role.id] = pipelineRoleStatus(pipeline, role.id)
+    return { states, pipeline }
+  }
+  const activeId = stageRoleId(workflowActiveId)
+  const activeIndex = activeId ? ROLE_ORDER.indexOf(activeId) : -1
+  for (const role of roleList) {
+    const index = ROLE_ORDER.indexOf(role.id)
+    states[role.id] =
+      activeIndex === -1 ? 'pending' : index < activeIndex ? 'approved' : index === activeIndex ? 'working' : 'pending'
+  }
+  return { states, pipeline: null }
+}
+
+// ---------- 需求入口识别：禅道链接 / 本地需求文档路径 / 手动文本 ----------
+// 浏览器端没有 node:path：用字符串规则按会话工作目录把相对路径解析成绝对路径
+function resolveCwdPath(cwd, rawPath) {
+  const text = String(rawPath || '').trim()
+  if (!text) return ''
+  if (text.startsWith('/')) return text.replace(/\/{2,}/g, '/')
+  const base = String(cwd || '').replace(/\/+$/, '')
+  if (!base) return text
+  const parts = base.split('/').filter(Boolean)
+  for (const segment of text.split('/')) {
+    if (!segment || segment === '.') continue
+    if (segment === '..') parts.pop()
+    else parts.push(segment)
+  }
+  return `/${parts.join('/')}`
+}
+
+// 去掉整条路径外层的反引号 / 引号：用户常把路径包起来，但路径本身不含空白字符
+function stripDocPathQuotes(text) {
+  return String(text || '').trim().replace(/^[`'"]+|[`'"]+$/g, '')
+}
+
+function looksLikeDocPath(text) {
+  const bare = stripDocPathQuotes(text)
+  if (!bare || bare.includes('\n') || /^[a-z][a-z0-9+.-]*:\/\//i.test(bare)) return false
+  // 整条消息必须像一个路径：含空白时视为普通句子，避免「需求文档在 a/b.md」被误判成本地文档
+  if (/\s/.test(bare)) return false
+  if (/^(\.{1,2}\/|\/)/.test(bare)) return true
+  return bare.includes('/') && /\.(md|markdown|txt|docx|pdf)$/i.test(bare)
+}
+
+// 第一条需求消息进来时判定入口类型；识别错了用户可以在步骤条「来源」下拉里纠正
+function classifyIntake(text) {
+  const raw = String(text || '').trim()
+  if (/https?:\/\/\S+/i.test(raw) && /task-view-\d+/i.test(raw)) {
+    return { kind: 'zentao', source: raw.split(/\s+/)[0] }
+  }
+  if (looksLikeDocPath(raw)) {
+    const pathText = stripDocPathQuotes(raw)
+    return { kind: 'file', source: pathText, resolvedPath: resolveCwdPath(state.cwd, pathText) }
+  }
+  return { kind: 'text', source: raw }
+}
+
+// ---------- 角色契约隐藏块：拼在发给模型的消息最前，界面展示时剥掉 ----------
+function buildRoleWireText(roleId, visibleText, { round = 1, kind = '' } = {}) {
+  const role = roleById.get(roleId)
+  if (!role) return visibleText
+  const lines = [`${ROLE_CONTRACT_START}:${role.id}:r${round}⟧`]
+  lines.push('【子 agent 角色契约｜请原样作为子 agent 的 prompt 主体】')
+  lines.push(...(role.contract || []))
+  if (kind) lines.push(`本轮需求入口类型：${INTAKE_KIND_LABEL[kind] || kind}`)
+  lines.push('')
+  lines.push('【调度说明｜只给你（项目负责人）看，不要写进子 agent 的 prompt】')
+  lines.push('你是本会话的项目负责人（调度员），本轮不亲自完成工作，只做三件事：')
+  lines.push('1. 调用派生 subagent 的工具（spawn_agent / spawnAgent），把上面的【子 agent 角色契约】和本轮【任务】一起作为它的 prompt 交给它；')
+  lines.push('2. 调用 wait 等它完成；')
+  lines.push('3. 把子 agent 的最终回复全文原样作为你的最终回复输出（不要改写、不要省略，尤其保留末尾的「## 交接单」段落）。')
+  lines.push('输出完立即结束本回合：不要自己动手完成任务，不要再派生其它角色的子 agent，不要自行进入下一角色。')
+  lines.push(ROLE_CONTRACT_END)
+  return `${lines.join('\n')}\n\n${visibleText}`.trimEnd() + '\n'
+}
+
+// 展示用户消息（实时气泡与历史回放）时剥掉开头的角色契约块，只留用户/系统真正要看的文字
+function stripRoleContract(text) {
+  const raw = String(text || '')
+  if (!raw.startsWith(ROLE_CONTRACT_START)) return raw
+  const end = raw.indexOf(ROLE_CONTRACT_END)
+  // 服务端生成的线程预览可能把契约从中间截断：没有结束标记时无法还原业务内容，返回空串交给调用方兜底
+  if (end === -1) return ''
+  return raw.slice(end + ROLE_CONTRACT_END.length).replace(/^\s*\n?/, '').trimEnd()
+}
+
+// 线程标题 / 预览兜底：首条消息可能是带角色契约的 wire 文本，展示前先剥掉
+function threadPreviewText(value) {
+  return stripRoleContract(String(value || '')).trim()
+}
+
+// ---------- 交接单解析 ----------
+// 员工在最后一条回复末尾输出「## 交接单」段落；解析结果用于审批卡片展示与下一角色开场指令
+function parseHandoff(agentText) {
+  const empty = { found: false, raw: '', role: '', kind: '', artifacts: [], unresolved: '', hints: '' }
+  const raw = String(agentText || '')
+  if (!raw) return empty
+  const lines = raw.split(/\r?\n/)
+  const startIndex = lines.findIndex((line) => /^\s{0,3}#{1,6}\s*交接单\s*$/.test(line))
+  if (startIndex === -1) return empty
+  const bodyLines = []
+  for (let i = startIndex + 1; i < lines.length; i++) {
+    // 遇到下一个标题就认为交接单结束
+    if (/^\s{0,3}#{1,6}\s+\S/.test(lines[i])) break
+    bodyLines.push(lines[i])
+  }
+  const fields = []
+  for (const line of bodyLines) {
+    const match = /^\s*[-*]\s*([^：:]+)[：:]\s*(.*)$/.exec(line)
+    if (match) fields.push([match[1].trim().replace(/\s+/g, ''), match[2].trim()])
+  }
+  const pick = (...keys) => {
+    for (const key of keys) {
+      // 先精确匹配字段名，避免「角色」误命中「给下一角色的提示」这类包含同字的字段
+      const exact = fields.find(([field]) => field === key)
+      if (exact) return exact[1]
+      const partial = fields.find(([field]) => field.includes(key))
+      if (partial) return partial[1]
+    }
+    return ''
+  }
+  const artifactText = pick('本轮产物', '产物')
+  const artifacts = artifactText
+    .split(/[、,，;；\n]/)
+    .map((item) => item.trim().replace(/^`|`$/g, ''))
+    .filter(Boolean)
+  const kindText = pick('类型')
+  // 模型照抄模板（同时出现「需求 | 纯提问」）时判为未填，避免把占位文案当成「纯提问」
+  const kindAnswer =
+    kindText.includes('纯提问') && !kindText.includes('需求')
+      ? 'question'
+      : kindText.includes('需求') && !kindText.includes('纯提问')
+        ? 'requirement'
+        : ''
+  return {
+    found: true,
+    raw: [lines[startIndex], ...bodyLines].join('\n').trim(),
+    role: pick('角色'),
+    kind: kindAnswer,
+    artifacts,
+    unresolved: pick('未解决', '待确认'),
+    hints: pick('给下一角色', '提示'),
+  }
+}
+
+// ---------- 发送前决定角色 & 发送后落状态 ----------
+// 发送前只做“读”判定：属于开启新一轮需求，还是接在当前角色后面继续干
+function buildPipelineSendContext(text) {
+  // commit / 回复测试 这类辅助快捷命令不归任何角色：不包角色契约，也不改流水线状态
+  if (isAuxQuickCommand(text)) return null
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.status === 'idle' || pipeline.status === 'done' || pipeline.cycle === 0) {
+    return { mode: 'new-cycle', roleId: 'req', round: 1, intake: classifyIntake(text) }
+  }
+  const roleId = pipeline.currentRole || ROLE_ORDER[0]
+  const round = (pipeline.roles[roleId]?.runs?.length || 0) + 1
+  return {
+    mode: pipeline.status === 'waiting_review' || pipeline.status === 'awaiting_start' ? 'resume-role' : 'continue',
+    roleId,
+    round,
+    kind: pipeline.intake?.kind || '',
+  }
+}
+
+// threadId 确定后真正落状态：新需求重置四角色并开始需求整理；待审批时插话则回到进行中
+function commitPipelineSendStart(ctx) {
+  const threadId = state.threadId
+  if (!threadId || !ctx) return null
+  const pipeline = ensurePipeline(threadId)
+  if (ctx.mode === 'new-cycle') {
+    const hadCycle = pipeline.cycle > 0
+    // 上一轮需求完成时已在最后一个角色审批通过时归档进 cycles，这里只递增轮次并重置四角色
+    pipeline.cycle = hadCycle ? pipeline.cycle + 1 : 1
+    // 只有全新会话才取「自动推进」草稿值；同一会话后续轮次沿用已保存的开关
+    if (!hadCycle) pipeline.auto = state.pipelineAutoDraft !== false
+    pipeline.intake = ctx.intake
+    pipeline.roles = freshRoleStates()
+    pipeline.currentRole = 'req'
+    pipeline.status = 'working'
+    pipeline.roles.req.status = 'working'
+  } else {
+    pipeline.currentRole = ctx.roleId
+    pipeline.status = 'working'
+    const roleState = pipeline.roles[ctx.roleId] || (pipeline.roles[ctx.roleId] = { status: 'pending', runs: [] })
+    roleState.status = 'working'
+  }
+  persistPipeline(threadId)
+  refreshPipelineUi()
+  return pipeline
+}
+
+// 一轮回合正常结束后：解析交接单、记一次提交、角色进入待审批（不自动通过）
+function handlePipelineTurnCompleted(threadId, turn) {
+  if (!threadId || !turn) return
+  if (turn.status && turn.status !== 'completed') return
+  const pipeline = state.pipelineByThread.get(threadId)
+  if (!pipeline || pipeline.status !== 'working' || pipeline.cycle === 0) return
+  // 上下文超限自动压缩产生的轮次不算角色交付，真正重试的那一轮才会带入用户消息
+  if (contextRecovery.compactTurnId && turn.id === contextRecovery.compactTurnId) return
+  const roleId = pipeline.currentRole
+  const roleState = pipeline.roles[roleId]
+  if (!roleState) return
+  if (roleState.runs?.some((run) => run.turnId && run.turnId === turn.id)) return
+  const items = Array.isArray(turn.items) ? turn.items : []
+  // 只有压缩条目的轮次同样跳过，避免把上下文压缩当成一轮提交
+  if (items.length && items.every((item) => item?.type === 'contextCompaction')) return
+  // 只有属于角色提交的回合才处理。turn/completed 的 items 可能只是摘要（不含用户消息），
+  // 所以优先认启动流水线回合时记下的 activeTurnId；旧数据 / 竞态时再用带角色契约的用户消息兜底，
+  // commit / 回复测试等辅助轮次不带契约，也不会被当成角色提交。
+  const hasRoleContract = items.some(
+    (item) =>
+      item?.type === 'userMessage' &&
+      (item.content || []).some(
+        (part) => part?.type === 'text' && String(part.text || '').includes(ROLE_CONTRACT_START),
+      ),
+  )
+  const lastRequestMatches =
+    state.lastTurnRequest &&
+    state.lastTurnRequest.threadId === threadId &&
+    (!state.lastTurnRequest.turnId || state.lastTurnRequest.turnId === turn.id) &&
+    (state.lastTurnRequest.input || []).some(
+      (part) => part?.type === 'text' && String(part.text || '').includes(ROLE_CONTRACT_START),
+    )
+  const isPipelineTurn =
+    (pipeline.activeTurnId && pipeline.activeTurnId === turn.id) ||
+    hasRoleContract ||
+    lastRequestMatches ||
+    // 兼容旧数据 / 刷新后丢了 activeTurnId 的在途回合：只要不是已知的辅助回合，就按角色回合处理
+    (!pipeline.activeTurnId && !auxTurnIds.has(turn.id))
+  if (!isPipelineTurn) return
+  // 交接单优先从父线程本轮的最后一条回复里解析；父线程只做调度时，子 agent 的最终回复在
+  // collabAgentToolCall（wait 完成）的 agentsStates[threadId].message 里，做一次兜底
+  const lastAgent = [...items].reverse().find((item) => item?.type === 'agentMessage')
+  let handoff = parseHandoff(lastAgent?.text || '')
+  if (!handoff.found) {
+    const waitMessages = []
+    for (const item of items) {
+      if (item?.type !== 'collabAgentToolCall' || item.status !== 'completed') continue
+      for (const agentState of Object.values(item.agentsStates || {})) {
+        if (typeof agentState?.message === 'string' && agentState.message) waitMessages.push(agentState.message)
+      }
+    }
+    for (const message of waitMessages.reverse()) {
+      const parsed = parseHandoff(message)
+      if (parsed.found) {
+        handoff = parsed
+        break
+      }
+    }
+  }
+  roleState.runs = [
+    ...(roleState.runs || []),
+    { turnId: turn.id || '', at: Date.now(), handoff, decision: null, comment: '' },
+  ].slice(-50)
+  roleState.status = 'waiting_review'
+  pipeline.status = 'waiting_review'
+  // 这一轮已结算：清掉在途 turnId，后续 commit 等辅助回合不会命中
+  pipeline.activeTurnId = null
+  persistPipeline(threadId)
+  if (threadId === state.threadId) refreshPipelineUi()
+  else renderRecentList()
+}
+
+// 组装下一角色的开场指令：角色契约之外，把上游已通过角色的产物路径与交接提示都带上
+function buildNextRolePrompt(roleId) {
+  const pipeline = currentPipeline()
+  if (!pipeline) return ''
+  const role = roleById.get(roleId)
+  const lines = [`请开始「${role?.name || roleId}」的工作。`]
+  if (pipeline.intake) {
+    const intakeLabel = INTAKE_KIND_LABEL[pipeline.intake.kind] || pipeline.intake.kind || '手动文本'
+    const source = pipeline.intake.resolvedPath || pipeline.intake.source || ''
+    lines.push(`需求来源：${intakeLabel}${source ? `（${source}）` : ''}`)
+  }
+  const index = ROLE_ORDER.indexOf(roleId)
+  for (const upstreamId of ROLE_ORDER.slice(0, Math.max(0, index))) {
+    const upstreamState = pipeline.roles[upstreamId]
+    const upstreamRole = roleById.get(upstreamId)
+    if (!upstreamState || upstreamState.status !== 'approved') continue
+    const approvedRun = [...(upstreamState.runs || [])]
+      .reverse()
+      .find((run) => run.decision === 'approved' || run.decision === 'force_approved')
+    if (!approvedRun?.handoff) continue
+    const handoff = approvedRun.handoff
+    if (handoff.artifacts?.length) {
+      lines.push(`「${upstreamRole?.name || upstreamId}」产物：${handoff.artifacts.join('、')}`)
+    }
+    if (handoff.hints) lines.push(`「${upstreamRole?.name || upstreamId}」交接提示：${handoff.hints}`)
+    if (handoff.unresolved && handoff.unresolved !== '无') {
+      lines.push(`「${upstreamRole?.name || upstreamId}」待确认：${handoff.unresolved}`)
+    }
+  }
+  lines.push('请按你的角色契约完成本轮工作，结束时在最后一条回复末尾输出交接单。')
+  return lines.join('\n')
+}
+
+function buildRejectPrompt(roleId, comment) {
+  const role = roleById.get(roleId)
+  // 现在是子 agent 干活，每次打回都是全新的子 agent：把上一轮产物路径带上，它才知道去哪里改
+  const runs = currentPipeline()?.roles?.[roleId]?.runs || []
+  const lastRun = runs[runs.length - 1]
+  const artifacts = lastRun?.handoff?.artifacts || []
+  const lines = [
+    `「${role?.name || roleId}」的提交未通过审批，请按下面的审批意见修订，完成后在最后一条回复末尾重新输出交接单。`,
+  ]
+  if (artifacts.length) lines.push(`上一轮产物：${artifacts.join('、')}`)
+  lines.push(`审批意见：${comment}`)
+  return lines.join('\n')
+}
+
+// 归档本轮四角色记录并结束本轮需求（四个角色全通过 / 纯提问答疑结束共用）
+function archiveAndFinishPipeline(systemNote) {
+  const pipeline = currentPipeline()
+  if (!pipeline) return
+  pipeline.cycles = [
+    ...(pipeline.cycles || []),
+    {
+      cycle: pipeline.cycle,
+      intake: pipeline.intake,
+      roles: JSON.parse(JSON.stringify(pipeline.roles)),
+      finishedAt: Date.now(),
+    },
+  ].slice(-20)
+  pipeline.status = 'done'
+  pipeline.currentRole = null
+  persistPipeline()
+  refreshPipelineUi()
+  if (systemNote) appendSystem(systemNote)
+}
+
+// 纯提问：需求整理员工答疑完，用户点「结束本轮（仅答疑）」直接结束，不必为了走流程硬开文档对接
+function finishQuestionCycle() {
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.status !== 'waiting_review') return
+  const roleState = pipeline.roles[pipeline.currentRole]
+  const lastRun = roleState?.runs?.[roleState.runs.length - 1]
+  if (lastRun) {
+    lastRun.decision = 'approved'
+    lastRun.decidedAt = Date.now()
+  }
+  if (roleState) roleState.status = 'approved'
+  archiveAndFinishPipeline('纯提问已答疑完毕，本轮结束。发送新需求可开始下一轮。')
+}
+
+// ---------- 审批操作 ----------
+/**
+ * 审批通过当前角色。
+ * auto 开：立刻自动启动下一角色（走现有 send 链路，带角色契约与上游产物）；
+ * auto 关：下一角色停在「待开始」，等用户点开始。
+ */
+function approveCurrentRole() {
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.status !== 'waiting_review') return
+  const roleId = pipeline.currentRole
+  const roleState = pipeline.roles[roleId]
+  if (!roleState) return
+  const lastRun = roleState.runs?.[roleState.runs.length - 1]
+  if (lastRun) {
+    lastRun.decision = 'approved'
+    lastRun.decidedAt = Date.now()
+  }
+  roleState.status = 'approved'
+  const nextRoleId = nextRoleAfter(roleId)
+  if (!nextRoleId) {
+    // 四个角色全部通过：归档本轮四角色记录，会话回到已完成
+    archiveAndFinishPipeline('四个角色全部审批通过，本轮需求已完成。发送新需求可开始下一轮。')
+    return
+  }
+  pipeline.currentRole = nextRoleId
+  const nextRoleState =
+    pipeline.roles[nextRoleId] || (pipeline.roles[nextRoleId] = { status: 'pending', runs: [] })
+  if (pipeline.auto) {
+    pipeline.status = 'working'
+    nextRoleState.status = 'working'
+    persistPipeline()
+    refreshPipelineUi()
+    appendSystem(`已通过「${roleById.get(roleId)?.name}」，自动开始「${roleById.get(nextRoleId)?.name}」`)
+    send(buildNextRolePrompt(nextRoleId), { pipeline: true })
+  } else {
+    pipeline.status = 'awaiting_start'
+    nextRoleState.status = 'pending'
+    persistPipeline()
+    refreshPipelineUi()
+    appendSystem(`已通过「${roleById.get(roleId)?.name}」，点击「开始」启动「${roleById.get(nextRoleId)?.name}」`)
+  }
+}
+
+// 自动推进关闭时，用户手动点击开始当前待开始角色
+function startCurrentRole() {
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.status !== 'awaiting_start' || !pipeline.currentRole) return
+  const roleId = pipeline.currentRole
+  pipeline.status = 'working'
+  const roleState = pipeline.roles[roleId] || (pipeline.roles[roleId] = { status: 'pending', runs: [] })
+  roleState.status = 'working'
+  persistPipeline()
+  refreshPipelineUi()
+  send(buildNextRolePrompt(roleId), { pipeline: true })
+}
+
+// 打回当前角色：意见必填；同一角色重新开一轮，历史提交与打回意见都留在 runs 里
+function rejectCurrentRole(comment) {
+  const text = String(comment || '').trim()
+  if (!text) return false
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.status !== 'waiting_review') return false
+  const roleId = pipeline.currentRole
+  const roleState = pipeline.roles[roleId]
+  if (!roleState) return false
+  const lastRun = roleState.runs?.[roleState.runs.length - 1]
+  if (lastRun) {
+    lastRun.decision = 'rejected'
+    lastRun.comment = text
+    lastRun.decidedAt = Date.now()
+  }
+  roleState.status = 'working'
+  pipeline.status = 'working'
+  persistPipeline()
+  refreshPipelineUi()
+  send(buildRejectPrompt(roleId, text), { pipeline: true })
+  return true
+}
+
+// 任何流水线状态变化后统一刷新：步骤条、面板、审批卡片、最近记录
+function refreshPipelineUi() {
+  workflowSig = ''
+  workflowPanelSig = ''
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+  renderPipelineCard()
+  renderRecentList()
+}
+
+function toggleWorkflowRole(roleId) {
+  const stageId = stageForRole(roleId)
+  if (!stageId) return
+  const opening = workflowExpandedId !== stageId
+  workflowExpandedId = opening ? stageId : null
+  // 展开当前活跃角色时恢复跟随；展开其它角色时固定在当前角色
+  workflowFollowActive = opening && roleId === activeRoleId()
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+}
+
+// 步骤条右侧元信息：来源下拉（有流水线时）+ 自动推进开关
+function renderWorkflowMeta(pipeline) {
+  if (!workflowMetaEl) return
+  const auto = pipeline && pipeline.cycle > 0 ? pipeline.auto !== false : state.pipelineAutoDraft !== false
+  const intake = pipeline && pipeline.cycle > 0 ? pipeline.intake : null
+  const parts = []
+  if (intake) {
+    parts.push(`<label class="workflow-meta-item" title="需求入口来源（识别有误可在这里纠正）">
+      <span class="workflow-meta-label">来源</span>
+      <select class="workflow-meta-select" data-pipeline-intake aria-label="需求入口来源">
+        ${Object.entries(INTAKE_KIND_LABEL)
+          .map(
+            ([kind, label]) =>
+              `<option value="${kind}"${intake.kind === kind ? ' selected' : ''}>${escapeHtml(label)}</option>`,
+          )
+          .join('')}
+      </select>
+    </label>`)
+  }
+  if (pipeline && pipeline.status === 'done') {
+    parts.push('<span class="workflow-meta-done">本轮需求已完成</span>')
+  }
+  parts.push(`<label class="workflow-meta-toggle" title="开启：审批通过后立刻自动开始下一角色；关闭：通过后手动点击开始">
+    <input type="checkbox" data-pipeline-auto${auto ? ' checked' : ''}>
+    <span>自动推进</span>
+  </label>`)
+  workflowMetaEl.hidden = false
+  workflowMetaEl.innerHTML = parts.join('')
+}
+
+// 渲染步骤条：四个角色段（已通过绿色 / 进行中蓝色 / 待审批黄色 / 未开始灰色）
 function renderWorkflowStepper() {
   if (!workflowTrackEl) return
-  const activeOrder = workflowStageById.get(workflowActiveId)?.order ?? 0
-  const sig = workflowStages
-    .map((stage) => {
-      const stateKey = stage.order < activeOrder ? 'd' : stage.id === workflowActiveId ? 'a' : 'p'
-      return `${stage.id}:${stateKey}:${stage.id === workflowExpandedId ? 'o' : ''}`
-    })
-    .join('|')
+  const { states, pipeline } = workflowRoleStatesForRender()
+  const expandedRole = stageRoleId(workflowExpandedId)
+  const metaSig = [
+    pipeline && pipeline.cycle > 0 ? `${pipeline.auto}:${pipeline.intake?.kind || ''}:${pipeline.status}` : 'draft',
+    state.pipelineAutoDraft ? '1' : '0',
+  ].join(':')
+  const sig = [
+    roleList
+      .map((role) => `${role.id}:${states[role.id]}:${expandedRole === role.id ? 'o' : ''}`)
+      .join('|'),
+    metaSig,
+  ].join('§')
   if (sig === workflowSig) return
   workflowSig = sig
-  workflowTrackEl.innerHTML = workflowStages
-    .map((stage) => {
-      const done = stage.order < activeOrder
-      const active = stage.id === workflowActiveId
-      const open = stage.id === workflowExpandedId
-      // 只有 active 步骤受 Cmd/Ctrl + S 控制，因此仅在该步骤的 tooltip 中追加快捷键说明
-      const shortcutTip = active ? `⌘/Ctrl + S ${open ? '收起' : '展开'}详情` : ''
+  workflowTrackEl.innerHTML = roleList
+    .map((role) => {
+      const status = states[role.id]
+      const statusClass =
+        status === 'approved'
+          ? ' done'
+          : status === 'working'
+            ? ' active'
+            : status === 'waiting_review' || status === 'awaiting_start' || status === 'blocked'
+              ? ' waiting'
+              : ''
+      const open = expandedRole === role.id
+      const statusLabel = ROLE_STATUS_LABEL[status] || '未开始'
+      const active = status === 'working'
       const tip = [
-        active && workflowActiveHit ? `${stage.title}（自动识别：${workflowActiveHit}）` : stage.title,
-        shortcutTip,
+        `${role.name} · ${statusLabel}`,
+        active ? '⌘/Ctrl + S 展开 / 收起详情' : '',
       ]
         .filter(Boolean)
         .join(' · ')
-      return `<button class="workflow-step${done ? ' done' : active ? ' active' : ''}${open ? ' open' : ''}" type="button" role="tab"
-        aria-selected="${active}" data-workflow-stage="${escapeHtml(stage.id)}" title="${escapeHtml(tip)}"${active ? ' aria-keyshortcuts="Meta+S Control+S"' : ''}>
-        <span class="workflow-step-icon" aria-hidden="true">${WORKFLOW_ICONS[stage.id] || ''}</span>
-        <span class="workflow-step-label">${escapeHtml(stage.short || stage.title)}</span>
+      const badge =
+        status === 'waiting_review'
+          ? '<span class="workflow-step-badge">待审批</span>'
+          : status === 'awaiting_start'
+            ? '<span class="workflow-step-badge">待开始</span>'
+            : ''
+      return `<button class="workflow-step${statusClass}${open ? ' open' : ''}" type="button" role="tab"
+        aria-selected="${active}" data-workflow-role="${escapeHtml(role.id)}" title="${escapeHtml(tip)}">
+        <span class="workflow-step-icon" aria-hidden="true">${WORKFLOW_ICONS[ROLE_STAGE_ICON[role.id]] || ''}</span>
+        <span class="workflow-step-label">${escapeHtml(role.name)}</span>${badge}
       </button>`
     })
     .join('')
+  renderWorkflowMeta(pipeline)
+}
+
+// 审批卡片：待审批时展示交接单与「通过 / 打回（意见必填）」；待开始时展示「开始」按钮
+function renderPipelineCard() {
+  if (!pipelineCardEl) return
+  const pipeline = currentPipeline()
+  if (
+    !pipeline ||
+    pipeline.cycle <= 0 ||
+    (pipeline.status !== 'waiting_review' && pipeline.status !== 'awaiting_start')
+  ) {
+    if (pipelineCardHtmlCache !== '') {
+      pipelineCardHtmlCache = ''
+      pipelineCardEl.hidden = true
+      pipelineCardEl.innerHTML = ''
+    }
+    return
+  }
+  const roleId = pipeline.currentRole
+  const role = roleById.get(roleId)
+  const roleState = pipeline.roles[roleId]
+  const runs = roleState?.runs || []
+  const lastRun = runs[runs.length - 1]
+  const nextRoleId = nextRoleAfter(roleId)
+  const nextName = nextRoleId ? roleById.get(nextRoleId)?.name : ''
+
+  let html
+  if (pipeline.status === 'awaiting_start') {
+    html = `
+      <div class="pipeline-card-head">
+        <span class="pipeline-card-role">${escapeHtml(role?.name || roleId)}</span>
+        <span class="pipeline-card-badge waiting">待开始</span>
+      </div>
+      <div class="pipeline-card-body">
+        <p class="pipeline-card-note">上一角色已通过，「${escapeHtml(role?.name || roleId)}」尚未开始。</p>
+      </div>
+      <div class="pipeline-card-actions">
+        <button class="pipeline-btn primary" type="button" data-pipeline-start>开始「${escapeHtml(role?.name || roleId)}」</button>
+      </div>`
+  } else {
+    const handoff = lastRun?.handoff
+    let handoffHtml = '<p class="handoff-missing">员工回复里没有找到「交接单」，请先看对话内容再决定通过或打回。</p>'
+    if (handoff?.found) {
+      const rows = []
+      if (handoff.role) rows.push(`<li><span class="handoff-key">角色</span><span>${escapeHtml(handoff.role)}</span></li>`)
+      if (handoff.kind) {
+        rows.push(
+          `<li><span class="handoff-key">类型</span><span>${handoff.kind === 'question' ? '纯提问' : '需求'}</span></li>`,
+        )
+      }
+      if (handoff.artifacts?.length) {
+        rows.push(`<li><span class="handoff-key">本轮产物</span><span class="handoff-artifacts">${handoff.artifacts
+          .map(
+            (item) =>
+              `<button class="handoff-file" type="button" data-workflow-file="${escapeHtml(item)}" title="在 VS Code 中打开">📄 ${escapeHtml(item)}</button>`,
+          )
+          .join('')}</span></li>`)
+      }
+      if (handoff.unresolved) {
+        rows.push(`<li><span class="handoff-key">未解决 / 待确认</span><span>${escapeHtml(handoff.unresolved)}</span></li>`)
+      }
+      if (handoff.hints) {
+        rows.push(`<li><span class="handoff-key">给下一角色的提示</span><span>${escapeHtml(handoff.hints)}</span></li>`)
+      }
+      handoffHtml = `<ul class="handoff-list">${rows.join('')}</ul>`
+    }
+    // 历史打回 / 审批记录：方便审批时回顾上一轮意见
+    const historyRuns = runs.slice(0, -1).filter((run) => run.decision || run.comment)
+    const historyHtml = historyRuns.length
+      ? `<div class="pipeline-history"><div class="pipeline-history-title">历史审批记录</div>${historyRuns
+          .map((run, index) => {
+            const decisionLabel =
+              run.decision === 'rejected' ? '已打回' : run.decision === 'approved' ? '已通过' : '已补充'
+            const decisionClass = run.decision === 'rejected' ? 'rejected' : 'approved'
+            return `<div class="pipeline-history-item">
+              <span class="pipeline-history-index">第 ${index + 1} 轮</span>
+              <span class="pipeline-history-decision ${decisionClass}">${decisionLabel}</span>
+              <span class="pipeline-history-comment">${escapeHtml(run.comment || '')}</span>
+            </div>`
+          })
+          .join('')}</div>`
+      : ''
+    const isQuestion = lastRun?.handoff?.kind === 'question'
+    const approveLabel = isQuestion
+      ? '仍按需求继续'
+      : !nextRoleId
+        ? '通过并完成本轮需求'
+        : pipeline.auto
+          ? `通过，流转「${nextName}」`
+          : '通过'
+    const approveButtons = isQuestion
+      ? `<button class="pipeline-btn primary" type="button" data-pipeline-finish-question>结束本轮（仅答疑）</button>
+         <button class="pipeline-btn" type="button" data-pipeline-approve>${escapeHtml(approveLabel)}</button>`
+      : `<button class="pipeline-btn primary" type="button" data-pipeline-approve>${escapeHtml(approveLabel)}</button>`
+    html = `
+      <div class="pipeline-card-head">
+        <span class="pipeline-card-role">${escapeHtml(role?.name || roleId)}</span>
+        <span class="pipeline-card-badge waiting">待审批 · 第 ${runs.length || 1} 轮提交</span>
+        ${isQuestion ? '<span class="pipeline-card-badge info">纯提问</span>' : ''}
+      </div>
+      <div class="pipeline-card-body">
+        ${handoffHtml}
+        ${historyHtml}
+      </div>
+      <div class="pipeline-card-actions">
+        ${approveButtons}
+        <div class="pipeline-reject">
+          <textarea class="pipeline-reject-comment" data-pipeline-reject-comment rows="1"
+            placeholder="打回意见（必填）：告诉员工要改什么" aria-label="打回意见"></textarea>
+          <button class="pipeline-btn danger" type="button" data-pipeline-reject disabled>打回修改</button>
+        </div>
+      </div>`
+  }
+  if (html === pipelineCardHtmlCache) return
+  pipelineCardHtmlCache = html
+  pipelineCardEl.hidden = false
+  pipelineCardEl.innerHTML = html
+}
+
+// 审批卡片事件：通过 / 打回（意见必填）/ 开始 / 打开产物文件
+pipelineCardEl?.addEventListener('click', (e) => {
+  if (e.target.closest('[data-pipeline-approve]')) {
+    approveCurrentRole()
+    return
+  }
+  if (e.target.closest('[data-pipeline-finish-question]')) {
+    finishQuestionCycle()
+    return
+  }
+  if (e.target.closest('[data-pipeline-start]')) {
+    startCurrentRole()
+    return
+  }
+  if (e.target.closest('[data-pipeline-reject]')) {
+    const box = pipelineCardEl.querySelector('[data-pipeline-reject-comment]')
+    if (!rejectCurrentRole(box?.value || '')) box?.focus()
+    return
+  }
+  const fileBtn = e.target.closest('[data-workflow-file]')
+  if (fileBtn) openWorkflowFileInVsCode(fileBtn.dataset.workflowFile)
+})
+
+pipelineCardEl?.addEventListener('input', (e) => {
+  const box = e.target.closest('[data-pipeline-reject-comment]')
+  if (!box) return
+  const btn = pipelineCardEl.querySelector('[data-pipeline-reject]')
+  if (btn) btn.disabled = !box.value.trim()
+})
+
+// 步骤条右侧元信息：自动推进开关与来源纠正
+workflowMetaEl?.addEventListener('change', (e) => {
+  const auto = e.target.closest('[data-pipeline-auto]')
+  if (auto) {
+    const pipeline = currentPipeline()
+    if (pipeline && pipeline.cycle > 0) {
+      pipeline.auto = auto.checked
+      persistPipeline()
+    } else {
+      state.pipelineAutoDraft = auto.checked
+    }
+    workflowSig = ''
+    renderWorkflowStepper()
+    renderPipelineCard()
+    return
+  }
+  const kind = e.target.closest('[data-pipeline-intake]')
+  if (kind) {
+    const pipeline = currentPipeline()
+    if (pipeline?.intake) {
+      pipeline.intake.kind = kind.value
+      persistPipeline()
+      workflowSig = ''
+      renderWorkflowStepper()
+    }
+  }
+})
+
+/**
+ * 计算员工折叠卡片标题的展示序号。
+ * 四个员工按步骤条顺序连续编号；辅助阶段不归属员工，继续使用内部阶段序号，
+ * 这样可以把展示编号与 `stage.order` 的九阶段进度判断解耦，避免多阶段角色跳号。
+ *
+ * @param {object} stage 当前展开的工作流阶段
+ * @returns {number} 面板标题左侧圆形序号
+ */
+function workflowPanelDisplayOrder(stage) {
+  // 员工阶段取角色在步骤条中的固定顺序，切换到同一角色的其它内部阶段也不跳号
+  const roleIndex = ROLE_ORDER.indexOf(stageRoleId(stage.id))
+  if (roleIndex >= 0) return roleIndex + 1
+  // 辅助阶段不属于四个员工折叠卡片，沿用原始阶段序号
+  return stage.order
 }
 
 // 渲染展开面板：左列阶段信息、中列动作、右列结果；签名不变时跳过重建，避免流式输出期间反复闪烁
@@ -1434,10 +2364,22 @@ function renderWorkflowPanel() {
   }))
   const results = workflowPanelResults(stage, evidence)
   const isActive = stage.id === workflowActiveId
+  const panelOrder = workflowPanelDisplayOrder(stage)
+  // 角色流水线状态行：展开阶段所属角色在流水线里的进度（没有流水线时为空）
+  const pipeline = currentPipeline()
+  const panelRoleId = stageRoleId(stage.id)
+  const panelRole = panelRoleId ? roleById.get(panelRoleId) : null
+  const pipelineLine =
+    pipeline && pipeline.cycle > 0 && panelRoleId
+      ? `角色流水线：${panelRole?.name || panelRoleId} · ${
+          ROLE_STATUS_LABEL[pipelineRoleStatus(pipeline, panelRoleId)] || '未开始'
+        }（第 ${pipeline.cycle} 轮需求）`
+      : ''
   const sig = [
     stage.id,
     workflowActiveId,
     workflowActiveHit,
+    pipelineLine,
     actions.map((action) => (action.done ? '1' : '0')).join(''),
     results.map((result) => `${result.found ? '1' : '0'}${result.path || result.label}`).join('|'),
   ].join('§')
@@ -1454,12 +2396,13 @@ function renderWorkflowPanel() {
   workflowPanelEl.innerHTML = `
     <div class="workflow-panel-info">
       <div class="workflow-panel-head">
-        <span class="workflow-panel-order">${stage.order}</span>
+        <span class="workflow-panel-order">${panelOrder}</span>
         <span class="workflow-panel-title">${escapeHtml(stage.title)}</span>
         <button class="workflow-panel-close" type="button" data-workflow-close title="收起面板" aria-label="收起面板">×</button>
       </div>
       <p class="workflow-panel-summary">${escapeHtml(stage.summary || '')}</p>
       <p class="workflow-panel-reason${isActive ? ' active' : ''}">${escapeHtml(reason)}</p>
+      ${pipelineLine ? `<p class="workflow-panel-pipeline">${escapeHtml(pipelineLine)}</p>` : ''}
       <div class="workflow-chips">${(stage.skills || []).map((skill) => `<span class="workflow-chip">${escapeHtml(skill)}</span>`).join('')}</div>
       <div class="workflow-panel-buttons">
         <button class="workflow-mini-btn" type="button" data-workflow-copy-prompt>复制 prompt</button>
@@ -1505,6 +2448,12 @@ function renderWorkflowPanel() {
 // 用户手动展开其它步骤时保持原内容，直到点回 active 步骤才恢复跟随
 function followWorkflowActiveOnChange(prevActiveId) {
   if (!workflowFollowActive || workflowActiveId === prevActiveId) return
+  // 流水线已启动时面板跟随当前角色（而不是被动识别的阶段）
+  const roleId = activeRoleId()
+  if (roleId) {
+    workflowExpandedId = stageForRole(roleId) || workflowActiveId || null
+    return
+  }
   workflowExpandedId = workflowActiveId || null
 }
 
@@ -1583,6 +2532,7 @@ function resetWorkflowForThread() {
   workflowPanelSig = ''
   renderWorkflowStepper()
   renderWorkflowPanel()
+  renderPipelineCard()
 }
 
 // 点击任意步骤：展开/收起该步骤；展开 active 步骤时进入跟随模式，展开其它步骤时固定在当前步骤
@@ -1597,12 +2547,22 @@ function toggleWorkflowStage(stageId) {
 
 // 切换当前 active 步骤折叠面板的展开/收起（点击 active 步骤与 Cmd/Ctrl + S 共用）
 function toggleWorkflowPanelForActive() {
+  const roleId = activeRoleId()
+  if (roleId) {
+    toggleWorkflowRole(roleId)
+    return
+  }
   if (!workflowActiveId) return
   toggleWorkflowStage(workflowActiveId)
 }
 
-// 步骤条点击：任意步骤都可以点一下展开、再点一下收起
+// 步骤条点击：任意角色段都可以点一下展开、再点一下收起
 workflowTrackEl?.addEventListener('click', (e) => {
+  const roleBtn = e.target.closest('[data-workflow-role]')
+  if (roleBtn) {
+    toggleWorkflowRole(roleBtn.dataset.workflowRole)
+    return
+  }
   const btn = e.target.closest('[data-workflow-stage]')
   if (!btn) return
   toggleWorkflowStage(btn.dataset.workflowStage)
@@ -1703,7 +2663,7 @@ function buildWorkflowJudgeInput() {
     if (item.type === 'userMessage') {
       const text = (item.content || [])
         .filter((part) => part?.type === 'text')
-        .map((part) => part.text)
+        .map((part) => stripRoleContract(part.text))
         .join('\n')
         .trim()
       if (text) userTexts.push(text)
@@ -1881,6 +2841,9 @@ function renderItem(item, { scroll = true, syncChanges = true, animate = true } 
     case 'mcpToolCall':
       entry.el = renderMcpItem(item)
       break
+    case 'collabAgentToolCall':
+      entry.el = renderCollabItem(item)
+      break
     case 'webSearch':
       entry.el = el(`<div class="msg-system">🔎 执行网页搜索</div>`)
       break
@@ -1901,7 +2864,8 @@ function renderItem(item, { scroll = true, syncChanges = true, animate = true } 
     if (
       item.type === 'commandExecution' ||
       item.type === 'fileChange' ||
-      item.type === 'mcpToolCall'
+      item.type === 'mcpToolCall' ||
+      item.type === 'collabAgentToolCall'
     ) {
       appendToToolGrid(entry.el)
     } else {
@@ -1948,9 +2912,10 @@ function fillUserMessage(node, content) {
   node.innerHTML = ''
 
   // 文本项合并为一段展示，保持与原先纯文本气泡一致的排版
+  // 历史回放的消息里可能带着角色契约隐藏块，展示前剥掉，只留业务指令
   const text = content
     .filter((c) => c.type === 'text')
-    .map((c) => c.text)
+    .map((c) => stripRoleContract(c.text))
     .join('\n')
   if (text) {
     const textEl = el(`<span class="msg-text"></span>`)
@@ -2103,6 +3068,64 @@ function renderMcpItem(item) {
   })
   updateMcpStatus(entry)
   return node
+}
+
+// ---------- Codex multi-agent 协作卡片：父线程派生 / 等待子 agent ----------
+// 角色流水线用子 agent 实现四个员工：父线程的 collabAgentToolCall 条目（spawnAgent / wait / …）渲染成工具卡片
+const COLLAB_TOOL_LABEL = {
+  spawnAgent: '派生 subagent',
+  sendInput: '向 subagent 追加指令',
+  resumeAgent: '恢复 subagent',
+  wait: '等待 subagent',
+  closeAgent: '关闭 subagent',
+}
+
+// 卡片展开后的输出：子 agent 的 prompt + 各子 agent 的当前状态与最终回复
+function collabItemOutput(item) {
+  const parts = []
+  if (item?.prompt) parts.push(item.prompt)
+  for (const [threadId, agentState] of Object.entries(item?.agentsStates || {})) {
+    const status = agentState?.status ? `（${agentState.status}）` : ''
+    const message = agentState?.message ? `\n${agentState.message}` : ''
+    parts.push(`· ${threadId}${status}${message}`)
+  }
+  return parts.join('\n')
+}
+
+function renderCollabItem(item) {
+  const node = el(`
+    <div class="tool-card">
+      <div class="tool-head">
+        <span class="tool-icon read">◈</span>
+        <span class="tool-name"></span>
+        <span class="tool-status"></span>
+      </div>
+      <pre class="tool-output"></pre>
+    </div>`)
+  const entry = state.items.get(item.id)
+  entry.el = node
+  entry.nameEl = node.querySelector('.tool-name')
+  entry.outputEl = node.querySelector('.tool-output')
+  entry.output = collabItemOutput(item)
+  initOutputNode(entry)
+  node.querySelector('.tool-head').addEventListener('click', () => {
+    if (node.classList.toggle('open')) scrollOutputToBottom(entry.outputEl)
+  })
+  updateCollabStatus(entry)
+  return node
+}
+
+// 子 agent 工具调用的状态：运行中红点动画、完成打勾、失败打叉；名字带上目标子 agent 数量
+function updateCollabStatus(entry) {
+  const item = entry.item || {}
+  const toolLabel = COLLAB_TOOL_LABEL[item.tool] || 'subagent 协作'
+  const count = item.receiverThreadIds?.length ? ` · ${item.receiverThreadIds.length}` : ''
+  const name = `${toolLabel}${count}`
+  if (entry.nameEl && entry.nameEl.textContent !== name) entry.nameEl.textContent = name
+  if (item.status === 'inProgress') setToolStatus(entry, 'running', '进行中')
+  else if (item.status === 'completed') setToolStatus(entry, 'done', '✓')
+  else setToolStatus(entry, 'err', '✗')
+  if (entry.outputEl) setOutput(entry, collabItemOutput(item))
 }
 
 function renderPlanItem(item) {
@@ -2384,6 +3407,9 @@ function updateItem(item, turnId = null, { completed = false } = {}) {
       break
     case 'mcpToolCall':
       updateMcpStatus(entry)
+      break
+    case 'collabAgentToolCall':
+      updateCollabStatus(entry)
       break
     case 'plan':
       entry.text = item.text || entry.text
@@ -3571,6 +4597,8 @@ function handleNotify(method, params) {
       } else {
         cacheTurnCompleted(threadId, params.turn)
       }
+      // 角色流水线：当前角色的回合正常完成后进入待审批，解析交接单并落盘
+      if (params.turn?.status === 'completed') handlePipelineTurnCompleted(threadId, params.turn)
       // 先就地结束 working 状态，避免 thread/list 尚未收录新会话时列表一直显示运行中
       setThreadListStatus(threadId, { type: 'idle' })
       refreshThreads()
@@ -4032,6 +5060,15 @@ async function startRetryTurn() {
       if (!state.turnId) state.turnId = turnId
       const entry = state.items.get(payload.clientUserMessageId)
       if (entry) entry.turnId = turnId
+      // 上下文超限重试的仍是同一角色回合：wire 输入带角色契约时重新记下在途 turnId
+      if (
+        state.threadId === payload.threadId &&
+        (payload.input || []).some(
+          (part) => part?.type === 'text' && String(part.text || '').includes(ROLE_CONTRACT_START),
+        )
+      ) {
+        recordActivePipelineTurn(turnId)
+      }
       markActiveTurnStreaming()
     }
     // 重试轮次已启动，恢复流程结束；attempts 保留到该轮成功完成后再清零，避免压缩无效时反复重试
@@ -4455,7 +5492,8 @@ async function refreshThreads() {
       sortKey: 'updated_at',
       sortDirection: 'desc',
     })
-    const list = res.data || []
+    // 子 agent 线程（parentThreadId 非空）不进入侧边栏 / 最近记录，只在主线程的协作卡片里体现
+    const list = (res.data || []).filter((thread) => !thread?.parentThreadId)
     // 刚创建的会话可能尚未被 thread/list 收录：保留本地占位，避免被旧列表覆盖
     const pending = state.threads.filter(
       (thread) => thread._optimistic && !list.some((item) => item.id === thread.id),
@@ -4567,7 +5605,7 @@ function toggleFavorite(threadId) {
       id: thread.id,
       // 标题与首条消息预览分开保存，改名或清除自定义标题后仍能正确回落
       name: thread.name || '',
-      preview: thread.preview || '',
+      preview: threadPreviewText(thread.preview) || '',
       cwd: thread.cwd || '',
       updatedAt: thread.updatedAt || Math.floor(Date.now() / 1000),
     })
@@ -4721,9 +5759,13 @@ function renderThreadItem(thread, { showProject = false, showWorkflow = false } 
     hour: '2-digit',
     minute: '2-digit',
   })
-  // 当前步骤：取该会话已识别的工作流阶段短名，没识别过就显示「未识别」占位
-  const stage = showWorkflow ? workflowStageById.get(state.workflowByThread.get(thread.id)?.activeId) : null
-  const stepLabel = stage ? stage.short || stage.title : '未识别'
+  // 当前进度：流水线已启动时显示「角色 · 状态」；没有流水线时回落到已识别的工作流阶段短名
+  const pipelineBadge = showWorkflow ? pipelineThreadBadge(thread.id) : null
+  const stage = showWorkflow && !pipelineBadge
+    ? workflowStageById.get(state.workflowByThread.get(thread.id)?.activeId)
+    : null
+  const stepLabel = pipelineBadge?.text || (stage ? stage.short || stage.title : '未识别')
+  const stepTitle = pipelineBadge?.title || stage?.title || '尚未识别工作流步骤'
   // 侧边栏只标记运行中的会话，ready 不显示
   const working = thread.status?.type === 'active'
   const cwd = thread.cwd || ''
@@ -4731,7 +5773,7 @@ function renderThreadItem(thread, { showProject = false, showWorkflow = false } 
   return `
             <div class="thread-item${active}" data-thread="${escapeHtml(thread.id)}">
               <div class="thread-top">
-                <div class="thread-preview">${escapeHtml(thread.name || thread.preview || '新对话')}</div>
+                <div class="thread-preview">${escapeHtml(thread.name || threadPreviewText(thread.preview) || '新对话')}</div>
                 <button class="thread-favorite${favorited ? ' active' : ''}" type="button"
                   data-thread-favorite="${escapeHtml(thread.id)}"
                   title="${favorited ? '取消收藏' : '收藏'}"
@@ -4743,7 +5785,7 @@ function renderThreadItem(thread, { showProject = false, showWorkflow = false } 
               <div class="thread-time">
                 ${showProject ? `<span class="favorite-project">${escapeHtml(projectName)}</span>` : ''}
                 ${showWorkflow
-                  ? `<span class="thread-step${stage ? '' : ' empty'}" title="${escapeHtml(stage?.title || '尚未识别工作流步骤')}">${escapeHtml(stepLabel)}</span>`
+                  ? `<span class="thread-step${pipelineBadge || stage ? '' : ' empty'}" title="${escapeHtml(stepTitle)}">${escapeHtml(stepLabel)}</span>`
                   : `<span>${time}</span>`}
                 ${working ? '<span class="thread-state working">working</span>' : ''}
               </div>
@@ -4761,7 +5803,8 @@ function renderFavoriteList() {
     : state.favoriteThreads
         .map((fav) => {
           const live = state.threads.find((thread) => thread.id === fav.id)
-          const preview = live?.name || live?.preview || fav.name || fav.preview || '新对话'
+          const preview =
+            live?.name || threadPreviewText(live?.preview) || fav.name || threadPreviewText(fav.preview) || '新对话'
           const cwd = live?.cwd || fav.cwd || ''
           const projectName = projectDisplayName(cwd)
           const updatedAt = Number(live?.updatedAt || fav.updatedAt) || 0
@@ -5044,7 +6087,7 @@ function setChatTitle(thread) {
     if (titleEl.hasAttribute('title')) titleEl.removeAttribute('title')
     return
   }
-  const nextTitle = thread?.name || thread?.preview || '新对话'
+  const nextTitle = thread?.name || threadPreviewText(thread?.preview) || '新对话'
   if (titleEl.textContent !== nextTitle) titleEl.textContent = nextTitle
   if (state.threadId) {
     const titleHint = '双击编辑标题 · Enter 保存 · Esc 取消'
@@ -5167,12 +6210,14 @@ async function openThread(threadId) {
   snapshotCurrentThread()
   const cached = getCachedThreadSession(threadId)
   state.threadId = threadId
+  // 每个会话都带一份角色流水线：没有记录时建一份 idle 的，四角色全部显示未开始
+  ensurePipeline(threadId)
   // 步骤条立刻切到该会话自己的状态（先用已保存的，条目渲染完后再按对话流重新识别校准）
   const savedWorkflow = state.workflowByThread.get(threadId)
   workflowActiveId = savedWorkflow?.activeId ?? null
   workflowActiveHit = savedWorkflow?.activeHit ?? ''
   // 切到新会话时：跟随模式对齐新会话已保存的 active（没有就隐藏，等对话流识别后再跟随）；手动固定的步骤保持不变
-  if (workflowFollowActive) workflowExpandedId = workflowActiveId
+  if (workflowFollowActive) workflowExpandedId = stageForRole(activeRoleId()) || workflowActiveId
   workflowSig = ''
   workflowPanelSig = ''
   state.tokenUsage = cached?.tokenUsage || null
@@ -5212,6 +6257,7 @@ async function openThread(threadId) {
   workflowSig = ''
   workflowPanelSig = ''
   refreshWorkflowFromConversation()
+  renderPipelineCard()
   syncThreadStatus(res.thread)
   // read 来自磁盘历史，可能尚未包含正在运行的 turn；以缓存里的运行状态兜底，等 resume 再校准
   if (cached?.turnActive && !state.turnActive) setTurnActive(true, cached.turnId)
@@ -5309,6 +6355,9 @@ async function deleteThread(threadId) {
   }
   state.threads = state.threads.filter((t) => t.id !== threadId)
   removeFavoriteThread(threadId)
+  // 会话删除后一并清掉它的角色流水线记录
+  state.pipelineByThread.delete(threadId)
+  client.savePipeline(threadId, null)
   // 移除当前会话时回到欢迎屏，避免继续向已移除的会话发送消息
   if (state.threadId === threadId) newThread()
   else renderThreadList()
@@ -5455,7 +6504,7 @@ async function ensureThread(text) {
 }
 
 // quickPrompt 非空时发送预设用户提示词，不改动输入框里的草稿和待发图片
-async function send(quickPrompt = null) {
+async function send(quickPrompt = null, sendOptions = null) {
   // 自动压缩/新建会话期间不允许再发新消息，避免和恢复流程抢同一个线程
   if (contextRecovery.active) {
     if (!contextRecovery.waitNoticeShown) {
@@ -5478,14 +6527,29 @@ async function send(quickPrompt = null) {
   }
   conversation.querySelector('.welcome')?.remove()
 
+  // 角色流水线：发送前判定这条消息落在哪个角色（只读判定，不改状态），
+  // 再把角色契约拼进发给模型的文本最前面；展示给用户的气泡仍只显示原始输入
+  const skipPipeline = sendOptions?.skipPipeline === true
+  const pipelineCtx = skipPipeline ? null : buildPipelineSendContext(text)
+  const wireText = pipelineCtx
+    ? buildRoleWireText(pipelineCtx.roleId, text, {
+        round: pipelineCtx.round,
+        kind: pipelineCtx.intake?.kind ?? pipelineCtx.kind ?? '',
+      })
+    : text
+
   // UserInput 数组：有文本才带 text 项，图片按协议转成 data URL 的 image 项
   const userInput = []
-  if (text) userInput.push({ type: 'text', text, text_elements: [] })
+  if (wireText) userInput.push({ type: 'text', text: wireText, text_elements: [] })
   for (const image of images) userInput.push({ type: 'image', url: image.dataUrl })
+  // 本地乐观气泡用原始输入，不带角色契约
+  const displayInput = []
+  if (text) displayInput.push({ type: 'text', text, text_elements: [] })
+  for (const image of images) displayInput.push({ type: 'image', url: image.dataUrl })
 
   // 不等 thread/start 或 turn/start 返回，先把用户气泡放进对话流，避免发送后长时间无反馈
   const userMessageId = nextLocalUserMessageId()
-  const localUserEntry = appendLocalUser(userInput, userMessageId)
+  const localUserEntry = appendLocalUser(displayInput, userMessageId)
   const permission = getPermissionPreset(state.permissionMode)
   // 记录本次发送，后续若因上下文超限失败，自动压缩/新建会话后按这份内容原样重试
   const turnRequest = {
@@ -5505,6 +6569,8 @@ async function send(quickPrompt = null) {
   try {
     await ensureThread(text || '[图片]')
     turnRequest.threadId = state.threadId
+    // threadId 就绪后再把流水线状态落下来：新需求重置四角色；待审批时插话则回到进行中
+    if (pipelineCtx) commitPipelineSendStart(pipelineCtx)
     // 接管外部发起的对话时可能只知道线程在运行、不知道 turnId，
     // 先从历史里找到进行中的 turn，才能正确走追加指令（steer）分支
     if (state.turnActive && !state.turnId) {
@@ -5552,6 +6618,9 @@ async function send(quickPrompt = null) {
         turnRequest.turnId = turnId
         if (!state.turnId) state.turnId = turnId
         if (localUserEntry) localUserEntry.turnId = turnId
+        // 流水线回合：记下 turnId，回合完成后据此判定是不是角色提交；辅助指令回合单独登记
+        if (pipelineCtx) recordActivePipelineTurn(turnId)
+        else auxTurnIds.add(turnId)
         // turn/start 返回 turnId 后重算光标归属，让后续 agent 条目挂到当前轮次
         markActiveTurnStreaming()
       }
@@ -5701,6 +6770,12 @@ client.onFavorites(({ profile, favorites }) => {
   applyFavoriteThreadsFromServer(profile, favorites)
 })
 
+// 会话级角色流水线：启动拉取全部；单条变化（按 threadId）来自本窗口保存后的广播或其它窗口
+client.onPipelines((message) => {
+  if (message.t === 'pipelines') applyPipelinesFromServer(message.pipelines)
+  else if (message.t === 'pipeline') applyPipelineFromServer(message.threadId, message.pipeline)
+})
+
 client.onProfileChange(async ({ hash } = {}) => {
   const changed = Boolean(hash && hash !== state.profileHash)
   if (hash) state.profileHash = hash
@@ -5843,7 +6918,8 @@ btnCommit.addEventListener('click', () => {
   // 防抖：冷却期内忽略重复点击，避免连续发送多个 commit 提示词
   if (isGitActionLocked('commit')) return
   lockGitAction('commit')
-  send(COMMIT_QUICK_PROMPT)
+  // commit 是收尾动作，不归属任何角色：跳过角色契约，也不改变流水线状态
+  send(COMMIT_QUICK_PROMPT, { skipPipeline: true })
 })
 btnPush.addEventListener('click', pushCurrentProject)
 
@@ -6409,6 +7485,8 @@ async function init() {
   setCwd(document.querySelector('meta[name="codex-cwd"]')?.content ?? null)
   renderFavoriteList()
   client.loadFavorites(state.profileHash)
+  // 会话级角色流水线：启动时拉回全部进度，按 threadId 挂到对应会话上
+  client.loadPipelines()
   renderFileChanges()
   // 模型与会话列表并行加载，缩短启动空白时间
   const [, , threads] = await Promise.all([refreshProfiles(), refreshModels(), refreshThreads()])

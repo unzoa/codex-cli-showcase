@@ -1,0 +1,50 @@
+/**
+ * 会话级角色流水线存储：
+ * 一个会话（threadId）对应一份流水线状态（cycle / auto / currentRole / roles …），
+ * 由本地 Vite 服务统一落到 ~/.codex/session-pipeline.json，
+ * 让 Chrome PWA 与原生 WKWebView 看到同一份流程进度。
+ */
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { codexHome } from './codex-bridge.js'
+
+const stateFile = () => join(codexHome(), 'session-pipeline.json')
+
+function readState() {
+  try {
+    const raw = JSON.parse(readFileSync(stateFile(), 'utf8'))
+    // 只接受 threadId -> pipeline 的对象映射，文件损坏或格式不符时当作空
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    return raw
+  } catch {
+    return {}
+  }
+}
+
+// 原子写入：先写临时文件再 rename，避免写到一半被另一个窗口读到残缺 JSON
+function writeState(state) {
+  const file = stateFile()
+  mkdirSync(dirname(file), { recursive: true })
+  const temp = `${file}.tmp-${process.pid}`
+  writeFileSync(temp, JSON.stringify(state, null, 2))
+  renameSync(temp, file)
+}
+
+/** 读取全部会话的流水线状态：{ [threadId]: pipeline } */
+export function readSessionPipelines() {
+  return readState()
+}
+
+/** 写入单个会话的流水线状态；pipeline 传 null 表示删除该会话的记录 */
+export function writeSessionPipeline(threadId, pipeline) {
+  if (typeof threadId !== 'string' || !threadId) return null
+  const state = readState()
+  if (!pipeline || typeof pipeline !== 'object' || Array.isArray(pipeline)) {
+    delete state[threadId]
+    writeState(state)
+    return null
+  }
+  state[threadId] = pipeline
+  writeState(state)
+  return pipeline
+}

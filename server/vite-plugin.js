@@ -16,6 +16,7 @@ import {
 } from './codex-bridge.js'
 import { readProfileFavorites, writeProfileFavorites } from './favorites-store.js'
 import { openInVsCode } from './open-in-editor.js'
+import { readSessionPipelines, writeSessionPipeline } from './session-pipeline-store.js'
 import {
   GitBranchTracker,
   abortGitMerge,
@@ -218,6 +219,17 @@ export function codexAppServer() {
             const profile = typeof message.profile === 'string' ? message.profile : ''
             const favorites = writeProfileFavorites(profile, message.favorites)
             broadcast({ t: 'favorites', profile, favorites })
+          }
+
+          // 会话级角色流水线：读取全部会话进度；单条保存后广播给其它已打开的窗口
+          if (message.t === 'pipeline-get') {
+            send({ t: 'pipelines', pipelines: readSessionPipelines() })
+          }
+
+          if (message.t === 'pipeline-save') {
+            const threadId = typeof message.threadId === 'string' ? message.threadId : ''
+            const pipeline = writeSessionPipeline(threadId, message.pipeline ?? null)
+            if (threadId) broadcast({ t: 'pipeline', threadId, pipeline })
           }
 
           // 底部 profile 下拉：列出 ~/.codex/auth 下的账号

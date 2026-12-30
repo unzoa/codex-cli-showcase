@@ -2645,22 +2645,27 @@
 .workflow-stepper {
   position: relative;
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   /* 类似 VS Code 编辑器顶部 tab 栏：扁平、紧凑、一行内可横滚 */
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border-soft);
   padding: 0 10px;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-
-.workflow-stepper::-webkit-scrollbar { display: none; }
 
 .workflow-track {
   display: flex;
   align-items: center;
   height: 34px;
-  min-width: max-content;
+  flex: 1 1 auto;
+  min-width: 0;
+  /* 角色段超出时只横向滚动角色条，右侧「来源 / 自动推进」元信息固定可见 */
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+
+.workflow-track::-webkit-scrollbar { display: none; }
 
 /* 每个阶段 = VS Code 面包屑里的一段，同时像 tab 一样可点；
    所有步骤共用同一套盒模型（对齐底部 commit / push 标签的边框与文字尺寸），
@@ -2731,6 +2736,28 @@
 }
 
 .workflow-step.active .workflow-step-label { color: var(--accent); }
+
+/* 待审批 / 待开始 / 阻塞：黄色强调，提醒需要人做决定 */
+.workflow-step.waiting {
+  color: var(--yellow);
+  border-color: var(--yellow-border);
+  background: var(--yellow-soft);
+}
+
+.workflow-step.waiting .workflow-step-label { color: var(--yellow); }
+.workflow-step.waiting .workflow-step-icon { color: var(--yellow); }
+
+.workflow-step-badge {
+  flex: none;
+  margin-left: 2px;
+  padding: 1px 5px;
+  border-radius: 8px;
+  font-family: var(--sans);
+  font-size: 9.5px;
+  line-height: 1.35;
+  color: var(--on-accent);
+  background: var(--yellow);
+}
 
 /* 非 active 但已展开面板：样式与 active 一致，边框改用底部 commit 标签的紫色（#8250df） */
 .workflow-step.open:not(.active) { border-color: #8250df; }
@@ -2985,6 +3012,288 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
+}
+
+/* ============ 步骤条右侧元信息：需求来源 / 自动推进 ============ */
+.workflow-meta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.workflow-meta[hidden] { display: none; }
+
+.workflow-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.workflow-meta-label { color: var(--text-faint); }
+
+.workflow-meta-select {
+  height: 22px;
+  padding: 0 4px;
+  background: var(--bg-window);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.workflow-meta-select:hover { border-color: var(--border-hover); }
+
+.workflow-meta-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.workflow-meta-toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.workflow-meta-done { color: var(--green); }
+
+/* 面板里追加的角色流水线状态行 */
+.workflow-panel-pipeline {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--yellow);
+}
+
+/* ============ 审批卡片（对话流与输入框之间；待审批 / 待开始时出现） ============ */
+.pipeline-card {
+  flex: none;
+  /* 底部留出 42px：输入框上方的浮动标签（项目 / 分支 / 文件变更 / commit / push）是绝对定位、
+     高 24px 且距输入框 8px，不参与布局，这里给它们让位，避免标签压在审批卡片上 */
+  margin: 0 14px 42px;
+  padding: 10px 14px 12px;
+  background: var(--bg-window);
+  border: 1px solid var(--yellow-border);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+}
+
+.pipeline-card[hidden] { display: none; }
+
+.pipeline-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pipeline-card-role {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pipeline-card-badge {
+  padding: 1px 7px;
+  border-radius: 9px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.pipeline-card-badge.waiting {
+  color: var(--yellow);
+  background: var(--yellow-soft);
+  border: 1px solid var(--yellow-border);
+}
+
+.pipeline-card-badge.info {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+
+.pipeline-card-body {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.handoff-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.handoff-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+.handoff-key {
+  flex: none;
+  width: 100px;
+  color: var(--text-faint);
+}
+
+.handoff-artifacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.handoff-file {
+  max-width: 100%;
+  padding: 1px 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.handoff-file:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
+}
+
+.handoff-missing { margin: 0; color: var(--yellow); }
+
+.pipeline-history {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pipeline-history-title {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.pipeline-history-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.pipeline-history-index {
+  flex: none;
+  color: var(--text-faint);
+  font-family: var(--mono);
+}
+
+.pipeline-history-decision {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 10.5px;
+}
+
+.pipeline-history-decision.rejected { color: var(--red); background: var(--red-soft); }
+.pipeline-history-decision.approved { color: var(--green); background: var(--green-soft); }
+
+.pipeline-history-comment {
+  color: var(--text-dim);
+  min-width: 0;
+}
+
+.pipeline-card-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.pipeline-btn {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, opacity 0.12s;
+}
+
+.pipeline-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.pipeline-btn.primary:hover { filter: brightness(1.08); }
+
+.pipeline-btn.danger {
+  color: var(--red);
+  border-color: var(--red-border);
+  background: var(--red-soft);
+}
+
+.pipeline-btn.danger:hover:not(:disabled) {
+  background: var(--red);
+  color: #fff;
+}
+
+.pipeline-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pipeline-reject {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.pipeline-reject-comment {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 30px;
+  max-height: 96px;
+  padding: 6px 8px;
+  resize: vertical;
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.pipeline-reject-comment:focus {
+  outline: none;
+  border-color: var(--accent-border);
 }
 
 /* 隐藏顶部对话标题栏：步骤条直接贴住 chat 顶部；左右侧栏有折叠时仍显示，保留重新展开侧栏的按钮 */

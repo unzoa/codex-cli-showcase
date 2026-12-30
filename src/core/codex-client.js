@@ -11,6 +11,7 @@ export class CodexClient {
     this.profileHandlers = new Set()
     this.gitStateHandlers = new Set()
     this.favoriteHandlers = new Set()
+    this.pipelineHandlers = new Set()
     this.nextId = 1
 
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
@@ -68,6 +69,10 @@ export class CodexClient {
 
       if (message.t === 'favorites') {
         for (const fn of this.favoriteHandlers) fn(message)
+      }
+
+      if (message.t === 'pipelines' || message.t === 'pipeline') {
+        for (const fn of this.pipelineHandlers) fn(message)
       }
     }
   }
@@ -201,6 +206,29 @@ export class CodexClient {
 
   onFavorites(fn) {
     this.favoriteHandlers.add(fn)
+  }
+
+  // 会话级角色流水线：页面启动时拉取全部，变更时按 threadId 落盘并广播给其它窗口
+  loadPipelines() {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'pipeline-get' }))
+      })
+      .catch(() => {})
+  }
+
+  savePipeline(threadId, pipeline) {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'pipeline-save', threadId, pipeline }))
+      })
+      .catch(() => {})
+  }
+
+  onPipelines(fn) {
+    this.pipelineHandlers.add(fn)
   }
 
   // 读取本机 profile 列表及当前选中项（对应终端 cx -s 的候选账号）
