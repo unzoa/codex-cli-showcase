@@ -1113,9 +1113,9 @@ const workflowResultRules = new Map(
 let workflowActiveId = null
 let workflowActiveHit = ''
 let workflowExpandedId = null
-// 面板是否处于「跟随 active」模式：只有点回 active 步骤展开时才为 true；
-// 手动展开其它步骤时固定显示该步骤内容，不被对话流里的 active 变化带走
-let workflowFollowActive = false
+// 面板是否处于「跟随 active」模式：默认 true，识别到 active 步骤时自动展开面板；
+// 用户手动收起或展开其它步骤后变为 false，固定显示（或不显示）该步骤内容，不再被 active 变化带走
+let workflowFollowActive = true
 let workflowSig = ''
 let workflowPanelSig = ''
 let workflowTimer = 0
@@ -1577,7 +1577,8 @@ function resetWorkflowForThread() {
   workflowActiveId = null
   workflowActiveHit = ''
   workflowExpandedId = null
-  workflowFollowActive = false
+  // 新会话回到默认的「跟随 active」模式，后续识别出步骤时默认展开
+  workflowFollowActive = true
   workflowSig = ''
   workflowPanelSig = ''
   renderWorkflowStepper()
