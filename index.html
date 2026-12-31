@@ -6,11 +6,11 @@
     <title>Codex CLI Web Controller</title>
     <meta name="theme-color" content="#161b22" />
     <script>
-      // 在首屏渲染前恢复已保存的浅色或赛博朋克主题，避免刷新时先闪一下深色背景
+      // 在首屏渲染前恢复已保存的浅色、赛博朋克或 AI 编辑器主题，避免刷新时先闪一下深色背景
       try {
         const theme = localStorage.getItem('codex-theme')
-        const metaColors = { light: '#f6f8fa', cyberpunk: '#070a16' }
-        if (theme === 'light' || theme === 'cyberpunk') {
+        const metaColors = { light: '#f6f8fa', cyberpunk: '#070a16', 'ai-editor': '#0d0f14' }
+        if (metaColors[theme]) {
           document.documentElement.dataset.theme = theme
           document.querySelector('meta[name="theme-color"]').setAttribute('content', metaColors[theme])
         }

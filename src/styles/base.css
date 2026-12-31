@@ -156,6 +156,58 @@
   --hljs-deletion: #ff4f86;
 }
 
+/* AI 编辑器主题：石墨底色配靛紫极光与冷蓝辅助光，贴近 Cursor / VS Code 系 AI 编辑器观感 */
+:root[data-theme='ai-editor'] {
+  color-scheme: dark;
+  --bg-window: #0d0f14;
+  --bg-elevated: #14171f;
+  --bg-hover: #1c2130;
+  --bg-code: #0a0c11;
+  --bg-subtle: rgba(140, 160, 220, 0.05);
+  --border: #283044;
+  --border-soft: #1d2334;
+  --border-hover: #4a5a86;
+  --text: #dbe3f4;
+  --text-strong: #f5f8ff;
+  --conversation-text: #c4cde0;
+  --conversation-strong: #e6ecfa;
+  --text-dim: #8e9ab8;
+  /* AI 编辑器辅助小字色：在 #14171f 上对比度 ≥ 5:1，满足小字可读性 */
+  --text-faint: #7f8ba8;
+  --accent: #8a8cff;
+  --accent-soft: rgba(138, 140, 255, 0.14);
+  --accent-border: rgba(138, 140, 255, 0.42);
+  --user-bubble-bg: rgba(138, 140, 255, 0.14);
+  --on-accent: #0a0c12;
+  --green: #4ad9a0;
+  --green-soft: rgba(74, 217, 160, 0.12);
+  --on-green: #06140f;
+  --yellow: #f2c14e;
+  --yellow-soft: rgba(242, 193, 78, 0.12);
+  --yellow-border: rgba(242, 193, 78, 0.36);
+  --red: #ff6b8a;
+  --red-soft: rgba(255, 107, 138, 0.13);
+  --red-border: rgba(255, 107, 138, 0.4);
+  --purple: #b39dff;
+  --purple-soft: rgba(179, 157, 255, 0.15);
+  --code-inline: #ffb07a;
+  --code-bg: rgba(138, 140, 255, 0.08);
+  --row-stripe: rgba(138, 140, 255, 0.04);
+  --backdrop: rgba(5, 7, 12, 0.72);
+  --shadow-menu: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 20px rgba(138, 140, 255, 0.1);
+  --shadow-modal: 0 22px 64px rgba(0, 0, 0, 0.66), 0 0 34px rgba(110, 160, 255, 0.12);
+  --hljs-text: var(--conversation-text);
+  --hljs-comment: #6b7696;
+  --hljs-keyword: #c792ea;
+  --hljs-string: #9ece6a;
+  --hljs-number: #ff9e64;
+  --hljs-title: #82aaff;
+  --hljs-built-in: #ffcb6b;
+  --hljs-tag: #f07178;
+  --hljs-attribute: #7dcfff;
+  --hljs-deletion: #ff6b8a;
+}
+
 * { box-sizing: border-box; }
 
 html, body {

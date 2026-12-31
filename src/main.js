@@ -438,6 +438,10 @@ document.querySelector('#app').innerHTML = `
             <svg class="theme-icon theme-icon-cyber" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M9.3 1.5 3.7 8.8h3.7l-.9 5.7 5.8-7.5H8.6l.7-5.5z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
             </svg>
+            <svg class="theme-icon theme-icon-ai" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M7.2 1.8 8.5 5.5l3.7 1.3-3.7 1.3L7.2 11.8 5.9 8.1 2.2 6.8l3.7-1.3L7.2 1.8z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+              <path d="M12.4 10.2l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6.6-1.5z" fill="currentColor"/>
+            </svg>
           </button>
         </div>
       </div>
@@ -741,12 +745,13 @@ const TODO_PANEL_KEY = 'codex-todo-panel-open'
 const APP_MENU_COLLAPSED_KEY = 'codex-app-menu-collapsed'
 const CHANGES_WIDTH_KEY = 'codex-changes-sidebar-width'
 const THEME_KEY = 'codex-theme'
-const THEMES = ['dark', 'light', 'cyberpunk']
-const THEME_META_COLOR = { dark: '#161b22', light: '#f6f8fa', cyberpunk: '#070a16' }
+const THEMES = ['dark', 'light', 'cyberpunk', 'ai-editor']
+const THEME_META_COLOR = { dark: '#161b22', light: '#f6f8fa', cyberpunk: '#070a16', 'ai-editor': '#0d0f14' }
 const THEME_ACTION_LABEL = {
   dark: '切换到浅色模式',
   light: '切换到赛博朋克模式',
-  cyberpunk: '切换到深色模式',
+  cyberpunk: '切换到 AI 编辑器模式',
+  'ai-editor': '切换到深色模式',
 }
 // 文件变更栏默认宽度，实际宽度完全由用户拖拽决定，不设上下限
 const CHANGES_WIDTH_DEFAULT = 240
@@ -880,13 +885,13 @@ function normalizeTheme(theme) {
   return THEMES.includes(theme) ? theme : 'dark'
 }
 
-// 按深色 → 浅色 → 赛博朋克 → 深色循环，返回下一个主题
+// 按深色 → 浅色 → 赛博朋克 → AI 编辑器 → 深色循环，返回下一个主题
 function getNextTheme(theme) {
   const current = normalizeTheme(theme)
   return THEMES[(THEMES.indexOf(current) + 1) % THEMES.length]
 }
 
-// 读取主题偏好；仅支持 dark / light / cyberpunk，异常或未知值回落到深色
+// 读取主题偏好；仅支持 dark / light / cyberpunk / ai-editor，异常或未知值回落到深色
 function loadTheme() {
   try {
     return normalizeTheme(localStorage.getItem(THEME_KEY))

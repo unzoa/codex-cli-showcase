@@ -2816,12 +2816,17 @@
 
 .theme-icon-sun { display: none; }
 .theme-icon-cyber { display: none; }
+.theme-icon-ai { display: none; }
 
 :root[data-theme='light'] .theme-icon-sun { display: block; }
 :root[data-theme='light'] .theme-icon-moon { display: none; }
 :root[data-theme='cyberpunk'] .theme-icon-sun { display: none; }
 :root[data-theme='cyberpunk'] .theme-icon-moon { display: none; }
 :root[data-theme='cyberpunk'] .theme-icon-cyber { display: block; }
+:root[data-theme='ai-editor'] .theme-icon-sun { display: none; }
+:root[data-theme='ai-editor'] .theme-icon-moon { display: none; }
+:root[data-theme='ai-editor'] .theme-icon-cyber { display: none; }
+:root[data-theme='ai-editor'] .theme-icon-ai { display: block; }
 
 .conn-state {
   font-family: var(--mono);
@@ -3542,6 +3547,165 @@
   background: rgba(0, 234, 255, 0.55);
 }
 
+/* ============ AI 编辑器主题：石墨底、靛紫极光与冷蓝辅助光 ============ */
+/* 对话区底用静态点阵与双色极光，避免动画叠加影响 PWA 滚动性能 */
+:root[data-theme='ai-editor'] .app {
+  background-color: var(--bg-code);
+}
+
+/* 极光与点阵画在主页容器上，避免被卡片底色盖住 */
+:root[data-theme='ai-editor'] .app-pages {
+  background-color: var(--bg-window);
+  background-image:
+    radial-gradient(circle at 82% 0%, rgba(138, 140, 255, 0.14), transparent 44%),
+    radial-gradient(circle at 12% 100%, rgba(86, 180, 255, 0.1), transparent 48%),
+    radial-gradient(rgba(138, 140, 255, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
+}
+
+/* 左右侧边栏压暗背景，让中间的极光只在对话区透出 */
+:root[data-theme='ai-editor'] .sidebar {
+  background:
+    linear-gradient(180deg, rgba(138, 140, 255, 0.06), transparent 180px),
+    var(--bg-elevated);
+  border-right-color: rgba(138, 140, 255, 0.22);
+}
+
+:root[data-theme='ai-editor'] .changes-sidebar,
+:root[data-theme='ai-editor'] .favorites-sidebar,
+:root[data-theme='ai-editor'] .todo-sidebar {
+  background:
+    linear-gradient(180deg, rgba(86, 180, 255, 0.055), transparent 180px),
+    var(--bg-elevated);
+  border-left-color: rgba(86, 180, 255, 0.22);
+}
+
+/* 最左侧应用菜单栏激活项沿用靛紫光条 */
+:root[data-theme='ai-editor'] .app-menu-item.active::before {
+  box-shadow: 0 0 10px rgba(138, 140, 255, 0.7);
+}
+
+:root[data-theme='ai-editor'] .app-page-head {
+  border-bottom-color: rgba(138, 140, 255, 0.18);
+}
+
+:root[data-theme='ai-editor'] .brand {
+  color: var(--accent);
+  letter-spacing: 0.06em;
+  text-shadow: 0 0 12px rgba(138, 140, 255, 0.45);
+}
+
+/* 顶部标题栏底边加一条靛紫渐冷蓝的光带，不改原有高度 */
+:root[data-theme='ai-editor'] .chat-titlebar {
+  position: relative;
+  background:
+    linear-gradient(90deg, rgba(138, 140, 255, 0.05), transparent 40%, rgba(86, 180, 255, 0.05)),
+    var(--bg-elevated);
+  border-bottom-color: rgba(138, 140, 255, 0.18);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.26);
+}
+
+:root[data-theme='ai-editor'] .chat-titlebar::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent) 24%, #56b4ff 76%, transparent);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+/* 当前项目与当前会话用左侧光条与柔和外发光强调层级 */
+:root[data-theme='ai-editor'] .project-group.active .project-header {
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 0 var(--accent), 0 0 18px rgba(138, 140, 255, 0.16);
+}
+
+:root[data-theme='ai-editor'] .thread-item.active {
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 0 var(--accent), 0 0 16px rgba(138, 140, 255, 0.12);
+}
+
+/* 用户气泡用靛紫到冷蓝的渐变描边，形成 AI 编辑器式的冷色对比 */
+:root[data-theme='ai-editor'] .msg-user {
+  background: linear-gradient(135deg, rgba(138, 140, 255, 0.16), rgba(86, 180, 255, 0.08));
+  border-color: rgba(138, 140, 255, 0.44);
+  box-shadow: 0 0 20px rgba(138, 140, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.025);
+}
+
+/* 工具卡片与输入框在悬停或聚焦时给出靛紫反馈 */
+:root[data-theme='ai-editor'] .tool-card {
+  border-color: rgba(138, 140, 255, 0.2);
+  background: linear-gradient(180deg, rgba(138, 140, 255, 0.035), transparent 70%), var(--bg-elevated);
+}
+
+:root[data-theme='ai-editor'] .tool-card:hover {
+  border-color: rgba(138, 140, 255, 0.42);
+  box-shadow: 0 0 18px rgba(138, 140, 255, 0.1);
+}
+
+:root[data-theme='ai-editor'] .composer-box {
+  border-color: rgba(138, 140, 255, 0.26);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(138, 140, 255, 0.04);
+}
+
+/* 浮动标签边框与输入框保持同款靛紫描边 */
+:root[data-theme='ai-editor'] .composer-top .branch-trigger,
+:root[data-theme='ai-editor'] .composer-top .composer-changes.titlebar-action,
+:root[data-theme='ai-editor'] .composer-top .composer-git-action,
+:root[data-theme='ai-editor'] .composer-top .composer-continue,
+:root[data-theme='ai-editor'] .composer-top .composer-new-thread,
+:root[data-theme='ai-editor'] .composer-top .composer-project {
+  --tag-border: rgba(138, 140, 255, 0.26);
+}
+
+:root[data-theme='ai-editor'] .composer:has(.composer-box:focus-within) .composer-top .branch-trigger,
+:root[data-theme='ai-editor'] .composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action,
+:root[data-theme='ai-editor'] .composer:has(.composer-box:focus-within) .composer-top .composer-git-action,
+:root[data-theme='ai-editor'] .composer:has(.composer-box:focus-within) .composer-top .composer-continue,
+:root[data-theme='ai-editor'] .composer:has(.composer-box:focus-within) .composer-top .composer-new-thread,
+:root[data-theme='ai-editor'] .composer:has(.composer-box:focus-within) .composer-top .composer-project {
+  --tag-border: var(--accent);
+}
+
+:root[data-theme='ai-editor'] .composer-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(138, 140, 255, 0.12), 0 0 26px rgba(138, 140, 255, 0.18);
+}
+
+:root[data-theme='ai-editor'] .titlebar-action.active,
+:root[data-theme='ai-editor'] .composer-action:not(.working) {
+  box-shadow: 0 0 16px rgba(138, 140, 255, 0.26);
+}
+
+:root[data-theme='ai-editor'] .theme-toggle {
+  color: var(--accent);
+  border-color: rgba(138, 140, 255, 0.34);
+}
+
+:root[data-theme='ai-editor'] .theme-toggle:hover {
+  box-shadow: 0 0 14px rgba(138, 140, 255, 0.25);
+}
+
+/* 选中文本与滚动条同步靛紫配色 */
+:root[data-theme='ai-editor'] ::selection {
+  background: rgba(138, 140, 255, 0.36);
+  color: var(--text-strong);
+}
+
+:root[data-theme='ai-editor'] .conversation::-webkit-scrollbar-thumb,
+:root[data-theme='ai-editor'] .changes-list::-webkit-scrollbar-thumb {
+  background: rgba(138, 140, 255, 0.32);
+  border-color: var(--bg-window);
+}
+
+:root[data-theme='ai-editor'] .conversation::-webkit-scrollbar-thumb:hover,
+:root[data-theme='ai-editor'] .changes-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(138, 140, 255, 0.55);
+}
+
 /* ============ 工作流步骤条（标题栏下方常驻） ============ */
 .workflow-stepper {
   position: relative;
@@ -3749,11 +3913,23 @@
     0 0 28px rgba(0, 234, 255, 0.12),
     inset 0 1px 0 rgba(0, 234, 255, 0.16);
 }
+:root[data-theme='ai-editor'] .workflow-panel-card {
+  background:
+    linear-gradient(180deg, rgba(138, 140, 255, 0.06), rgba(138, 140, 255, 0) 42%),
+    rgba(12, 15, 24, 0.6);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.38),
+    0 0 28px rgba(138, 140, 255, 0.12),
+    inset 0 1px 0 rgba(138, 140, 255, 0.16);
+}
 /* 完全不支持背景滤镜时退回高不透明底色，保证内容可读 */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .workflow-panel-card { background: rgba(30, 32, 38, 0.96); }
   :root[data-theme='light'] .workflow-panel-card { background: rgba(250, 251, 253, 0.96); }
   :root[data-theme='cyberpunk'] .workflow-panel-card { background: rgba(8, 14, 28, 0.96); }
+  :root[data-theme='ai-editor'] .workflow-panel-card { background: rgba(12, 15, 24, 0.96); }
 }
 
 /* 三栏内容：位于玻璃层之上，不参与模糊与反光 */
@@ -3769,6 +3945,10 @@
 /* 赛博朋克主题下左侧栏右框用的是青色描边，步骤条跟着用同一个颜色 */
 :root[data-theme='cyberpunk'] .workflow-stepper {
   border-bottom-color: rgba(0, 234, 255, 0.24);
+}
+
+:root[data-theme='ai-editor'] .workflow-stepper {
+  border-bottom-color: rgba(138, 140, 255, 0.24);
 }
 
 .workflow-panel[hidden] { display: none; }
