@@ -3750,22 +3750,6 @@ workflowMetaEl?.addEventListener('change', (e) => {
 })
 
 /**
- * 计算员工折叠卡片标题的展示序号。
- * 五名员工按步骤条顺序连续编号；辅助阶段不归属员工，继续使用内部阶段序号，
- * 这样可以把展示编号与 `stage.order` 的九阶段进度判断解耦，避免多阶段角色跳号。
- *
- * @param {object} stage 当前展开的工作流阶段
- * @returns {number} 面板标题左侧圆形序号
- */
-function workflowPanelDisplayOrder(stage) {
-  // 员工阶段取角色在步骤条中的固定顺序，切换到同一角色的其它内部阶段也不跳号
-  const roleIndex = ROLE_ORDER.indexOf(stageRoleId(stage.id))
-  if (roleIndex >= 0) return roleIndex + 1
-  // 辅助阶段不属于四个员工折叠卡片，沿用原始阶段序号
-  return stage.order
-}
-
-/**
  * 同步对话流顶部的「步骤面板让位」高度。
  *
  * 面板是绝对定位悬浮在对话流上的毛玻璃卡片，短对话（尤其新会话只有一轮消息）内容高度
@@ -3814,7 +3798,6 @@ function renderWorkflowPanel() {
   }))
   const results = workflowPanelResults(stage, evidence)
   const isActive = stage.id === workflowActiveId
-  const panelOrder = workflowPanelDisplayOrder(stage)
   // 角色流水线状态行：展开阶段所属角色在流水线里的进度（没有流水线时为空）
   const pipeline = currentPipeline()
   const panelRoleId = stageRoleId(stage.id)
@@ -3848,7 +3831,6 @@ function renderWorkflowPanel() {
   workflowPanelIsland.setContent(`
     <div class="workflow-panel-info">
       <div class="workflow-panel-head">
-        <span class="workflow-panel-order">${panelOrder}</span>
         <span class="workflow-panel-title">${escapeHtml(stage.title)}</span>
         ${panelShortcutTarget ? '<span class="workflow-panel-shortcut" aria-hidden="true"><kbd>⌘/Ctrl</kbd><span>+</span><kbd>S</kbd></span>' : ''}
         <button class="workflow-panel-close" type="button" data-workflow-close title="${panelShortcutTarget ? '收起面板（⌘/Ctrl + S）' : '收起面板'}" aria-label="收起面板"${panelShortcutTarget ? ' aria-keyshortcuts="Meta+S Control+S"' : ''}>×</button>

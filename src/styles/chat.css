@@ -3227,22 +3227,6 @@
   margin-bottom: 6px;
 }
 
-.workflow-panel-order {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 600;
-}
-
 .workflow-panel-title {
   flex: 1 1 auto;
   min-width: 0;
