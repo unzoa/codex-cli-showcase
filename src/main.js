@@ -295,6 +295,12 @@ document.querySelector('#app').innerHTML = `
       <div class="composer">
         <div class="composer-top">
           <span class="composer-project" id="composer-project" hidden></span>
+          <!-- 项目名后的「+」：一键开启新会话，与侧边栏「新对话」走同一个 newThread() -->
+          <button class="titlebar-action composer-new-thread" id="btn-composer-new-thread" type="button" title="开启新会话" aria-label="开启新会话" hidden>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 3.2v9.6M3.2 8h9.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </button>
           <div class="branch-picker" id="branch-picker" hidden>
             <button class="branch-trigger" id="btn-branch" type="button" title="切换分支" aria-haspopup="listbox" aria-expanded="false">
               <svg class="branch-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -502,6 +508,7 @@ const btnOpenTodo = document.querySelector('#btn-open-todo')
 const btnToggleChanges = document.querySelector('#btn-toggle-changes')
 const btnCollapseChanges = document.querySelector('#btn-collapse-changes')
 const composerProjectEl = document.querySelector('#composer-project')
+const btnComposerNewThread = document.querySelector('#btn-composer-new-thread')
 const branchPicker = document.querySelector('#branch-picker')
 const btnBranch = document.querySelector('#btn-branch')
 const branchNameEl = document.querySelector('#branch-name')
@@ -4258,6 +4265,8 @@ function renderComposerGit() {
   const projectName = cwd ? projectDisplayName(cwd) : ''
   const hasProject = Boolean(projectName)
   if (composerProjectEl.hidden === hasProject) composerProjectEl.hidden = !hasProject
+  // 「+」紧跟项目名展示，没有项目名时一并隐藏
+  if (btnComposerNewThread.hidden === hasProject) btnComposerNewThread.hidden = !hasProject
   if (projectName) {
     if (composerProjectEl.textContent !== projectName) composerProjectEl.textContent = projectName
     const projectTitle = `项目目录：${cwd}`
@@ -7631,6 +7640,7 @@ document.addEventListener('paste', (e) => {
 
 document.querySelector('#btn-cwd').addEventListener('click', openCwdPicker)
 document.querySelector('#btn-new-thread').addEventListener('click', newThread)
+btnComposerNewThread.addEventListener('click', newThread)
 
 // 底部栏刷新：重新拉取会话列表，期间图标旋转提示进行中
 btnRefreshThreads.addEventListener('click', async () => {

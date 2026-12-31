@@ -450,7 +450,8 @@
 .composer-top .branch-trigger,
 .composer-top .composer-changes.titlebar-action,
 .composer-top .composer-git-action,
-.composer-top .composer-continue {
+.composer-top .composer-continue,
+.composer-top .composer-new-thread {
   /* 标签底色与边框色变量，激活 / 聚焦只需改这两个值 */
   --tag-bg: var(--bg-window);
   --tag-border: var(--border);
@@ -476,7 +477,8 @@
 .composer-top .branch-trigger:hover,
 .composer-top .composer-changes.titlebar-action:hover,
 .composer-top .composer-git-action:hover,
-.composer-top .composer-continue:hover {
+.composer-top .composer-continue:hover,
+.composer-top .composer-new-thread:hover {
   color: var(--text);
   border-color: var(--border-hover);
 }
@@ -484,7 +486,8 @@
 .composer-top .branch-trigger:focus-visible,
 .composer-top .composer-changes.titlebar-action:focus-visible,
 .composer-top .composer-git-action:focus-visible,
-.composer-top .composer-continue:focus-visible {
+.composer-top .composer-continue:focus-visible,
+.composer-top .composer-new-thread:focus-visible {
   outline: none;
   --tag-border: var(--accent);
   color: var(--accent);
@@ -503,8 +506,25 @@
 .composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action,
 .composer:has(.composer-box:focus-within) .composer-top .composer-git-action,
 .composer:has(.composer-box:focus-within) .composer-top .composer-continue,
+.composer:has(.composer-box:focus-within) .composer-top .composer-new-thread,
 .composer:has(.composer-box:focus-within) .composer-top .composer-project {
   --tag-border: var(--accent);
+}
+
+/* 项目名后的「+」新会话按钮：与项目名标签同款外观，收窄成 24×24 的图标按钮 */
+.composer-top .composer-new-thread {
+  flex: none;
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+}
+
+.composer-top .composer-new-thread[hidden] { display: none; }
+
+.composer-top .composer-new-thread svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
 }
 
 /* 纯文字快捷按钮：GitHub 紫色描边，底部留 2px 内边距使文字视觉上移 1px */
@@ -2870,6 +2890,7 @@
 :root[data-theme='cyberpunk'] .composer-top .composer-changes.titlebar-action,
 :root[data-theme='cyberpunk'] .composer-top .composer-git-action,
 :root[data-theme='cyberpunk'] .composer-top .composer-continue,
+:root[data-theme='cyberpunk'] .composer-top .composer-new-thread,
 :root[data-theme='cyberpunk'] .composer-top .composer-project {
   --tag-border: rgba(0, 234, 255, 0.26);
 }
@@ -2878,6 +2899,7 @@
 :root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-changes.titlebar-action,
 :root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-git-action,
 :root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-continue,
+:root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-new-thread,
 :root[data-theme='cyberpunk'] .composer:has(.composer-box:focus-within) .composer-top .composer-project {
   --tag-border: var(--accent);
 }
