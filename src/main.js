@@ -683,8 +683,6 @@ const client = new CodexClient(token)
 const THREAD_PREFS_KEY = 'codex-thread-prefs'
 const HIDDEN_PROJECTS_KEY = 'codex-hidden-projects'
 const PROJECT_NAMES_KEY = 'codex-project-names'
-const FAVORITE_THREADS_KEY = 'codex-favorite-threads'
-const TODOS_KEY = 'codex-todos'
 // 已完成待办分组是否折叠，跨刷新保留；默认折叠
 const TODO_DONE_COLLAPSED_KEY = 'codex-todo-done-collapsed'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
@@ -929,46 +927,16 @@ function persistProjectNames() {
   }
 }
 
-// 读取当前 profile 下收藏的会话快照，按 profile 隔离避免互相影响
-function loadFavoriteThreads(profile) {
-  try {
-    const raw = JSON.parse(localStorage.getItem(FAVORITE_THREADS_KEY) || '{}')
-    const list = raw?.[profile || '']
-    return Array.isArray(list) ? list.filter((thread) => thread?.id) : []
-  } catch {
-    return []
-  }
-}
-
-// 只写浏览器本地缓存，供服务端收藏同步时静默更新
-function writeFavoriteThreadsLocal(profile, favorites) {
-  try {
-    const raw = JSON.parse(localStorage.getItem(FAVORITE_THREADS_KEY) || '{}')
-    const all = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
-    all[profile || ''] = favorites
-    localStorage.setItem(FAVORITE_THREADS_KEY, JSON.stringify(all))
-  } catch {
-    // 存储不可用时仅保留内存中的收藏状态
-  }
-}
-
-// 持久化当前 profile 的收藏会话：本地缓存 + 共享服务端，Chrome PWA 与原生 App 保持一致
+// 持久化当前 profile 的收藏会话：只写共享服务端（~/.codex/web-controller-state.json），
+// 不再落 localStorage，随 ~/.codex 一起迁移，Chrome PWA 与原生 App 保持一致
 function persistFavoriteThreads() {
-  writeFavoriteThreadsLocal(state.profileHash, state.favoriteThreads)
   client.saveFavorites(state.profileHash, state.favoriteThreads)
 }
 
-// 接收服务端共享收藏：服务端无记录时把当前 Chrome 本地收藏迁移上去，有记录时以服务端为准
+// 接收服务端共享收藏：以服务端为准，服务端无记录（null）时视为还没有收藏
 function applyFavoriteThreadsFromServer(profile, favorites) {
   if ((profile || '') !== (state.profileHash || '')) return
-  if (favorites === null) {
-    if (state.favoriteThreads.length) {
-      client.saveFavorites(state.profileHash, state.favoriteThreads)
-    }
-    return
-  }
   const next = Array.isArray(favorites) ? favorites.filter((thread) => thread?.id) : []
-  writeFavoriteThreadsLocal(state.profileHash, next)
   if (JSON.stringify(state.favoriteThreads) === JSON.stringify(next)) return
   state.favoriteThreads = next
   renderFavoriteList()
@@ -990,23 +958,6 @@ function sanitizeTodos(list) {
     }))
 }
 
-// 读取浏览器本地缓存的 Todo，服务端数据到达前先用它首屏渲染
-function loadTodos() {
-  try {
-    return sanitizeTodos(JSON.parse(localStorage.getItem(TODOS_KEY) || '[]'))
-  } catch {
-    return []
-  }
-}
-
-function writeTodosLocal(todos) {
-  try {
-    localStorage.setItem(TODOS_KEY, JSON.stringify(todos))
-  } catch {
-    // 存储不可用时仅保留内存中的 Todo
-  }
-}
-
 // 读取已完成分组折叠状态：未保存过时默认折叠，只有明确存为 '0' 才视为展开
 function loadTodoDoneCollapsed() {
   try {
@@ -1025,48 +976,26 @@ function persistTodoDoneCollapsed() {
   }
 }
 
-// 持久化 Todo：本地缓存 + 共享服务端，Chrome PWA 与原生 App 保持一致
+// 持久化 Todo：只写共享服务端（~/.codex/web-controller-state.json），
+// 不再落 localStorage，随 ~/.codex 一起迁移，Chrome PWA 与原生 App 保持一致
 function persistTodos() {
-  writeTodosLocal(state.todos)
   client.saveTodos(state.todos)
 }
 
-// 接收服务端共享 Todo：服务端从未保存过时把本地缓存迁移上去，有记录时以服务端为准
+// 接收服务端共享 Todo：以服务端为准，服务端无记录（null）时视为空列表
 function applyTodosFromServer(todos) {
-  if (todos === null) {
-    if (state.todos.length) client.saveTodos(state.todos)
-    return
-  }
   const next = sanitizeTodos(todos)
-  writeTodosLocal(next)
   if (JSON.stringify(state.todos) === JSON.stringify(next)) return
   state.todos = next
   renderTodoList()
 }
 
 // 旧版 profile 指纹把整个 config.toml 也算了进去，codex 写项目信任等配置时会误判成切换。
-// 指纹改为只看 auth.json 后，把旧指纹 key 下的收藏/隐藏项目一次性并入当前 profile，避免升级后读空
+// 指纹改为只看 auth.json 后，把旧指纹 key 下的隐藏项目一次性并入当前 profile，避免升级后读空
 const PROFILE_STORAGE_VERSION_KEY = 'codex-profile-storage-version'
 function migrateLegacyProfileStorage(profile) {
   try {
     if (localStorage.getItem(PROFILE_STORAGE_VERSION_KEY) === '2') return
-    // 收藏：把各旧 key 下的列表按 id 合并去重，同一会话保留 updatedAt 较新的快照
-    const favorites = JSON.parse(localStorage.getItem(FAVORITE_THREADS_KEY) || '{}')
-    if (favorites && typeof favorites === 'object' && !Array.isArray(favorites)) {
-      const merged = new Map()
-      for (const list of Object.values(favorites)) {
-        if (!Array.isArray(list)) continue
-        for (const thread of list) {
-          if (!thread?.id) continue
-          const prev = merged.get(thread.id)
-          if (!prev || Number(thread.updatedAt) > Number(prev.updatedAt)) merged.set(thread.id, thread)
-        }
-      }
-      if (merged.size) {
-        favorites[profile || ''] = [...merged.values()]
-        localStorage.setItem(FAVORITE_THREADS_KEY, JSON.stringify(favorites))
-      }
-    }
     // 隐藏项目：同样把各旧 key 下的 cwd 去重合并到当前 profile
     const hidden = JSON.parse(localStorage.getItem(HIDDEN_PROJECTS_KEY) || '{}')
     if (hidden && typeof hidden === 'object' && !Array.isArray(hidden)) {
@@ -1140,9 +1069,11 @@ const state = {
   // 用户自定义的项目名称（cwd -> 名称），仅影响侧边栏与收藏栏展示
   projectNames: loadProjectNames(profileHash),
   // 用户收藏到右侧栏的会话快照，按收藏栏当前展示顺序保存，支持拖拽调整
-  favoriteThreads: loadFavoriteThreads(profileHash),
+  // 收藏只以服务端（~/.codex/web-controller-state.json）为准，启动后由 loadFavorites 拉回
+  favoriteThreads: [],
   // Todo 全局页面的待办列表，不区分 profile，通过本地服务跨窗口共享
-  todos: loadTodos(),
+  // 待办只以服务端（~/.codex/web-controller-state.json）为准，启动后由 loadTodos 拉回
+  todos: [],
   // 【人员】页可插拔 skill：服务端 role-skills 覆盖表（roleId -> skillId[]）与本机 skill 注册表
   roleSkillOverrides: {},
   skillRegistry: [],
@@ -8737,7 +8668,8 @@ client.onProfileChange(async ({ hash } = {}) => {
   state.hiddenProjects = loadHiddenProjects(state.profileHash)
   state.projectNames = loadProjectNames(state.profileHash)
   renderComposerGit()
-  state.favoriteThreads = loadFavoriteThreads(state.profileHash)
+  // 收藏只以服务端为准，清空后由 loadFavorites 拉回新 profile 的列表
+  state.favoriteThreads = []
   // 收藏与运行状态都随 profile 切换，必须让侧边栏渲染缓存失效
   invalidateSidebarRenderCaches()
   renderFavoriteList()

@@ -43,7 +43,7 @@ function writeState(state) {
   renameSync(temp, file)
 }
 
-// 返回 null 表示服务端从未保存过该 profile，前端据此把 Chrome 现有 localStorage 收藏迁移上来
+// 返回 null 表示服务端从未保存过该 profile，前端据此视为还没有收藏
 export function readProfileFavorites(profile) {
   const favorites = readState().favorites
   if (!favorites || typeof favorites !== 'object' || Array.isArray(favorites)) return null
@@ -64,7 +64,7 @@ export function writeProfileFavorites(profile, list) {
   return state.favorites[key]
 }
 
-// Todo 列表不区分 profile；返回 null 表示服务端从未保存过，前端据此把本地缓存迁移上来
+// Todo 列表不区分 profile；返回 null 表示服务端从未保存过，前端据此视为空列表
 export function readTodos() {
   const state = readState()
   if (!Object.prototype.hasOwnProperty.call(state, 'todos')) return null
