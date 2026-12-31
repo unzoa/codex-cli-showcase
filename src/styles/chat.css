@@ -176,7 +176,7 @@
   /* 主页容器按卡片处理：圆角 + 边框 + 卡片底色，超出的子元素由 overflow 裁掉圆角 */
   background: var(--bg-window);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 22px;
 }
 
 .app-page {
@@ -2176,7 +2176,9 @@
 .todo-sidebar {
   margin-left: 8px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-right-width: 0;
+  /* 仅左侧保留圆角，右侧贴住视口边缘 */
+  border-radius: 22px 0 0 22px;
 }
 
 .favorites-sidebar .sidebar-head,
