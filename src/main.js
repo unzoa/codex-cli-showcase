@@ -2084,6 +2084,9 @@ const ROLE_CONTRACT_END = '⟦/ROLE-CONTRACT⟧'
 let pipelineCardHtmlCache = ''
 // 对话流只读指派留痕按 cycle + turnId 去重，切会话或重建对话流时清空后从持久化流水线恢复
 let renderedPipelineTraceKeys = new Set()
+// 失败留痕卡片的临时交互态：哪个失败卡片展开了手动选人（key）、选了谁（roleId）、哪个正在重试（key）
+// 只影响当前页面，不落盘；切会话 / 重建对话流时由 resetTraceUi 清空
+const traceUi = { pickerKey: '', selectedRoleId: '', retryingKey: '' }
 // 打开会话重建对话流期间禁止增量插入留痕，避免历史消息尚未渲染完就落到错误位置
 let threadRendering = false
 // 本页启动过的「非角色回合」turnId（commit / 回复测试等辅助指令），turn/completed 时用来排除
@@ -3040,6 +3043,10 @@ function handlePipelineTurnCompleted(threadId, turn) {
       finalRoleId: null,
       reason: assignment.reason || '',
       raw: assignment.raw || '',
+      // 模型写错的指派对象原文：失败卡片要回显给用户，否则只剩「未找到合法指派对象」这种无法核对的通用文案
+      targetText: assignment.targetText || '',
+      // 手动接管标记：项目经理判定失败后由用户在失败卡片里手动指定员工继续时置真
+      manualTakeover: false,
       completed: Boolean(assignment.completed),
       // 新流程有效指派会自动回写 confirmedAt 并置为 false；这里先保留旧会话兼容待审批语义
       needsApproval: legacyApproval && !assignment.completed,
@@ -3139,9 +3146,15 @@ function handlePipelineTurnCompleted(threadId, turn) {
  * @param {string} threadId 会话 id
  * @param {string} targetRoleId 最终指派的角色 id
  * @param {string} reason 项目经理给出的指派理由
- * @param {{viaApproval?: boolean}} options viaApproval=true 仅用于旧会话兼容卡片的人工【流转】
+ * @param {{viaApproval?: boolean, manualTakeover?: boolean}} options viaApproval=true 仅用于旧会话兼容卡片的人工【流转】；
+ *   manualTakeover=true 表示失败卡片里的手动接管，此时保留 failureCode/failedAt 作为失败留痕
  */
-function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { viaApproval = false } = {}) {
+function activateRoleAfterPmAssignment(
+  threadId,
+  targetRoleId,
+  reason = '',
+  { viaApproval = false, manualTakeover = false } = {},
+) {
   const pipeline = state.pipelineByThread.get(threadId)
   if (!pipeline || !roleById.has(targetRoleId) || !isRoleEnabled(targetRoleId)) return
   // 回写最终指派结果：推荐角色保持不动，补上最终角色、是否审批与确认时间
@@ -3151,8 +3164,13 @@ function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { vi
     lastRun.assignment.finalRoleId = targetRoleId
     lastRun.assignment.needsApproval = viaApproval
     lastRun.assignment.confirmedAt = Date.now()
-    lastRun.assignment.failureCode = null
-    lastRun.assignment.failedAt = null
+    // 手动接管保留失败码：失败留痕卡片要原位变成「已手动接管」并继续显示失败原因
+    if (manualTakeover) {
+      lastRun.assignment.manualTakeover = true
+    } else {
+      lastRun.assignment.failureCode = null
+      lastRun.assignment.failedAt = null
+    }
     // 人工流转旧兼容卡片后立即消费兼容语义，后续项目经理指派恢复自动流转
     lastRun.assignment.legacyApprovalCompat = false
     lastRun.decision = viaApproval ? 'approved' : 'auto'
@@ -3169,7 +3187,8 @@ function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { vi
   if (threadId === state.threadId) {
     refreshPipelineUi()
     // 免审批自动流转由只读「项目经理指派结论」留痕，不再额外追加内容重复的系统消息
-    if (viaApproval) {
+    // 手动接管由失败留痕卡片原位提示，同样不追加系统消息
+    if (viaApproval && !manualTakeover) {
       appendSystem(
         `项目经理指派「${roleById.get(targetRoleId)?.name || targetRoleId}」${reason ? `：${reason}` : ''}`,
       )
@@ -3839,16 +3858,27 @@ function collectPipelineTraceRecords(pipeline) {
           assignment.confirmedAt == null &&
           assignment.failedAt,
       )
-      if (!isAutoRecord && !isFailureRecord) continue
+      // 手动接管：项目经理判定失败后由用户在失败卡片里指定员工继续，留痕要原位变成「已手动接管」而不是消失
+      const isManualRecord = Boolean(
+        assignment.manualTakeover === true &&
+          roleById.has(assignment.finalRoleId) &&
+          assignment.confirmedAt,
+      )
+      if (!isAutoRecord && !isFailureRecord && !isManualRecord) continue
       seenKeys.add(key)
       records.push({
         key,
         cycle,
         turnId: run.turnId || '',
-        type: isAutoRecord ? 'auto' : 'failed',
-        targetRoleId: isAutoRecord ? assignment.finalRoleId : '',
+        type: isAutoRecord ? 'auto' : isManualRecord ? 'manual' : 'failed',
+        targetRoleId: isAutoRecord || isManualRecord ? assignment.finalRoleId : '',
         reason: assignment.reason || '',
-        failureCode: isAutoRecord ? '' : assignment.failureCode,
+        failureCode: isAutoRecord ? '' : assignment.failureCode || '',
+        // 失败回显：模型写错的指派对象原文与原始结论，供用户在卡片里核对到底错在哪
+        targetText: assignment.targetText || '',
+        raw: assignment.raw || '',
+        // 只有当前轮次的失败卡片可操作；归档轮次（cycles 快照）保持纯只读，避免点了历史卡片却作用于当前轮次
+        actionable: Boolean(isFailureRecord && cycle === pipeline.cycle && pipeline.status === 'failed'),
       })
     }
   }
@@ -3861,7 +3891,7 @@ function collectPipelineTraceRecords(pipeline) {
 }
 
 /**
- * 生成项目经理只读留痕 HTML：自动流转结论与失败提示均不含任何按钮、单选或可操作控件。
+ * 生成项目经理留痕卡片 HTML：自动流转与手动接管只读，指派失败在当前轮次可操作（重新判断 / 手动指定员工）。
  *
  * @param {object} record collectPipelineTraceRecords 返回的记录
  * @returns {string} 对话流信息卡 HTML
@@ -3880,7 +3910,51 @@ function buildPipelineTraceHtml(record) {
         <p class="pipeline-trace-method">免审批自动流转</p>
       </div>`
   }
+  // 失败信息区：失败原因 + 模型写错的指派对象 + 原始结论折叠；手动接管后仍保留，方便回溯失败经过
   const failureLabel = PM_ASSIGNMENT_FAILURE_LABEL[record.failureCode] || PM_ASSIGNMENT_FAILURE_LABEL.unparsable
+  const targetText = String(record.targetText || '').trim()
+  const raw = String(record.raw || '').trim()
+  const quoteLine =
+    targetText && record.failureCode !== 'unparsable'
+      ? `<p class="pipeline-trace-quote">项目经理写的是：<code>${escapeHtml(targetText)}</code></p>`
+      : ''
+  // 既没有目标原文也没有原始结论时（典型 unparsable），给一句能说清「缺什么」的说明，不留空白折叠
+  const emptyConclusionLine =
+    !targetText && !raw
+      ? '<p class="pipeline-trace-quote">项目经理的回复里没有出现「指派给：xxx」这样的结论。</p>'
+      : ''
+  const rawBlock = raw
+    ? `<details class="pipeline-trace-raw"><summary>查看项目经理的原始结论</summary><pre>${escapeHtml(raw)}</pre></details>`
+    : ''
+
+  // 手动接管：徽章转绿、行动区换成一行结果说明，卡片原位从「已停止」变成「已手动接管」
+  if (record.type === 'manual') {
+    const roleName = roleById.get(record.targetRoleId)?.name || record.targetRoleId
+    return `
+      <div class="pipeline-trace-head">
+        <span class="pipeline-trace-title">项目经理指派失败</span>
+        <span class="pipeline-trace-badge auto">已手动接管</span>
+      </div>
+      <div class="pipeline-trace-body">
+        <p class="pipeline-trace-line">原因：${escapeHtml(failureLabel)}</p>
+        ${quoteLine}
+        ${rawBlock}
+        <p class="pipeline-trace-line">已由你手动指派给「${escapeHtml(roleName)}」，本轮已继续流转。</p>
+      </div>`
+  }
+
+  // 失败态：只有当前轮次渲染行动区；重试中按钮置灰并写明正在做什么，避免连点重复发起回合
+  const retrying = traceUi.retryingKey === record.key
+  const pickerOpen = record.actionable && traceUi.pickerKey === record.key
+  const actions = record.actionable
+    ? `<div class="pipeline-trace-actions">
+        <button class="pipeline-btn primary" type="button" data-trace-retry${
+          retrying ? ' disabled aria-busy="true"' : ''
+        }>${retrying ? '正在重新判断…' : '让项目经理重新判断'}</button>
+        <button class="pipeline-btn" type="button" data-trace-pick aria-expanded="${pickerOpen ? 'true' : 'false'}">手动指定员工</button>
+      </div>
+      ${pickerOpen ? buildTraceRolePickerHtml() : ''}`
+    : ''
   return `
     <div class="pipeline-trace-head">
       <span class="pipeline-trace-title">项目经理指派失败</span>
@@ -3888,8 +3962,148 @@ function buildPipelineTraceHtml(record) {
     </div>
     <div class="pipeline-trace-body">
       <p class="pipeline-trace-line">原因：${escapeHtml(failureLabel)}</p>
-      <p class="pipeline-trace-hint">本轮未自动流转。请修改需求后重新发送。</p>
+      ${quoteLine}
+      ${emptyConclusionLine}
+      ${rawBlock}
+      <p class="pipeline-trace-hint">本轮已停止，没有员工开始工作。你可以让项目经理重新判断一次，或直接指定一名员工继续。</p>
+    </div>
+    ${actions}`
+}
+
+/**
+ * 失败留痕卡片里的手动选人区：复用审批卡片的 .pm-assign-group / .pm-assign-option 样式。
+ * 默认不预选任何员工——失败意味着没有可信推荐，预选等于替用户猜。
+ *
+ * @returns {string} 选人区 HTML
+ */
+function buildTraceRolePickerHtml() {
+  // 重绘回填：展开期间若卡片因其它状态变化重绘，已选中的员工与【确认指派】的可用态要按 traceUi 还原，不能退回初始态
+  const selectedRoleId = traceUi.selectedRoleId
+  const options = enabledRoleList()
+    .map(
+      (role) => `<label class="pm-assign-option">
+        <input type="radio" name="pipeline-trace-assign-role" value="${escapeHtml(role.id)}" data-trace-assign-role${
+          selectedRoleId === role.id ? ' checked' : ''
+        }>
+        <span>${escapeHtml(role.name)}</span>
+      </label>`,
+    )
+    .join('')
+  return `
+    <div class="pipeline-trace-picker">
+      <p class="pipeline-trace-line">选择接下来由谁继续</p>
+      <div class="pm-assign-group" role="radiogroup" aria-label="选择接下来由谁继续">${options}</div>
+      <div class="pipeline-trace-actions">
+        <button class="pipeline-btn primary" type="button" data-trace-assign-confirm${
+          selectedRoleId ? '' : ' disabled'
+        }>确认指派</button>
+        <button class="pipeline-btn" type="button" data-trace-assign-cancel>取消</button>
+      </div>
     </div>`
+}
+
+/**
+ * 重绘后把键盘焦点还给失败卡片上的【手动指定员工】按钮。
+ * 展开 / 收起手动选人区会整块替换卡片 innerHTML，原按钮被移除后焦点会掉回页面顶部，
+ * 键盘用户得从头 Tab 一遍才能进入员工单选项，这里按卡片 key 把焦点还原回去。
+ *
+ * @param {string} key 失败留痕卡片的 key
+ */
+function focusTracePickButton(key) {
+  const card = [...conversation.querySelectorAll('[data-pipeline-trace-key]')].find(
+    (node) => node.dataset.pipelineTraceKey === key,
+  )
+  const btn = card?.querySelector('[data-trace-pick]')
+  // preventScroll：还原焦点时不把用户刚看到的卡片位置滚走
+  if (btn) btn.focus({ preventScroll: true })
+}
+
+/**
+ * 清空失败留痕卡片的临时交互态：切会话或重建对话流时调用，避免上一会话的展开态串到新会话。
+ */
+function resetTraceUi() {
+  traceUi.pickerKey = ''
+  traceUi.selectedRoleId = ''
+  traceUi.retryingKey = ''
+}
+
+/**
+ * 计算失败留痕卡片的渲染指纹：只有指纹变化才重建 innerHTML，
+ * 避免流式输出期间反复重绘卡片造成闪烁或丢失键盘焦点。
+ *
+ * @param {object} record collectPipelineTraceRecords 返回的记录
+ * @returns {string} 指纹
+ */
+function pipelineTraceSignature(record) {
+  return [
+    record.type,
+    record.actionable ? '1' : '0',
+    record.targetRoleId || '',
+    record.failureCode || '',
+    record.targetText || '',
+    record.raw || '',
+    record.reason || '',
+    traceUi.pickerKey === record.key ? '1' : '0',
+    traceUi.retryingKey === record.key ? '1' : '0',
+  ].join('§')
+}
+
+/**
+ * 取当前会话最近一条用户需求原文（剥掉角色契约隐藏块），供「让项目经理重新判断」原样重发。
+ *
+ * @returns {string} 需求原文；找不到时返回空串
+ */
+function lastUserRequirementText() {
+  const entries = [...state.items.values()]
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const item = entries[i]?.item
+    if (!item || item.type !== 'userMessage') continue
+    const text = (item.content || [])
+      .filter((part) => part?.type === 'text')
+      .map((part) => stripRoleContract(part.text))
+      .join('\n')
+      .trim()
+    if (text) return text
+  }
+  return ''
+}
+
+/**
+ * 重试失败的项目经理指派：把上一轮用户需求原文重新发给项目经理。
+ * pipeline.status === 'failed' 时 buildPipelineSendContext 会走 new-cycle，旧失败卡片随之归档为只读历史。
+ *
+ * @param {string} key 失败留痕卡片的 key，用于标记「正在重新判断…」状态
+ */
+async function retryPmAssignmentFromTrace(key) {
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.status !== 'failed' || traceUi.retryingKey) return
+  const text = lastUserRequirementText()
+  if (!text) {
+    appendSystem('没有找到上一轮的需求原文，请在输入框重新描述需求后发送。')
+    return
+  }
+  traceUi.retryingKey = key
+  traceUi.pickerKey = ''
+  traceUi.selectedRoleId = ''
+  renderPipelineConversationTraces({ scroll: false })
+  await send(text)
+  traceUi.retryingKey = ''
+  renderPipelineConversationTraces({ scroll: false })
+}
+
+/**
+ * 失败后由用户手动指定员工继续本轮：回写本轮指派结果并启动该角色，卡片原位变成「已手动接管」。
+ *
+ * @param {string} key 失败留痕卡片的 key
+ * @param {string} roleId 用户选中的员工 id
+ */
+function manualAssignFromTrace(key, roleId) {
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.status !== 'failed' || !roleById.has(roleId) || !isRoleEnabled(roleId)) return
+  traceUi.pickerKey = ''
+  traceUi.selectedRoleId = ''
+  activateRoleAfterPmAssignment(state.threadId, roleId, '', { viaApproval: true, manualTakeover: true })
+  renderPipelineConversationTraces({ scroll: false })
 }
 
 /**
@@ -3944,23 +4158,69 @@ function renderPipelineConversationTraces({ scroll = false } = {}) {
   if (!pipeline || pipeline.cycle <= 0) return
   let inserted = false
   for (const record of collectPipelineTraceRecords(pipeline)) {
-    if (renderedPipelineTraceKeys.has(record.key)) continue
-    const exists = [...conversation.querySelectorAll('[data-pipeline-trace-key]')].some(
+    const sig = pipelineTraceSignature(record)
+    const exists = [...conversation.querySelectorAll('[data-pipeline-trace-key]')].find(
       (node) => node.dataset.pipelineTraceKey === record.key,
     )
     if (exists) {
       renderedPipelineTraceKeys.add(record.key)
+      // 已有节点只在状态指纹变化时重绘：失败 -> 重试中 -> 手动接管 / 归档只读都靠这里原地切换
+      if (exists.dataset.pipelineTraceSig === sig) continue
+      exists.innerHTML = buildPipelineTraceHtml(record)
+      exists.dataset.pipelineTraceSig = sig
+      inserted = true
       continue
     }
     const node = el(`<div class="pipeline-trace">${buildPipelineTraceHtml(record)}</div>`)
     node.dataset.pipelineTraceKey = record.key
     node.dataset.pipelineTraceTurn = record.turnId
+    node.dataset.pipelineTraceSig = sig
     insertPipelineTraceAfterTurn(node, record.turnId)
     renderedPipelineTraceKeys.add(record.key)
     inserted = true
   }
   if (inserted && scroll) maybeScroll()
 }
+
+// 失败留痕卡片交互：重新判断 / 展开手动选人 / 确认手动指派 / 取消
+conversation.addEventListener('click', (e) => {
+  const card = e.target.closest('.pipeline-trace')
+  if (!card) return
+  const key = card.dataset.pipelineTraceKey || ''
+  if (e.target.closest('[data-trace-retry]')) {
+    retryPmAssignmentFromTrace(key)
+    return
+  }
+  if (e.target.closest('[data-trace-pick]')) {
+    // 再次点击 = 收起；展开时清掉上一次的选择，保持默认不预选
+    traceUi.pickerKey = traceUi.pickerKey === key ? '' : key
+    traceUi.selectedRoleId = ''
+    renderPipelineConversationTraces({ scroll: false })
+    // 重绘会移除刚点过的按钮，焦点需要按卡片 key 还原，否则键盘焦点掉回页面顶部
+    focusTracePickButton(key)
+    return
+  }
+  if (e.target.closest('[data-trace-assign-cancel]')) {
+    traceUi.pickerKey = ''
+    traceUi.selectedRoleId = ''
+    renderPipelineConversationTraces({ scroll: false })
+    // 【取消】按钮随手动选人区一起消失，焦点回到同一张卡片的【手动指定员工】
+    focusTracePickButton(key)
+    return
+  }
+  if (e.target.closest('[data-trace-assign-confirm]')) {
+    if (traceUi.selectedRoleId) manualAssignFromTrace(key, traceUi.selectedRoleId)
+  }
+})
+
+// 手动选人区：选中员工后只解除【确认指派】禁用态，不重绘卡片，避免键盘焦点丢失
+conversation.addEventListener('change', (e) => {
+  const radio = e.target.closest('[data-trace-assign-role]')
+  if (!radio) return
+  traceUi.selectedRoleId = radio.value
+  const btn = radio.closest('.pipeline-trace')?.querySelector('[data-trace-assign-confirm]')
+  if (btn) btn.disabled = false
+})
 
 // 审批卡片：项目经理首次指派展示「指派结论 + 员工 radio-group + 流转 / 终止」；
 // 旧数据角色待审批仍展示交接单与「通过 / 打回（意见必填）/ 终止」；待开始时展示「开始 / 终止」按钮
@@ -7043,6 +7303,7 @@ async function fallbackToFreshThread() {
     state.expandedChanges = new Set()
     state.finishedTurns = new Set()
     renderedPipelineTraceKeys = new Set()
+    resetTraceUi()
     threadRendering = false
     state.tokenUsage = null
     setTurnActive(false)
@@ -8500,6 +8761,7 @@ async function openThread(threadId) {
   state.expandedChanges = new Set(cached?.expandedChanges || [])
   state.finishedTurns = new Set()
   renderedPipelineTraceKeys = new Set()
+  resetTraceUi()
   threadRendering = true
   conversation.innerHTML = ''
   resetPendingRender()
@@ -8584,6 +8846,7 @@ async function newThread() {
   state.expandedChanges = new Set()
   state.finishedTurns = new Set()
   renderedPipelineTraceKeys = new Set()
+  resetTraceUi()
   threadRendering = false
   setTurnActive(false)
   resetPendingRender()
