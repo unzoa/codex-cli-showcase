@@ -1,0 +1,1210 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Codex CLI Showcase 步骤折叠卡片清单与对话进程判定条件说明" />
+    <title>步骤折叠卡片 & 阶段判定条件 · 梳理</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0d1117;
+        --bg-elevated: #161b22;
+        --bg-card: #1c2129;
+        --bg-soft: #21262d;
+        --bg-code: #090d13;
+        --border: #30363d;
+        --border-soft: #262c34;
+        --text: #e6edf3;
+        --text-strong: #ffffff;
+        --text-dim: #8b949e;
+        --text-faint: #6e7681;
+        --accent: #58a6ff;
+        --accent-soft: rgba(88, 166, 255, 0.12);
+        --accent-border: rgba(88, 166, 255, 0.38);
+        --green: #3fb950;
+        --green-soft: rgba(63, 185, 80, 0.12);
+        --green-border: rgba(63, 185, 80, 0.36);
+        --yellow: #d29922;
+        --yellow-soft: rgba(210, 153, 34, 0.12);
+        --yellow-border: rgba(210, 153, 34, 0.36);
+        --red: #f85149;
+        --red-soft: rgba(248, 81, 73, 0.12);
+        --red-border: rgba(248, 81, 73, 0.38);
+        --purple: #bc8cff;
+        --purple-soft: rgba(188, 140, 255, 0.14);
+        --purple-border: rgba(188, 140, 255, 0.36);
+        --shadow: 0 20px 55px rgba(0, 0, 0, 0.36);
+        --mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', Menlo, Consolas, monospace;
+        --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+          'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+      }
+      :root[data-theme='light'] {
+        color-scheme: light;
+        --bg: #f6f8fa;
+        --bg-elevated: #ffffff;
+        --bg-card: #ffffff;
+        --bg-soft: #f0f3f6;
+        --bg-code: #eef1f4;
+        --border: #d0d7de;
+        --border-soft: #d8dee4;
+        --text: #1f2328;
+        --text-strong: #111820;
+        --text-dim: #57606a;
+        --text-faint: #6e7781;
+        --accent: #0969da;
+        --accent-soft: rgba(9, 105, 218, 0.1);
+        --accent-border: rgba(9, 105, 218, 0.3);
+        --green: #1a7f37;
+        --green-soft: rgba(26, 127, 55, 0.1);
+        --green-border: rgba(26, 127, 55, 0.3);
+        --yellow: #9a6700;
+        --yellow-soft: rgba(154, 103, 0, 0.1);
+        --yellow-border: rgba(154, 103, 0, 0.34);
+        --red: #cf222e;
+        --red-soft: rgba(207, 34, 46, 0.09);
+        --red-border: rgba(207, 34, 46, 0.3);
+        --purple: #8250df;
+        --purple-soft: rgba(130, 80, 223, 0.1);
+        --purple-border: rgba(130, 80, 223, 0.3);
+        --shadow: 0 18px 45px rgba(31, 35, 40, 0.13);
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        min-width: 320px;
+        background:
+          radial-gradient(circle at 12% 0%, var(--accent-soft), transparent 28rem),
+          radial-gradient(circle at 90% 8%, var(--purple-soft), transparent 24rem),
+          var(--bg);
+        color: var(--text);
+        font-family: var(--sans);
+        line-height: 1.7;
+      }
+      button, input, select { font: inherit; }
+      a { color: inherit; text-decoration: none; }
+      code {
+        padding: 0.12em 0.4em;
+        border: 1px solid var(--border-soft);
+        border-radius: 6px;
+        background: var(--bg-code);
+        color: var(--accent);
+        font-family: var(--mono);
+        font-size: 0.86em;
+        word-break: break-all;
+      }
+      .shell { width: min(1180px, calc(100% - 32px)); margin: 0 auto; padding: 30px 0 72px; }
+      .topbar {
+        position: sticky; top: 12px; z-index: 20;
+        display: flex; align-items: center; justify-content: space-between; gap: 18px;
+        margin-bottom: 44px; padding: 10px 12px 10px 18px;
+        border: 1px solid var(--border); border-radius: 16px;
+        background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.18);
+        backdrop-filter: blur(18px);
+      }
+      .brand { display: flex; align-items: center; gap: 10px; min-width: max-content; font-weight: 750; }
+      .brand-mark {
+        display: grid; width: 30px; height: 30px; place-items: center;
+        border: 1px solid var(--accent-border); border-radius: 9px;
+        background: var(--accent-soft); color: var(--accent);
+        font-family: var(--mono); font-size: 13px;
+      }
+      .nav { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+      .nav::-webkit-scrollbar { display: none; }
+      .nav a { padding: 7px 10px; border-radius: 9px; color: var(--text-dim); font-size: 13px; white-space: nowrap; }
+      .nav a:hover { background: var(--bg-soft); color: var(--text-strong); }
+      .top-actions { display: flex; gap: 8px; }
+      .icon-button {
+        display: grid; width: 36px; height: 36px; place-items: center;
+        border: 1px solid var(--border); border-radius: 10px;
+        background: var(--bg-card); color: var(--text); cursor: pointer;
+      }
+      .icon-button:hover { border-color: var(--accent); }
+      .hero { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(300px, 0.7fr); gap: 30px; align-items: end; margin-bottom: 42px; }
+      .eyebrow {
+        display: inline-flex; align-items: center; gap: 8px; margin-bottom: 14px;
+        color: var(--accent); font-family: var(--mono); font-size: 12px; font-weight: 700;
+        letter-spacing: 0.12em; text-transform: uppercase;
+      }
+      .eyebrow::before { width: 24px; height: 1px; background: currentColor; content: ''; }
+      h1 { margin: 0; color: var(--text-strong); font-size: clamp(34px, 5.4vw, 60px); line-height: 1.05; letter-spacing: -0.04em; }
+      .hero-copy { max-width: 760px; margin: 18px 0 0; color: var(--text-dim); font-size: 16px; }
+      .hero-side { display: grid; gap: 12px; }
+      .stat-card {
+        padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px;
+        background: var(--bg-card); box-shadow: var(--shadow);
+      }
+      .stat-card b { display: block; color: var(--text-strong); font-family: var(--mono); font-size: 26px; line-height: 1.1; }
+      .stat-card span { color: var(--text-dim); font-size: 13px; }
+      section { margin: 46px 0 0; scroll-margin-top: 86px; }
+      .kicker { color: var(--accent); font-family: var(--mono); font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
+      h2 { margin: 8px 0 10px; color: var(--text-strong); font-size: clamp(24px, 3vw, 34px); letter-spacing: -0.02em; line-height: 1.2; }
+      h3 { margin: 0; color: var(--text-strong); font-size: 16px; }
+      h4 { margin: 14px 0 6px; color: var(--text-strong); font-size: 13px; }
+      .lead { margin: 0 0 18px; color: var(--text-dim); max-width: 880px; }
+      .card {
+        padding: 20px 22px; border: 1px solid var(--border); border-radius: 16px;
+        background: var(--bg-card); box-shadow: var(--shadow);
+      }
+      .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+      .callout {
+        margin: 16px 0; padding: 14px 18px; border: 1px solid var(--accent-border);
+        border-left-width: 4px; border-radius: 12px; background: var(--accent-soft);
+      }
+      .callout.warn { border-color: var(--yellow-border); background: var(--yellow-soft); }
+      .callout.green { border-color: var(--green-border); background: var(--green-soft); }
+      .callout strong { color: var(--text-strong); }
+      .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-card); }
+      table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+      th, td { padding: 11px 14px; border-bottom: 1px solid var(--border-soft); text-align: left; vertical-align: top; }
+      th { background: var(--bg-soft); color: var(--text-strong); font-size: 12px; letter-spacing: 0.02em; white-space: nowrap; }
+      tr:last-child td { border-bottom: none; }
+      .sub { color: var(--text-faint); font-size: 12px; }
+      .dim { color: var(--text-faint); }
+      .pill {
+        display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+        border: 1px solid var(--border); font-family: var(--mono); font-size: 11px; font-weight: 700; white-space: nowrap;
+      }
+      .role-pm { color: var(--purple); border-color: var(--purple-border); background: var(--purple-soft); }
+      .role-req { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+      .role-doc { color: var(--green); border-color: var(--green-border); background: var(--green-soft); }
+      .role-dev { color: var(--yellow); border-color: var(--yellow-border); background: var(--yellow-soft); }
+      .role-qa { color: var(--red); border-color: var(--red-border); background: var(--red-soft); }
+      .role-aux { color: var(--text-dim); border-color: var(--border); background: var(--bg-soft); }
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chip {
+        display: inline-flex; padding: 2px 8px; border-radius: 7px; border: 1px solid var(--border-soft);
+        background: var(--bg-soft); color: var(--text); font-family: var(--mono); font-size: 11.5px; line-height: 1.6;
+      }
+      .chip.sig { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+      .chip.quick { border-color: var(--green-border); background: var(--green-soft); color: var(--green); }
+      .chip.res { border-color: var(--yellow-border); background: var(--yellow-soft); color: var(--yellow); }
+      .chip.skill { border-color: var(--purple-border); background: var(--purple-soft); color: var(--purple); }
+      .stage-grid { display: grid; gap: 14px; }
+      .stage-card {
+        padding: 18px 20px; border: 1px solid var(--border); border-radius: 16px;
+        background: var(--bg-card); box-shadow: var(--shadow);
+      }
+      .stage-card-head { display: flex; gap: 12px; align-items: flex-start; }
+      .stage-card-head .order {
+        display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 auto;
+        border: 1px solid var(--accent-border); border-radius: 9px; background: var(--accent-soft);
+        color: var(--accent); font-family: var(--mono); font-weight: 700;
+      }
+      .stage-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+      .rank { color: var(--text-faint); font-family: var(--mono); font-size: 11px; }
+      .stage-summary { margin: 10px 0 12px; color: var(--text-dim); font-size: 13.5px; }
+      .kv { margin: 8px 0; }
+      .kv-label { display: block; margin-bottom: 4px; color: var(--text-faint); font-size: 12px; font-family: var(--mono); }
+      details { margin-top: 10px; border-top: 1px dashed var(--border-soft); padding-top: 10px; }
+      summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+      .details-body { margin-top: 8px; color: var(--text-dim); font-size: 13px; }
+      .details-body ol, .details-body ul { margin: 6px 0; padding-left: 20px; }
+      .flow { display: grid; gap: 10px; counter-reset: step; }
+      .flow-step {
+        position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 14px;
+        padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-card);
+      }
+      .flow-step::before {
+        counter-increment: step; content: counter(step);
+        display: grid; place-items: center; width: 30px; height: 30px;
+        border: 1px solid var(--accent-border); border-radius: 9px; background: var(--accent-soft);
+        color: var(--accent); font-family: var(--mono); font-weight: 700; font-size: 13px;
+      }
+      .flow-step h4 { margin: 2px 0 4px; }
+      .flow-step p { margin: 0; color: var(--text-dim); font-size: 13.5px; }
+      .arrow-down { text-align: center; color: var(--text-faint); font-size: 12px; line-height: 1; }
+      .sim-wrap { display: grid; gap: 16px; }
+      .sim-stepper { display: flex; flex-wrap: wrap; gap: 8px; }
+      .sim-role {
+        display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; cursor: pointer;
+        border: 1px solid var(--border); border-radius: 10px; background: var(--bg-soft);
+        color: var(--text); font-size: 13px;
+      }
+      .sim-role:hover { border-color: var(--accent); }
+      .sim-role.active { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+      .sim-role.open { box-shadow: 0 0 0 2px var(--accent-border); }
+      .sim-stages { display: flex; flex-wrap: wrap; gap: 6px; }
+      .sim-stage {
+        padding: 4px 9px; border: 1px solid var(--border-soft); border-radius: 8px;
+        background: var(--bg-soft); color: var(--text-dim); font-size: 12px; font-family: var(--mono);
+      }
+      .sim-stage.active { border-color: var(--green-border); background: var(--green-soft); color: var(--green); font-weight: 700; }
+      .sim-panel {
+        padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-elevated);
+      }
+      .sim-panel.hidden { display: none; }
+      .sim-panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+      .sim-panel-head strong { color: var(--text-strong); font-size: 15px; }
+      .sim-reason { margin: 8px 0 0; color: var(--accent); font-size: 13px; }
+      .sim-summary { margin: 6px 0 0; color: var(--text-dim); font-size: 13px; }
+      .sim-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+      .sim-col { padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--bg-card); font-size: 12.5px; }
+      .sim-col h5 { margin: 0 0 6px; color: var(--text-faint); font-size: 11px; font-family: var(--mono); letter-spacing: 0.04em; }
+      .sim-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .btn {
+        padding: 7px 12px; border: 1px solid var(--border); border-radius: 9px; cursor: pointer;
+        background: var(--bg-soft); color: var(--text); font-size: 12.5px;
+      }
+      .btn:hover { border-color: var(--accent); color: var(--text-strong); }
+      .btn.primary { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+      .btn.ghost { background: transparent; }
+      .sim-input-row { display: flex; flex-wrap: wrap; gap: 8px; }
+      .sim-input-row input[type='text'] {
+        flex: 1 1 320px; min-width: 0; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px;
+        background: var(--bg-code); color: var(--text); font-family: var(--mono); font-size: 12.5px;
+      }
+      .sim-input-row input[type='text']:focus { outline: 2px solid var(--accent-border); border-color: var(--accent); }
+      .sim-log { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 280px; overflow: auto; }
+      .sim-log li {
+        display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; padding: 7px 10px;
+        border: 1px solid var(--border-soft); border-radius: 9px; background: var(--bg-soft); font-size: 12.5px;
+      }
+      .sim-log .lv { font-family: var(--mono); font-size: 11px; font-weight: 700; }
+      .lv-3 { color: var(--green); }
+      .lv-2 { color: var(--accent); }
+      .lv-1 { color: var(--yellow); }
+      .lv-0 { color: var(--text-faint); }
+      .sim-log .hit { color: var(--purple); font-family: var(--mono); font-size: 11.5px; }
+      .sim-status { display: flex; flex-wrap: wrap; gap: 14px; color: var(--text-dim); font-size: 12.5px; }
+      .sim-status b { color: var(--text-strong); }
+      label.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-dim); cursor: pointer; }
+      footer { margin-top: 54px; padding-top: 18px; border-top: 1px solid var(--border-soft); display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--text-faint); font-size: 12px; }
+      @media (max-width: 860px) {
+        .hero, .grid-2, .grid-3, .sim-cols { grid-template-columns: 1fr; }
+        .topbar { flex-wrap: wrap; }
+        .nav { order: 3; width: 100%; }
+      }
+      @media print {
+        body { background: #fff; }
+        .topbar, .sim-wrap, .icon-button { display: none !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand"><span class="brand-mark">SC</span>步骤折叠卡片梳理</div>
+        <nav class="nav" aria-label="章节导航">
+          <a href="#cards">1. 卡片有哪些</a>
+          <a href="#rules">2. 判定条件</a>
+          <a href="#command">3. 命令执行为何触发</a>
+          <a href="#interact">4. 展开/跟随规则</a>
+          <a href="#sim">5. 交互模拟器</a>
+          <a href="#refs">6. 代码位置</a>
+        </nav>
+        <div class="top-actions">
+          <button class="icon-button" id="theme-button" type="button" title="切换主题">☀</button>
+          <button class="icon-button" id="print-button" type="button" title="打印 / 导出 PDF">⎙</button>
+        </div>
+      </header>
+
+      <section class="hero" id="top">
+        <div>
+          <div class="eyebrow">src/main.js × docs/workflow.json × docs/roles.json</div>
+          <h1>步骤折叠卡片与判定条件</h1>
+          <p class="hero-copy">
+            一句话结论：顶部常驻的是 <strong>5 段角色步骤条</strong>，点开后真正展开的那张「折叠卡片」是
+            <code>docs/workflow.json</code> 定义的 <strong>9 个阶段三栏面板</strong>。当前 active 阶段只由「最新一轮对话」的
+            <strong>分级证据</strong> 决定；<strong>命令执行（commandExecution）是 L2 证据</strong>，它在对话流里一出现就会触发重算，
+            如果 active 变了且面板处于「跟随」模式，折叠卡片就会切过去。
+          </p>
+        </div>
+        <aside class="hero-side">
+          <div class="stat-card"><b>5</b><span>步骤条角色段：项目经理 / 产品经理 / 文档对接助理 / 程序员 / 测试工程师</span></div>
+          <div class="stat-card"><b>9</b><span>可展开的阶段折叠面板（intake → commit，含 2 个 aux 阶段）</span></div>
+          <div class="stat-card"><b>L3 › L2 › L1 + AI</b><span>快捷命令 › 用户消息/命令行关键词 › 工具调用/文件变更，900ms 后 AI 复核</span></div>
+        </aside>
+      </section>
+
+      <section id="cards">
+        <div class="kicker">Section 01</div>
+        <h2>一、步骤折叠卡片有哪些</h2>
+        <p class="lead">
+          分两层：外层是 <code>#workflow-track</code> 渲染的 5 段角色步骤条（<code>ROLE_ORDER</code>），
+          内层是 <code>#workflow-panel</code> 渲染的阶段折叠面板（<code>workflowStages</code>，共 9 个）。每个角色段点开时，
+          用它对应的阶段（<code>stageForRole</code>）来填这张面板；项目经理没有九阶段面板。
+        </p>
+
+        <h3 style="margin: 18px 0 10px">1.1 步骤条上的 5 个角色段（role）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>role id</th><th>角色</th><th>展开时对应的阶段</th></tr></thead>
+            <tbody>
+<tr>
+      <td><span class="pill role-pm">pm</span></td>
+      <td><strong>项目经理</strong><div class="sub">项目经理</div></td>
+      <td><span class="dim">无九阶段折叠面板（走角色流水线卡片）</span></td>
+    </tr>
+<tr>
+      <td><span class="pill role-req">req</span></td>
+      <td><strong>产品经理</strong><div class="sub">需求整理</div></td>
+      <td><code>intake</code> 需求采集</td>
+    </tr>
+<tr>
+      <td><span class="pill role-doc">doc</span></td>
+      <td><strong>文档对接助理</strong><div class="sub">文档对接</div></td>
+      <td><code>baseline</code> 文档基线、<code>alignment</code> 接口对齐</td>
+    </tr>
+<tr>
+      <td><span class="pill role-dev">dev</span></td>
+      <td><strong>程序员</strong><div class="sub">开发</div></td>
+      <td><code>implement</code> 编码实现、<code>specialty</code> 专项能力、<code>record</code> BUG记录</td>
+    </tr>
+<tr>
+      <td><span class="pill role-qa">qa</span></td>
+      <td><strong>测试工程师</strong><div class="sub">测试</div></td>
+      <td><code>verify</code> 校验清单</td>
+    </tr>
+<tr>
+      <td><span class="pill role-aux">aux</span></td>
+      <td><strong>辅助（不在步骤条里）</strong><div class="sub">无角色段</div></td>
+      <td><code>reply</code> 回复测试、<code>commit</code> 提交 —— 被动命中时仍会直接切到该阶段的折叠面板，但 5 段步骤条上不会出现对应的角色高亮</td>
+    </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 style="margin: 22px 0 10px">1.2 展开后的折叠面板长什么样（三栏）</h3>
+        <div class="grid-3">
+          <div class="card">
+            <h3>左列 · 阶段信息</h3>
+            <p class="lead" style="margin-bottom:0; font-size:13px">
+              阶段标题 + 自动识别依据（<code>自动识别：对话命中「…」</code> / <code>已完成</code> / <code>尚未在本次对话中命中</code>）+
+              角色流水线状态行 + skills chips + 「复制 prompt」按钮 + promptExample。右上角 × 收起面板，当前活跃角色还会显示 <code>⌘/Ctrl + S</code> 提示。
+            </p>
+          </div>
+          <div class="card">
+            <h3>中列 · 动作 actions</h3>
+            <p class="lead" style="margin-bottom:0; font-size:13px">
+              来自 <code>workflow.json</code> 的 <code>actions</code>。已走过的阶段整段打勾；当前阶段按动作关键词是否出现在对话证据里粗略判断；
+              未完成项带「发送 →」按钮，点了把动作原文填进输入框。
+            </p>
+          </div>
+          <div class="card">
+            <h3>右列 · 结果 results</h3>
+            <p class="lead" style="margin-bottom:0; font-size:13px">
+              来自 <code>workflow.json</code> 的 <code>results</code>：<code>__fileChange__</code> 汇总成「代码改动 · N 个文件」，
+              <code>__commit__</code> 看是否执行过 <code>git commit</code>，其余正则会匹配本次会话改动过的文件路径（命中可点开 VS Code），
+              匹配不到时回退成对话文本匹配 →「已出现」，否则「未出现」。
+            </p>
+          </div>
+        </div>
+
+        <h3 style="margin: 26px 0 10px">1.3 九个阶段折叠面板全清单（按 order 排序）</h3>
+        <div class="stage-grid">
+<article class="stage-card" id="stage-intake">
+      <div class="stage-card-head">
+        <span class="order">1</span>
+        <div>
+          <h3>需求采集：禅道任务 → 需求文档</h3>
+          <div class="stage-meta">
+            <code>intake</code>
+            <span class="pill role-req">req · 产品经理</span>
+            <span class="rank">rank 2</span>
+          </div>
+        </div>
+      </div>
+      <p class="stage-summary">把禅道任务描述与历史记录整理成简洁、可执行的需求文档，截图全部落盘。</p>
+      <div class="kv"><span class="kv-label">识别关键词 signals</span><div class="chips"><span class="chip sig">task-view</span><span class="chip sig">禅道需求文档</span><span class="chip sig">禅道转需求</span><span class="chip sig">禅道任务</span><span class="chip sig">zentao_to_reqdoc</span><span class="chip sig">extraction.json</span><span class="chip sig">需求文档.md</span></div></div>
+      <div class="kv"><span class="kv-label">快捷命令 quickCommands（L3）</span><div class="chips"><span class="chip quick">禅道转需求</span><span class="chip quick">禅道需求文档</span></div></div>
+      <div class="kv"><span class="kv-label">结果规则 results</span><div class="chips"><span class="chip res">需求文档.md</span><span class="chip res">extraction.json</span><span class="chip res">图片和附件/</span></div></div>
+      <div class="kv"><span class="kv-label">关联 skills</span><div class="chips"><span class="chip skill">zentao-task-to-reqdoc</span></div></div>
+      <details>
+        <summary>动作 / 门槛 / 产物（面板中列与门槛原文）</summary>
+        <div class="details-body">
+          <h4>动作 actions（折叠面板中列）</h4>
+          <ol><li>运行 scripts/zentao_to_reqdoc.py（直连失败自动回退本机 Chrome 缓存）</li><li>核对 extraction.json 的 details / histories / images / missing_images</li><li>逐张识别截图并重命名为语义文件名</li><li>按模板整理最终需求文档</li></ol>
+          <h4>门槛 gates</h4>
+          <ul><li>图片必须落盘，文档用相对路径，不残留 /pro/file-read-* 远程地址</li><li>待确认项只写影响前端开发/测试的原文缺口，并标注原文出处</li><li>删除任务生命周期、进度、优先级、抄送、完整禅道原文等弱相关章节</li><li>不臆造规则，不扩大需求范围，不索取账号密码，不用 Chrome headless</li></ul>
+          <h4>产物 outputs</h4>
+          <ul><li><code>CHANGE_LOG/{project}/{需求目录}/需求文档.md</code></li><li><code>图片和附件/</code></li><li><code>extraction.json</code></li></ul>
+        </div>
+      </details>
+    </article>
+<article class="stage-card" id="stage-baseline">
+      <div class="stage-card-head">
+        <span class="order">2</span>
+        <div>
+          <h3>文档基线与冲突裁决</h3>
+          <div class="stage-meta">
+            <code>baseline</code>
+            <span class="pill role-doc">doc · 文档对接助理</span>
+            <span class="rank">rank 3</span>
+          </div>
+        </div>
+      </div>
+      <p class="stage-summary">开工前建立四级文档优先级，冲突按级别裁决并回写，开发文档作为活文档当轮同步。</p>
+      <div class="kv"><span class="kv-label">识别关键词 signals</span><div class="chips"><span class="chip sig">文档基线</span><span class="chip sig">文档优先级</span><span class="chip sig">以哪个文档为准</span><span class="chip sig">冲突裁决</span><span class="chip sig">回写开发文档</span><span class="chip sig">文档冲突</span></div></div>
+      <div class="kv"><span class="kv-label">快捷命令 quickCommands（L3）</span><div class="chips"><span class="chip quick">文档基线</span></div></div>
+      <div class="kv"><span class="kv-label">结果规则 results</span><div class="chips"><span class="chip res">冲突裁决表</span><span class="chip res">&lt;需求&gt;开发文档-vN.md</span></div></div>
+      <div class="kv"><span class="kv-label">关联 skills</span><div class="chips"><span class="chip skill">doc-priority-baseline</span></div></div>
+      <details>
+        <summary>动作 / 门槛 / 产物（面板中列与门槛原文）</summary>
+        <div class="details-body">
+          <h4>动作 actions（折叠面板中列）</h4>
+          <ol><li>确认四份文档实际路径，缺哪份直接说明</li><li>输出冲突裁决小表：冲突点 / 各文档原话 / 采信级别 / 回写动作</li><li>高优先级胜出后回写低优先级文档</li><li>同轮把新结论写入开发文档并追加变更记录</li></ol>
+          <h4>门槛 gates</h4>
+          <ul><li>运行时实测最高，与文档不符时以实测为准并当轮回写</li><li>优先级：需求 &gt; 后端 &gt; 开发 &gt; 对接；同级新版本/后端原文优先</li><li>四级都覆盖不了就停下提问，不猜、不按“看起来合理”实现</li><li>权限只认 action，接口未返回的字段不能当权限依据</li></ul>
+          <h4>产物 outputs</h4>
+          <ul><li><code>冲突裁决小表</code></li><li><code>开发文档自当轮更新（页面→模块→元素 + 变更记录）</code></li></ul>
+        </div>
+      </details>
+    </article>
+<article class="stage-card" id="stage-alignment">
+      <div class="stage-card-head">
+        <span class="order">3</span>
+        <div>
+          <h3>前后端接口对齐闭环</h3>
+          <div class="stage-meta">
+            <code>alignment</code>
+            <span class="pill role-doc">doc · 文档对接助理</span>
+            <span class="rank">rank 4</span>
+          </div>
+        </div>
+      </div>
+      <p class="stage-summary">比对 API 文档、开发文档与前端代码，输出待确认清单，按答复逐轮落地并递增版本。</p>
+      <div class="kv"><span class="kv-label">识别关键词 signals</span><div class="chips"><span class="chip sig">待后端确认</span><span class="chip sig">后端确认</span><span class="chip sig">对接/1</span><span class="chip sig">对接/2</span><span class="chip sig">接口对齐</span><span class="chip sig">API 文档对齐</span><span class="chip sig">前后端对接</span><span class="chip sig">待确认v</span></div></div>
+      <div class="kv"><span class="kv-label">快捷命令 quickCommands（L3）</span><div class="chips"><span class="chip quick">待后端确认</span><span class="chip quick">对接/1</span><span class="chip quick">对接/2</span></div></div>
+      <div class="kv"><span class="kv-label">结果规则 results</span><div class="chips"><span class="chip res">对接/1/待确认v1.md</span><span class="chip res">对接/2/后端确认vN.md</span><span class="chip res">对接/2/待后端确认vN.md</span><span class="chip res">开发文档回写</span></div></div>
+      <div class="kv"><span class="kv-label">关联 skills</span><div class="chips"><span class="chip skill">api-doc-alignment</span></div></div>
+      <details>
+        <summary>动作 / 门槛 / 产物（面板中列与门槛原文）</summary>
+        <div class="details-body">
+          <h4>动作 actions（折叠面板中列）</h4>
+          <ol><li>建立「页面 → 模块 → 元素」映射</li><li>检查字段名/别名、必填、枚举、参数来源、回显、时间格式、分页、错误提示</li><li>输出 对接/1/待确认v1.md（带查看路径）</li><li>读答复逐条落地，未解决项递增加一版；已落地项删除并写入 后端确认vN.md</li></ol>
+          <h4>门槛 gates</h4>
+          <ul><li>待确认文档只能含未解决项，禁止出现“已落地/已对齐/已处理”</li><li>每条问题能落到具体元素并写「查看路径」</li><li>API 超出开发文档范围只进附录不追问，不自行扩展需求</li><li>改代码先报「文件路径 + 大致行号」，用 apply_patch，改完跑 npx eslint，不启动 dev server</li></ul>
+          <h4>产物 outputs</h4>
+          <ul><li><code>对接/1/待确认v1.md</code></li><li><code>对接/2/后端确认vN.md</code></li><li><code>对接/2/待后端确认vN.md</code></li><li><code>开发文档同步更新</code></li></ul>
+        </div>
+      </details>
+    </article>
+<article class="stage-card" id="stage-implement">
+      <div class="stage-card-head">
+        <span class="order">4</span>
+        <div>
+          <h3>编码实现</h3>
+          <div class="stage-meta">
+            <code>implement</code>
+            <span class="pill role-dev">dev · 程序员</span>
+            <span class="rank">rank 1</span>
+          </div>
+        </div>
+      </div>
+      <p class="stage-summary">按复用优先爬梯子，遵循 Tiger Vue2 页面规范与模板作用域契约，补三层中文注释，不启动开发服务器。</p>
+      <div class="kv"><span class="kv-label">识别关键词 signals</span><div class="chips"><span class="chip sig">apply_patch</span><span class="chip sig">eslint</span><span class="chip sig">编码实现</span><span class="chip sig">按开发文档实现</span><span class="chip sig">改代码</span><span class="chip sig">写代码</span><span class="chip sig">页面调整</span><span class="chip sig">开发</span><span class="chip sig">实现</span><span class="chip sig">修复</span><span class="chip sig">修改</span><span class="chip sig">改一下</span><span class="chip sig">修一下</span><span class="chip sig">调整</span></div></div>
+      <div class="kv"><span class="kv-label">快捷命令 quickCommands（L3）</span><div class="chips"><span class="chip quick">按开发文档实现</span></div></div>
+      <div class="kv"><span class="kv-label">结果规则 results</span><div class="chips"><span class="chip res">代码改动（fileChange）</span><span class="chip res">ESLint 校验</span></div></div>
+      <div class="kv"><span class="kv-label">关联 skills</span><div class="chips"><span class="chip skill">reuse-first</span><span class="chip skill">tiger-vue2</span><span class="chip skill">vue2-syntax-contract</span><span class="chip skill">comment-code</span><span class="chip skill">frontend-no-dev-server</span><span class="chip skill">tiger-token-apply</span></div></div>
+      <details>
+        <summary>动作 / 门槛 / 产物（面板中列与门槛原文）</summary>
+        <div class="details-body">
+          <h4>动作 actions（折叠面板中列）</h4>
+          <ol><li>爬梯子：需不需要 → 目录结构 → 库依赖 → 已有代码 → 标准写法 → 标准组件 → 一行搞定 → 最少量代码</li><li>用 codegraph 查结构（search/context/trace/explore），不 grep+read 循环</li><li>按 tiger-vue2 标准页面结构落地</li><li>检查模板标识符都在组件实例作用域</li><li>按先总结、后逐块、再逐行补中文注释</li><li>跑 npx eslint &lt;改动文件&gt;</li></ol>
+          <h4>门槛 gates</h4>
+          <ul><li>不新装依赖，改动范围最小，不顺手重构周边</li><li>模板不能直接用 import/模块级常量，需封装为 computed/methods/data</li><li>不启动 npm run dev/serve/start/preview 或 vite，不截图验证页面</li><li>token 替换固定在当前项目 src/utils/http.js 的 token 数组第二个元素</li></ul>
+          <h4>产物 outputs</h4>
+          <ul><li><code>代码改动</code></li><li><code>ESLint 结果</code></li><li><code>开发文档回写</code></li></ul>
+        </div>
+      </details>
+    </article>
+<article class="stage-card" id="stage-specialty">
+      <div class="stage-card-head">
+        <span class="order">5</span>
+        <div>
+          <h3>专项能力（按需触发）</h3>
+          <div class="stage-meta">
+            <code>specialty</code>
+            <span class="pill role-dev">dev · 程序员</span>
+            <span class="rank">rank 5</span>
+          </div>
+        </div>
+      </div>
+      <p class="stage-summary">遇到导出、联动下拉、权限、路由权限注册、角色权限树、i18n 等场景时切换到对应专项 skill。</p>
+      <div class="kv"><span class="kv-label">识别关键词 signals</span><div class="chips"><span class="chip sig">导出</span><span class="chip sig">联动下拉</span><span class="chip sig">query_dropdown_singleselect</span><span class="chip sig">权限排查</span><span class="chip sig">action 权限</span><span class="chip sig">提取路由</span><span class="chip sig">提取权限</span><span class="chip sig">角色权限树</span><span class="chip sig">提取 i18n</span><span class="chip sig">语言.xlsx</span></div></div>
+      <div class="kv"><span class="kv-label">快捷命令 quickCommands（L3）</span><div class="chips"><span class="dim">无</span></div></div>
+      <div class="kv"><span class="kv-label">结果规则 results</span><div class="chips"><span class="chip res">语言.xlsx</span><span class="chip res">角色权限树</span><span class="chip res">路由权限清单</span></div></div>
+      <div class="kv"><span class="kv-label">关联 skills</span><div class="chips"><span class="chip skill">tiger-download-export</span><span class="chip skill">tiger-linkage-dropdown</span><span class="chip skill">tiger-action-permission-diagnosis</span><span class="chip skill">tiger-route-permission-extract</span><span class="chip skill">tiger-role-permission-tree</span><span class="chip skill">tiger-i18n-extract</span></div></div>
+      <details>
+        <summary>动作 / 门槛 / 产物（面板中列与门槛原文）</summary>
+        <div class="details-body">
+          <h4>动作 actions（折叠面板中列）</h4>
+          <ol><li>按专项 skill 的标准写法与坑位修复或产出文档</li></ol>
+          <h4>门槛 gates</h4>
+          <ul><li>按各 skill 的固定写法与禁区执行</li></ul>
+          <h4>产物 outputs</h4>
+          <ul><li><code>修复代码</code></li><li><code>路由权限树</code></li><li><code>角色权限 md</code></li><li><code>语言.xlsx</code></li></ul>
+        </div>
+      </details>
+    </article>
+<article class="stage-card" id="stage-record">
+      <div class="stage-card-head">
+        <span class="order">6</span>
+        <div>
+          <h3>缺陷与待办树形记录</h3>
+          <div class="stage-meta">
+            <code>record</code>
+            <span class="pill role-dev">dev · 程序员</span>
+            <span class="rank">rank 6</span>
+          </div>
+        </div>
+      </div>
+      <p class="stage-summary">按「页面 → 模块 → 元素」锚点把 bug、待办、待后端确认记进 bugs.md，修复后原地勾选。</p>
+      <div class="kv"><span class="kv-label">识别关键词 signals</span><div class="chips"><span class="chip sig">记录bug</span><span class="chip sig">记录 bug</span><span class="chip sig">bugs.md</span><span class="chip sig">补一条bug</span><span class="chip sig">补一条 bug</span><span class="chip sig">待确认项</span></div></div>
+      <div class="kv"><span class="kv-label">快捷命令 quickCommands（L3）</span><div class="chips"><span class="chip quick">记录bug</span><span class="chip quick">补一条bug</span></div></div>
+      <div class="kv"><span class="kv-label">结果规则 results</span><div class="chips"><span class="chip res">bugs/bugs.md</span></div></div>
+      <div class="kv"><span class="kv-label">关联 skills</span><div class="chips"><span class="chip skill">bug-tree-record</span></div></div>
+      <details>
+        <summary>动作 / 门槛 / 产物（面板中列与门槛原文）</summary>
+        <div class="details-body">
+          <h4>动作 actions（折叠面板中列）</h4>
+          <ol><li>路由反查 business.route.js 定页面</li><li>按折叠面板/弹窗/表格/footer 边界定模块</li><li>抄页面文案定元素，按真实 UI 继续嵌套</li><li>修复后自底向上勾选 [x]</li></ol>
+          <h4>门槛 gates</h4>
+          <ul><li>元素名照抄页面文案，兄弟按视觉顺序排列</li><li>父节点 [x] 仅当所有子节点均 [x]</li><li>已修复项带 原因/修复/涉及；待确认项保持 [ ]</li><li>修复后原地勾选，不新建已修复文档</li></ul>
+          <h4>产物 outputs</h4>
+          <ul><li><code>CHANGE_LOG/{project}/{需求目录}/bugs/bugs.md</code></li></ul>
+        </div>
+      </details>
+    </article>
+<article class="stage-card" id="stage-verify">
+      <div class="stage-card-head">
+        <span class="order">7</span>
+        <div>
+          <h3>前端肉眼校验 todo-tree</h3>
+          <div class="stage-meta">
+            <code>verify</code>
+            <span class="pill role-qa">qa · 测试工程师</span>
+            <span class="rank">rank 7</span>
+          </div>
+        </div>
+      </div>
+      <p class="stage-summary">把改动转成只列手动操作 + 肉眼确认条目的 todo-tree.md，作为提测自测与回归清单。</p>
+      <div class="kv"><span class="kv-label">识别关键词 signals</span><div class="chips"><span class="chip sig">校验点</span><span class="chip sig">页面校验</span><span class="chip sig">自测清单</span><span class="chip sig">回归清单</span><span class="chip sig">todo-tree</span></div></div>
+      <div class="kv"><span class="kv-label">快捷命令 quickCommands（L3）</span><div class="chips"><span class="chip quick">校验点</span><span class="chip quick">输出校验点</span><span class="chip quick">自测清单</span><span class="chip quick">回归清单</span></div></div>
+      <div class="kv"><span class="kv-label">结果规则 results</span><div class="chips"><span class="chip res">todo-tree.md</span></div></div>
+      <div class="kv"><span class="kv-label">关联 skills</span><div class="chips"><span class="chip skill">page-check-tree</span></div></div>
+      <details>
+        <summary>动作 / 门槛 / 产物（面板中列与门槛原文）</summary>
+        <div class="details-body">
+          <h4>动作 actions（折叠面板中列）</h4>
+          <ol><li>使用当前浏览器对应 tab 页面（不新开浏览器）：核对表头/字段/必填星号/联动切换（改选项→看显隐→切回还原→不保存），测完关闭临时服务</li><li>定页面清单（从文档页面清单或路由反查）</li><li>按页面真实边界拆模块</li><li>每条写成「元素原文：可观察预期」</li></ol>
+          <h4>门槛 gates</h4>
+          <ul><li>只写能靠眼睛 + 鼠标判定的条目（文案/顺序/状态/交互结果）</li><li>删除 network、接口路径、字段 key、权限 action、CSS 数值、代码逻辑</li><li>只能靠接口返回值验证的（系数/公式/后端校验/推送）不写</li><li>出现“正常/正确”等不可判定词必须改成具体值</li></ul>
+          <h4>产物 outputs</h4>
+          <ul><li><code>CHANGE_LOG/{project}/{需求目录}/todo-tree.md</code></li></ul>
+        </div>
+      </details>
+    </article>
+<article class="stage-card" id="stage-reply">
+      <div class="stage-card-head">
+        <span class="order">8</span>
+        <div>
+          <h3>对外解释回复</h3>
+          <div class="stage-meta">
+            <code>reply</code>
+            <span class="pill role-aux">aux · 辅助（步骤条外）</span>
+            <span class="rank">rank 8</span>
+          </div>
+        </div>
+      </div>
+      <p class="stage-summary">针对“为什么这么做/是否符合文档”类问题，按三层粒度输出可直接粘贴的回复文字。</p>
+      <div class="kv"><span class="kv-label">识别关键词 signals</span><div class="chips"><span class="chip sig">回复测试</span><span class="chip sig">回测测试</span><span class="chip sig">解释文字</span><span class="chip sig">是否符合需求</span><span class="chip sig">是否符合api</span><span class="chip sig">为什么这么设计</span></div></div>
+      <div class="kv"><span class="kv-label">快捷命令 quickCommands（L3）</span><div class="chips"><span class="chip quick">回复测试</span><span class="chip quick">回测测试</span></div></div>
+      <div class="kv"><span class="kv-label">结果规则 results</span><div class="chips"><span class="chip res">回复测试文字</span></div></div>
+      <div class="kv"><span class="kv-label">关联 skills</span><div class="chips"><span class="chip skill">reply-test</span><span class="chip skill">speaking-style</span></div></div>
+      <details>
+        <summary>动作 / 门槛 / 产物（面板中列与门槛原文）</summary>
+        <div class="details-body">
+          <h4>动作 actions（折叠面板中列）</h4>
+          <ol><li>按优先级取依据并标注出处</li><li>输出 一句话版 → 加粗要点版 → 完整依据版</li><li>结论先行、依据殿后，语气客观不辩解</li></ol>
+          <h4>门槛 gates</h4>
+          <ul><li>每条依据标注来源（文件 + 行号或章节）</li><li>需求与后端有出入时按优先级指出差异</li><li>请假场景用完整主谓宾自然句，禁止碎片式术语句</li></ul>
+          <h4>产物 outputs</h4>
+          <ul><li><code>可直接粘贴的中文解释文字（三层版本）</code></li></ul>
+        </div>
+      </details>
+    </article>
+<article class="stage-card" id="stage-commit">
+      <div class="stage-card-head">
+        <span class="order">9</span>
+        <div>
+          <h3>提交</h3>
+          <div class="stage-meta">
+            <code>commit</code>
+            <span class="pill role-aux">aux · 辅助（步骤条外）</span>
+            <span class="rank">rank 9</span>
+          </div>
+        </div>
+      </div>
+      <p class="stage-summary">解析 bug/feat 编号，按 `type：【reference】中文简述` 格式提交，只暂存相关文件，不自动 push。</p>
+      <div class="kv"><span class="kv-label">识别关键词 signals</span><div class="chips"><span class="chip sig">commit</span><span class="chip sig">git commit</span><span class="chip sig">提交代码</span></div></div>
+      <div class="kv"><span class="kv-label">快捷命令 quickCommands（L3）</span><div class="chips"><span class="chip quick">commit</span><span class="chip quick">提交</span><span class="chip quick">提交代码</span></div></div>
+      <div class="kv"><span class="kv-label">结果规则 results</span><div class="chips"><span class="chip res">git commit 记录</span></div></div>
+      <div class="kv"><span class="kv-label">关联 skills</span><div class="chips"><span class="chip skill">tiger-commit</span></div></div>
+      <details>
+        <summary>动作 / 门槛 / 产物（面板中列与门槛原文）</summary>
+        <div class="details-body">
+          <h4>动作 actions（折叠面板中列）</h4>
+          <ol><li>解析编号：纯 commit 从上下文 bugs.md 的 [x] 条目匹配 bug N</li><li>git status --short + git diff --stat</li><li>逐文件暂存本次任务相关文件</li><li>git commit -m &quot;type：【reference】中文简述&quot;</li></ol>
+          <h4>门槛 gates</h4>
+          <ul><li>编号无法唯一判断时问用户，不猜</li><li>不提交 .env*/密钥/node_modules/构建产物，保留无关改动</li><li>不加 --no-verify，不 amend/reset/force push</li><li>回报分支、commit hash、提交文件数</li></ul>
+          <h4>产物 outputs</h4>
+          <ul><li><code>git commit 记录（不 push）</code></li></ul>
+        </div>
+      </details>
+    </article>
+        </div>
+      </section>
+
+      <section id="rules">
+        <div class="kicker">Section 02</div>
+        <h2>二、active 阶段（当前步骤）的判定条件</h2>
+        <p class="lead">
+          核心函数：<code>refreshWorkflowFromConversation()</code> → <code>detectWorkflowFromEntries(entries)</code>
+          （<code>src/main.js</code>）。判定是「先算关键词，再让 AI 复核」，并且只看<strong>最新一轮</strong>对话。
+        </p>
+
+        <div class="flow">
+          <div class="flow-step">
+            <div>
+              <h4>触发重算</h4>
+              <p>当前会话收到 <code>item/started</code>、<code>item/completed</code>、<code>item/agentMessage/delta</code>、<code>item/plan/delta</code>、<code>turn/completed</code>，或子 agent 有活动、切换/加载会话时，调用 <code>scheduleWorkflowRefresh()</code>，150ms 节流后执行一次 <code>refreshWorkflowFromConversation()</code>。</p>
+            </div>
+          </div>
+          <div class="arrow-down">↓</div>
+          <div class="flow-step">
+            <div>
+              <h4>圈定证据范围</h4>
+              <p>只取 <code>latestTurnEntries()</code>：从最后一条 <code>userMessage</code> 开始到当前末尾的所有条目，更早的轮次不再干扰。若这一轮没有任何命中、且本会话此前也没有 active，才回退到整段会话兜底（打开旧会话的场景）。最新一轮无命中时保持上次 active，闲聊不会清空进度；会话被清空才回到未命中。</p>
+            </div>
+          </div>
+          <div class="arrow-down">↓</div>
+          <div class="flow-step">
+            <div>
+              <h4>每条目压成可匹配文本</h4>
+              <p><code>workflowItemText(entry)</code>：<code>userMessage</code> 取正文并剥掉角色契约隐藏块；<code>commandExecution</code> 取 <code>item.command</code>；<code>mcpToolCall</code> 取 <code>server + tool</code>；<code>fileChange</code> 取 <code>changes[].path</code>。<code>agentMessage</code> / <code>plan</code> 直接跳过；命令输出、diff、审批文案、reasoning 不参与。匹配前还会用 <code>stripWorkflowQuotes()</code> 去掉【】「」“” 里引用的内容，避免讨论 UI 时提到阶段名造成误判；关键词正则大小写不敏感。</p>
+            </div>
+          </div>
+          <div class="arrow-down">↓</div>
+          <div class="flow-step">
+            <div>
+              <h4>按证据级别打分</h4>
+              <p>L3 ＞ L2 ＞ L1；同级取时间上最后出现的那条（<code>index</code> 更大）。同一条消息命中多个阶段时，按 <code>WORKFLOW_SIGNAL_RANK</code> 从高到低找，命中即停。</p>
+            </div>
+          </div>
+          <div class="arrow-down">↓</div>
+          <div class="flow-step">
+            <div>
+              <h4>900ms 后 AI 复核（每轮一次）</h4>
+              <p>关键词结果先上屏；安静 900ms 后 <code>scheduleWorkflowAiJudge()</code> 用 ephemeral 判定线程 + <code>workflow-stage-judge</code> skill + <code>outputSchema {stage, confidence, reason}</code> 复核。只有 <code>confidence ≥ 0.6</code>、<code>stage ≠ none</code> 且阶段合法时才覆盖，命中依据写成 <code>AI：&lt;reason&gt;</code>；否则保持关键词结果。切走会话旧结果作废，同一份输入不重复判定。</p>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin: 24px 0 10px">2.1 证据分级表（条目类型 → 取什么 → 级别）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>条目类型</th><th>参与匹配的文本</th><th>证据级别</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td><code>userMessage</code></td><td>正文（剥角色契约后，再剥引号内容）</td><td><span class="lv lv-3">L3 / L2</span></td><td>整条消息（trim + 小写）精确等于某阶段 <code>quickCommands</code> → L3 直接采信；否则命中 signals → L2</td></tr>
+              <tr><td><code>commandExecution</code></td><td><code>item.command</code>（完整命令行）</td><td><span class="lv lv-2">L2</span></td><td>与用户消息同级；<strong>commit 阶段只认 userMessage 和 commandExecution 两种来源</strong></td></tr>
+              <tr><td><code>mcpToolCall</code></td><td><code>item.server</code> + <code>item.tool</code></td><td><span class="lv lv-1">L1</span></td><td>工具名里的关键词，如 <code>zentao_to_reqdoc</code></td></tr>
+              <tr><td><code>fileChange</code></td><td><code>changes[].path</code></td><td><span class="lv lv-1">L1</span></td><td>命中 signals 按命中阶段；<strong>任何关键词都没命中时兜底算 <code>implement</code></strong>（依据显示「文件变更」）</td></tr>
+              <tr><td><code>agentMessage</code> / <code>plan</code></td><td>—</td><td><span class="dim">不参与</span></td><td>助手正文常复述前面阶段词，噪声大，代码里 <code>continue</code> 跳过</td></tr>
+              <tr><td>命令输出 / diff / 审批 / reasoning</td><td>—</td><td><span class="dim">不参与</span></td><td>不进 <code>workflowItemText</code>，只有命令本身会被扫描</td></tr>
+              <tr><td>子 agent 线程条目（非 userMessage）</td><td>同上规则</td><td>同上</td><td><code>workflowEvidenceEntries()</code> 会并入父线程证据，子线程派发 prompt（userMessage）被跳过</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 style="margin: 24px 0 10px">2.2 同一轮里多个命中如何取舍</h3>
+        <div class="grid-2">
+          <div class="card">
+            <h3>跨条目：先比级别，再比时间</h3>
+            <p class="lead" style="font-size:13px; margin-bottom:0">
+              <code>level &gt; best.level</code> 直接替换；<code>level === best.level</code> 且 <code>currentIndex &gt;= best.index</code> 也替换（同级后者胜出）。
+              所以本轮最后一条 L2 证据（用户消息或命令）通常说了算；L1 工具/文件证据永远不能覆盖 L2。
+            </p>
+          </div>
+          <div class="card">
+            <h3>单条消息内：按 rank 命中即停</h3>
+            <p class="lead" style="font-size:13px; margin-bottom:6px">
+              <code>WORKFLOW_SIGNAL_RANK</code> 固定顺序（越具体越优先）：
+            </p>
+            <div class="chips">
+              <span class="chip quick">commit · 9</span>
+              <span class="chip quick">reply · 8</span>
+              <span class="chip quick">verify · 7</span>
+              <span class="chip quick">record · 6</span>
+              <span class="chip quick">specialty · 5</span>
+              <span class="chip quick">alignment · 4</span>
+              <span class="chip quick">baseline · 3</span>
+              <span class="chip quick">intake · 2</span>
+              <span class="chip quick">implement · 1</span>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin: 24px 0 10px">2.3 角色流水线启动后的覆盖关系</h3>
+        <div class="callout">
+          <strong>有流水线时以流水线状态机为准：</strong>若当前会话已有角色流水线（<code>pipeline.cycle &gt; 0</code> 且 <code>status ≠ idle</code>），
+          <code>activeRoleId()</code> 取 <code>pipeline.currentRole</code>，面板不再按被动识别的阶段展开，而是走
+          <code>stageForRole(roleId)</code>：被动识别到的阶段如果属于该角色就用它（比如同为 dev 的 implement / specialty / record），否则用该角色的首个阶段
+          （req→intake、doc→baseline、dev→implement、qa→verify）。项目经理没有九阶段面板，展开为空即收起面板。
+          极速模式 <code>cycle</code> 恒为 0，不切换角色，只有被动识别在起作用。
+        </div>
+      </section>
+
+      <section id="command">
+        <div class="kicker">Section 03</div>
+        <h2>三、为什么【命令执行】会触发折叠卡片切换</h2>
+        <p class="lead">
+          因为 <code>commandExecution</code> 的命令字符串本身就是 L2 证据，而且 <code>item/started</code> 与 <code>item/completed</code> 都会触发重算。
+          它不需要命令「跑出结果」，只要命令行文本里出现了任一阶段的 signals 关键词，就会重新判定 active。
+        </p>
+
+        <div class="flow">
+          <div class="flow-step">
+            <div><h4>1. 对话流收到命令卡片事件</h4>
+            <p><code>handleNotify()</code> 的 <code>item/started</code> / <code>item/completed</code>（<code>src/main.js:6133 / 6157</code>）处理 <code>commandExecution</code> 条目，渲染「命令执行」小卡片的同时调用 <code>scheduleWorkflowRefresh()</code>（注意：<code>item/commandExecution/outputDelta</code> 只追加输出，<strong>不会</strong>触发）。</p></div>
+          </div>
+          <div class="arrow-down">↓</div>
+          <div class="flow-step">
+            <div><h4>2. 150ms 节流后重算</h4>
+            <p><code>refreshWorkflowFromConversation()</code>（<code>src/main.js:4051</code>）取 <code>latestTurnEntries()</code>，把这一轮所有条目交给 <code>detectWorkflowFromEntries()</code>。</p></div>
+          </div>
+          <div class="arrow-down">↓</div>
+          <div class="flow-step">
+            <div><h4>3. 命令行文本参与关键词匹配</h4>
+            <p><code>workflowItemText()</code> 对 <code>commandExecution</code> 取 <code>item.command</code>（<code>src/main.js:1467-1468</code>），剥掉引号内容后按 rank 顺序试 regex；命中即作为 L2 证据参与比较。</p></div>
+          </div>
+          <div class="arrow-down">↓</div>
+          <div class="flow-step">
+            <div><h4>4. active 变化 → 跟随切换折叠面板</h4>
+            <p>若新 <code>workflowActiveId</code> 与旧值不同且 <code>workflowFollowActive === true</code>（默认），<code>followWorkflowActiveOnChange()</code>（<code>src/main.js:4038</code>）把 <code>workflowExpandedId</code> 切到新 active（流水线启动时切到 activeRoleId 对应的阶段），随后 <code>renderWorkflowPanel()</code> 重建三栏面板——这就是你看到的「命令执行触发折叠卡片切换」。</p></div>
+          </div>
+        </div>
+
+        <h3 style="margin: 24px 0 10px">3.1 常见命令 → 会切到哪个阶段（按 rank 先命中先赢）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>命令行里出现的内容</th><th>命中阶段</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td><code>git commit -m "feat：【#12】…"</code></td><td><code>commit</code>（rank 9）</td><td>commit 规则只认 userMessage / commandExecution；命令执行正好被允许</td></tr>
+              <tr><td><code>npx eslint src/main.js</code></td><td><code>implement</code></td><td>关键词 <code>eslint</code>；若同时含更靠前的信号，则按 rank 取更靠前者</td></tr>
+              <tr><td><code>apply_patch &lt;&lt;'PATCH' …</code></td><td><code>implement</code></td><td>关键词 <code>apply_patch</code></td></tr>
+              <tr><td><code>rg "todo-tree" …</code> / <code>cat …/todo-tree.md</code></td><td><code>verify</code>（rank 7）</td><td>关键词 <code>todo-tree</code></td></tr>
+              <tr><td><code>cat …/bugs.md</code> / <code>rg … bugs.md</code></td><td><code>record</code>（rank 6）</td><td>关键词 <code>bugs.md</code></td></tr>
+              <tr><td><code>ls 对接/1</code> / <code>rg "待后端确认"</code></td><td><code>alignment</code>（rank 4）</td><td>关键词 <code>对接/1</code>、<code>待后端确认</code></td></tr>
+              <tr><td><code>rg 文档基线 …</code></td><td><code>baseline</code>（rank 3）</td><td>关键词 <code>文档基线</code> 等</td></tr>
+              <tr><td><code>curl …/task-view-123.html</code> / <code>cat …/需求文档.md</code></td><td><code>intake</code>（rank 2）</td><td>关键词 <code>task-view</code>、<code>需求文档.md</code></td></tr>
+              <tr><td><code>rg query_dropdown_singleselect …</code> / <code>rg 导出 …</code></td><td><code>specialty</code>（rank 5）</td><td>关键词 <code>query_dropdown_singleselect</code>、<code>导出</code> 等</td></tr>
+              <tr><td><code>rg 回复测试 …</code></td><td><code>reply</code>（rank 8）</td><td>关键词 <code>回复测试</code>、<code>解释文字</code> 等</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout warn">
+          <strong>几个容易踩的点：</strong><br />
+          ① <strong>命令输出不参与</strong>：<code>item/commandExecution/outputDelta</code> 与 <code>aggregatedOutput</code> 不会进 <code>workflowItemText</code>，所以「跑出来的日志里提到关键词」不会切换，只有命令行本身会。
+          <br />② <strong>只是“路过”也会命中</strong>：命令是整串正则匹配，<code>rg "待后端确认"</code>、<code>ls …/bugs.md</code>、<code>echo todo-tree</code> 这种探索/搜索命令都会命中对应阶段。
+          <br />③ <strong>同级后者胜出</strong>：用户消息说「校验点」切到 verify 后，下一条命令若含 <code>bugs.md</code>（同为 L2），本轮 active 会被改写成 record。
+          <br />④ <strong>固定的面板不会被抢走</strong>：若你手动点开别的步骤或点了 × 收起（<code>workflowFollowActive = false</code>），active 仍会变，但当前展开的折叠卡片保持不变；只是步骤条的 active 高亮会变。
+          <br />⑤ 安静 900ms 后 AI 复核还会再判一次（输入里也包含最多 20 条命令摘要），置信度 ≥ 0.6 时同样可以覆盖 active。
+        </div>
+      </section>
+
+      <section id="interact">
+        <div class="kicker">Section 04</div>
+        <h2>四、折叠卡片的展开 / 跟随规则</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h3>状态变量与默认值</h3>
+            <ul>
+              <li><code>workflowActiveId</code>：被动识别出的当前阶段（决定高亮与面板归属）</li>
+              <li><code>workflowActiveHit</code>：命中依据（关键词原文或 <code>AI：reason</code>）</li>
+              <li><code>workflowExpandedId</code>：当前展开的折叠面板阶段；<code>null</code> 表示收起</li>
+              <li><code>workflowFollowActive</code>：是否跟随 active，默认 <code>true</code>；新会话重置为 <code>true</code></li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>交互行为</h3>
+            <ul>
+              <li>点<b>当前活跃</b>角色段：展开 / 收起该角色面板；展开时恢复跟随（<code>follow = true</code>）</li>
+              <li>点<b>其它</b>角色段：展开该角色对应的阶段，面板固定（<code>follow = false</code>），后续 active 变化不切走</li>
+              <li>点面板 ×：<code>workflowExpandedId = null</code> 且 <code>follow = false</code></li>
+              <li><code>⌘/Ctrl + S</code>：切换当前活跃角色面板的展开 / 收起（与点击 active 角色共用 <code>toggleWorkflowPanelForActive()</code>）</li>
+              <li>active 变化时且 <code>follow = true</code>：面板切到新 active 的阶段；流水线启动后切到当前角色阶段</li>
+            </ul>
+          </div>
+        </div>
+        <div class="callout green">
+          <strong>面板里的「动作 / 结果」勾选判定（<code>workflowActionDone</code> / <code>workflowPanelResults</code>）：</strong>
+          动作：<code>stage.order &lt; activeOrder</code> → 整段已完成；<code>&gt;</code> → 未完成；<code>===</code> → 从动作文本切出 2 字以上中文词或 3 字符以上英文 token，任一出现在 <code>evidence.text</code> 就视为完成。
+          结果：<code>__fileChange__</code> 看本轮是否有文件变更；<code>__commit__</code> 看是否有匹配 <code>/git\s+commit\b/i</code> 的命令；其余正则优先匹配本轮改动文件路径（命中变成可点击的 VS Code 文件行），否则匹配对话文本显示「已出现 / 未出现」。
+        </div>
+      </section>
+
+      <section id="sim">
+        <div class="kicker">Section 05</div>
+        <h2>五、交互模拟器：看命令执行如何切换折叠卡片</h2>
+        <p class="lead">
+          下面把 <code>detectWorkflowFromEntries()</code> 的规则原样搬进页面（L3 / L2 / L1、rank、同轮取最后、文件变更兜底 implement）。
+          点下面的预设事件或自己输入命令，观察 active 阶段和折叠面板怎么变。AI 复核不在模拟范围内。
+        </p>
+
+        <div class="card sim-wrap">
+          <div class="sim-stepper" id="sim-stepper" aria-label="模拟步骤条"></div>
+          <div class="sim-stages" id="sim-stages"></div>
+
+          <div class="sim-panel hidden" id="sim-panel">
+            <div class="sim-panel-head">
+              <strong id="sim-panel-title"></strong>
+              <span class="pill" id="sim-panel-role"></span>
+              <span class="dim" id="sim-panel-order"></span>
+            </div>
+            <p class="sim-reason" id="sim-panel-reason"></p>
+            <p class="sim-summary" id="sim-panel-summary"></p>
+            <div class="sim-cols">
+              <div class="sim-col"><h5>左列 · 阶段信息</h5><div id="sim-col-info"></div></div>
+              <div class="sim-col"><h5>中列 · 动作</h5><div id="sim-col-actions"></div></div>
+              <div class="sim-col"><h5>右列 · 结果</h5><div id="sim-col-results"></div></div>
+            </div>
+          </div>
+          <div class="sim-panel" id="sim-panel-closed" style="color:var(--text-faint); font-size:13px">折叠面板当前收起（没有 workflowExpandedId）。</div>
+
+          <div class="sim-status">
+            <span>当前 active：<b id="sim-active">未命中</b></span>
+            <span>展开面板：<b id="sim-expanded">未展开</b></span>
+            <span>跟随 follow：<b id="sim-follow">true</b></span>
+          </div>
+
+          <div class="sim-controls" id="sim-presets"></div>
+
+          <div class="sim-input-row">
+            <input type="text" id="sim-command-input" placeholder="输入一条模拟命令，如：git commit -m &quot;feat：【#1】xxx&quot; 或 npx eslint src/main.js" />
+            <button class="btn primary" id="sim-run-command" type="button">执行命令（L2）</button>
+            <button class="btn" id="sim-send-user" type="button">发送用户消息（开启新一轮）</button>
+          </div>
+          <div class="sim-input-row">
+            <label class="toggle"><input type="checkbox" id="sim-follow-toggle" checked /> 跟随 active（取消勾选 = 手动固定 / 收起，模拟 workflowFollowActive=false）</label>
+            <button class="btn ghost" id="sim-reset" type="button">重置</button>
+          </div>
+
+          <div>
+            <h4 style="margin: 4px 0 8px">本轮条目（latestTurnEntries）</h4>
+            <ul class="sim-log" id="sim-log"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="refs">
+        <div class="kicker">Section 06</div>
+        <h2>六、关键代码位置速查</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>位置</th><th>作用</th></tr></thead>
+            <tbody>
+              <tr><td><code>docs/workflow.json</code></td><td>9 个阶段：order / role / signals / quickCommands / results / actions / gates / skills / promptExample</td></tr>
+              <tr><td><code>docs/roles.json</code></td><td>5 个角色：pm / req / doc / dev / qa 及其 stages 映射</td></tr>
+              <tr><td><code>src/main.js:1387</code></td><td><code>WORKFLOW_SIGNAL_RANK</code>：单条消息内阶段优先级（commit 9 → implement 1）</td></tr>
+              <tr><td><code>src/main.js:1400</code></td><td><code>workflowSignalRules</code>：signals 编译为大小写不敏感正则并按 rank 降序</td></tr>
+              <tr><td><code>src/main.js:1408</code></td><td><code>workflowQuickCommands</code>：quickCommands → stageId（L3 快捷命令）</td></tr>
+              <tr><td><code>src/main.js:1416</code></td><td><code>stripWorkflowQuotes()</code>：剥离【】「」“” 引用内容</td></tr>
+              <tr><td><code>src/main.js:1451</code></td><td><code>workflowItemText()</code>：把条目压成参与匹配的文本（含 commandExecution → item.command）</td></tr>
+              <tr><td><code>src/main.js:1485</code></td><td><code>detectWorkflowFromEntries()</code>：L3/L2/L1 分级 + 同级取最后 + 文件变更兜底 implement</td></tr>
+              <tr><td><code>src/main.js:1534</code></td><td><code>workflowEvidenceEntries()</code>：当前会话 + 子 agent 条目（跳过子线程 userMessage）</td></tr>
+              <tr><td><code>src/main.js:1546</code></td><td><code>latestTurnEntries()</code>：最后一条 userMessage 到末尾</td></tr>
+              <tr><td><code>src/main.js:1555 / 1577 / 1603</code></td><td>面板「动作 / 结果」勾选：<code>collectWorkflowEvidence</code> / <code>workflowPanelResults</code> / <code>workflowActionDone</code></td></tr>
+              <tr><td><code>src/main.js:2088 / 2095</code></td><td><code>activeRoleId()</code> / <code>stageForRole()</code>：流水线优先、角色 → 阶段</td></tr>
+              <tr><td><code>src/main.js:3197 / 3273</code></td><td><code>toggleWorkflowRole()</code> / <code>renderWorkflowStepper()</code>：5 段角色步骤条</td></tr>
+              <tr><td><code>src/main.js:3933</code></td><td><code>renderWorkflowPanel()</code>：三栏折叠面板与识别依据</td></tr>
+              <tr><td><code>src/main.js:4038</code></td><td><code>followWorkflowActiveOnChange()</code>：跟随 active 切换 workflowExpandedId</td></tr>
+              <tr><td><code>src/main.js:4051</code></td><td><code>refreshWorkflowFromConversation()</code>：最新一轮重算 + 全量兜底 + 写回会话状态</td></tr>
+              <tr><td><code>src/main.js:4083</code></td><td><code>scheduleWorkflowRefresh()</code>：150ms 节流</td></tr>
+              <tr><td><code>src/main.js:4129 / 4139</code></td><td><code>toggleWorkflowStage()</code> / <code>toggleWorkflowPanelForActive()</code>（⌘/Ctrl+S）</td></tr>
+              <tr><td><code>src/main.js:4244 / 4321 / 4352 / 4359</code></td><td>AI 复核：<code>buildWorkflowJudgeInput</code> / <code>handleWorkflowJudgeNotify</code> / <code>scheduleWorkflowAiJudge</code> / <code>runWorkflowAiJudge</code></td></tr>
+              <tr><td><code>src/main.js:6133 / 6157 / 6164 / 6201 / 6259</code></td><td><code>handleNotify</code> 中调用 <code>scheduleWorkflowRefresh()</code> 的各事件</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer>
+        <span>Codex CLI Showcase · 步骤折叠卡片 &amp; 判定条件梳理</span>
+        <span>离线单文件 · 无外部依赖 · 数据源 docs/workflow.json / docs/roles.json / src/main.js</span>
+      </footer>
+    </div>
+
+    <script>
+      const STAGES = [{"id": "intake", "order": 1, "title": "需求采集：禅道任务 → 需求文档", "short": "需求采集", "role": "req", "summary": "把禅道任务描述与历史记录整理成简洁、可执行的需求文档，截图全部落盘。", "signals": ["task-view", "禅道需求文档", "禅道转需求", "禅道任务", "zentao_to_reqdoc", "extraction.json", "需求文档.md"], "quickCommands": ["禅道转需求", "禅道需求文档"], "skills": ["zentao-task-to-reqdoc"], "actions": ["运行 scripts/zentao_to_reqdoc.py（直连失败自动回退本机 Chrome 缓存）", "核对 extraction.json 的 details / histories / images / missing_images", "逐张识别截图并重命名为语义文件名", "按模板整理最终需求文档"], "results": ["需求文档.md", "extraction.json", "图片和附件/"]}, {"id": "baseline", "order": 2, "title": "文档基线与冲突裁决", "short": "文档基线", "role": "doc", "summary": "开工前建立四级文档优先级，冲突按级别裁决并回写，开发文档作为活文档当轮同步。", "signals": ["文档基线", "文档优先级", "以哪个文档为准", "冲突裁决", "回写开发文档", "文档冲突"], "quickCommands": ["文档基线"], "skills": ["doc-priority-baseline"], "actions": ["确认四份文档实际路径，缺哪份直接说明", "输出冲突裁决小表：冲突点 / 各文档原话 / 采信级别 / 回写动作", "高优先级胜出后回写低优先级文档", "同轮把新结论写入开发文档并追加变更记录"], "results": ["冲突裁决表", "<需求>开发文档-vN.md"]}, {"id": "alignment", "order": 3, "title": "前后端接口对齐闭环", "short": "接口对齐", "role": "doc", "summary": "比对 API 文档、开发文档与前端代码，输出待确认清单，按答复逐轮落地并递增版本。", "signals": ["待后端确认", "后端确认", "对接/1", "对接/2", "接口对齐", "API 文档对齐", "前后端对接", "待确认v"], "quickCommands": ["待后端确认", "对接/1", "对接/2"], "skills": ["api-doc-alignment"], "actions": ["建立「页面 → 模块 → 元素」映射", "检查字段名/别名、必填、枚举、参数来源、回显、时间格式、分页、错误提示", "输出 对接/1/待确认v1.md（带查看路径）", "读答复逐条落地，未解决项递增加一版；已落地项删除并写入 后端确认vN.md"], "results": ["对接/1/待确认v1.md", "对接/2/后端确认vN.md", "对接/2/待后端确认vN.md", "开发文档回写"]}, {"id": "implement", "order": 4, "title": "编码实现", "short": "编码实现", "role": "dev", "summary": "按复用优先爬梯子，遵循 Tiger Vue2 页面规范与模板作用域契约，补三层中文注释，不启动开发服务器。", "signals": ["apply_patch", "eslint", "编码实现", "按开发文档实现", "改代码", "写代码", "页面调整", "开发", "实现", "修复", "修改", "改一下", "修一下", "调整"], "quickCommands": ["按开发文档实现"], "skills": ["reuse-first", "tiger-vue2", "vue2-syntax-contract", "comment-code", "frontend-no-dev-server", "tiger-token-apply"], "actions": ["爬梯子：需不需要 → 目录结构 → 库依赖 → 已有代码 → 标准写法 → 标准组件 → 一行搞定 → 最少量代码", "用 codegraph 查结构（search/context/trace/explore），不 grep+read 循环", "按 tiger-vue2 标准页面结构落地", "检查模板标识符都在组件实例作用域", "按先总结、后逐块、再逐行补中文注释", "跑 npx eslint <改动文件>"], "results": ["代码改动（fileChange）", "ESLint 校验"]}, {"id": "specialty", "order": 5, "title": "专项能力（按需触发）", "short": "专项能力", "role": "dev", "summary": "遇到导出、联动下拉、权限、路由权限注册、角色权限树、i18n 等场景时切换到对应专项 skill。", "signals": ["导出", "联动下拉", "query_dropdown_singleselect", "权限排查", "action 权限", "提取路由", "提取权限", "角色权限树", "提取 i18n", "语言.xlsx"], "quickCommands": [], "skills": ["tiger-download-export", "tiger-linkage-dropdown", "tiger-action-permission-diagnosis", "tiger-route-permission-extract", "tiger-role-permission-tree", "tiger-i18n-extract"], "actions": ["按专项 skill 的标准写法与坑位修复或产出文档"], "results": ["语言.xlsx", "角色权限树", "路由权限清单"]}, {"id": "record", "order": 6, "title": "缺陷与待办树形记录", "short": "BUG记录", "role": "dev", "summary": "按「页面 → 模块 → 元素」锚点把 bug、待办、待后端确认记进 bugs.md，修复后原地勾选。", "signals": ["记录bug", "记录 bug", "bugs.md", "补一条bug", "补一条 bug", "待确认项"], "quickCommands": ["记录bug", "补一条bug"], "skills": ["bug-tree-record"], "actions": ["路由反查 business.route.js 定页面", "按折叠面板/弹窗/表格/footer 边界定模块", "抄页面文案定元素，按真实 UI 继续嵌套", "修复后自底向上勾选 [x]"], "results": ["bugs/bugs.md"]}, {"id": "verify", "order": 7, "title": "前端肉眼校验 todo-tree", "short": "校验清单", "role": "qa", "summary": "把改动转成只列手动操作 + 肉眼确认条目的 todo-tree.md，作为提测自测与回归清单。", "signals": ["校验点", "页面校验", "自测清单", "回归清单", "todo-tree"], "quickCommands": ["校验点", "输出校验点", "自测清单", "回归清单"], "skills": ["page-check-tree"], "actions": ["使用当前浏览器对应 tab 页面（不新开浏览器）：核对表头/字段/必填星号/联动切换（改选项→看显隐→切回还原→不保存），测完关闭临时服务", "定页面清单（从文档页面清单或路由反查）", "按页面真实边界拆模块", "每条写成「元素原文：可观察预期」"], "results": ["todo-tree.md"]}, {"id": "reply", "order": 8, "title": "对外解释回复", "short": "回复测试", "role": "aux", "summary": "针对“为什么这么做/是否符合文档”类问题，按三层粒度输出可直接粘贴的回复文字。", "signals": ["回复测试", "回测测试", "解释文字", "是否符合需求", "是否符合api", "为什么这么设计"], "quickCommands": ["回复测试", "回测测试"], "skills": ["reply-test", "speaking-style"], "actions": ["按优先级取依据并标注出处", "输出 一句话版 → 加粗要点版 → 完整依据版", "结论先行、依据殿后，语气客观不辩解"], "results": ["回复测试文字"]}, {"id": "commit", "order": 9, "title": "提交", "short": "提交", "role": "aux", "summary": "解析 bug/feat 编号，按 `type：【reference】中文简述` 格式提交，只暂存相关文件，不自动 push。", "signals": ["commit", "git commit", "提交代码"], "quickCommands": ["commit", "提交", "提交代码"], "skills": ["tiger-commit"], "actions": ["解析编号：纯 commit 从上下文 bugs.md 的 [x] 条目匹配 bug N", "git status --short + git diff --stat", "逐文件暂存本次任务相关文件", "git commit -m \"type：【reference】中文简述\""], "results": ["git commit 记录"]}];
+      const ROLES = [{"id": "pm", "name": "项目经理", "stages": []}, {"id": "req", "name": "产品经理", "stages": ["intake"]}, {"id": "doc", "name": "文档对接助理", "stages": ["baseline", "alignment"]}, {"id": "dev", "name": "程序员", "stages": ["implement", "specialty", "record"]}, {"id": "qa", "name": "测试工程师", "stages": ["verify"]}];
+      const RANK = {"commit": 9, "reply": 8, "verify": 7, "record": 6, "specialty": 5, "alignment": 4, "baseline": 3, "intake": 2, "implement": 1};
+
+      // ---------- 主题切换 / 打印（复用 distribution-guide.html 的模式） ----------
+      const themeButton = document.querySelector('#theme-button');
+      const printButton = document.querySelector('#print-button');
+      const themeKey = 'codex-workflow-step-cards-theme';
+      function applyTheme(theme) {
+        const nextTheme = theme === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = nextTheme;
+        themeButton.textContent = nextTheme === 'light' ? '☾' : '☀';
+        themeButton.title = nextTheme === 'light' ? '切换到深色主题' : '切换到浅色主题';
+      }
+      let savedTheme = null;
+      try { savedTheme = localStorage.getItem(themeKey); } catch (e) {}
+      applyTheme(savedTheme || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+      themeButton.addEventListener('click', () => {
+        const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+        applyTheme(next);
+        try { localStorage.setItem(themeKey, next); } catch (e) {}
+      });
+      printButton.addEventListener('click', () => window.print());
+
+      // ---------- 判定规则（与 src/main.js detectWorkflowFromEntries 一致） ----------
+      const stageById = new Map(STAGES.map((s) => [s.id, s]));
+      const roleById = new Map(ROLES.map((r) => [r.id, r]));
+      const quickMap = new Map();
+      STAGES.forEach((s) => (s.quickCommands || []).forEach((c) => quickMap.set(String(c).trim().toLowerCase(), s.id)));
+      const escRe = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const signalRules = [...STAGES]
+        .map((s) => ({ id: s.id, patterns: (s.signals || []).map((k) => new RegExp(escRe(k), 'i')) }))
+        .sort((a, b) => (RANK[b.id] || 0) - (RANK[a.id] || 0));
+      const stripQuotes = (t) => String(t || '').replace(/【[^】]*】/g, ' ').replace(/「[^」]*」/g, ' ').replace(/“[^”]*”/g, ' ');
+
+      function itemText(e) {
+        if (e.type === 'userMessage') return e.text || '';
+        if (e.type === 'commandExecution') return e.command || '';
+        if (e.type === 'mcpToolCall') return [e.server, e.tool].filter(Boolean).join('\n');
+        if (e.type === 'fileChange') return (e.paths || []).join('\n');
+        return '';
+      }
+
+      function detect(entries) {
+        let best = null;
+        let index = 0;
+        for (const e of entries) {
+          if (!e) continue;
+          const currentIndex = index++;
+          if (e.type === 'agentMessage' || e.type === 'plan') continue;
+          const rawText = itemText(e);
+          if (!rawText) continue;
+          if (e.type === 'userMessage') {
+            const quickId = quickMap.get(rawText.trim().toLowerCase());
+            if (quickId) {
+              best = { level: 3, id: quickId, hit: rawText.trim(), index: currentIndex };
+              continue;
+            }
+          }
+          const haystack = stripQuotes(rawText);
+          let matched = null;
+          if (haystack) {
+            for (const rule of signalRules) {
+              if (rule.id === 'commit' && e.type !== 'userMessage' && e.type !== 'commandExecution') continue;
+              const hit = rule.patterns.find((re) => re.test(haystack));
+              if (hit) {
+                matched = { id: rule.id, hit: (haystack.match(hit) || [''])[0] };
+                break;
+              }
+            }
+          }
+          if (!matched && e.type === 'fileChange') matched = { id: 'implement', hit: '文件变更' };
+          if (!matched) continue;
+          const level = e.type === 'userMessage' || e.type === 'commandExecution' ? 2 : 1;
+          if (!best || level > best.level || (level === best.level && currentIndex >= best.index)) {
+            best = { level, id: matched.id, hit: matched.hit, index: currentIndex };
+          }
+        }
+        return best;
+      }
+
+      function stageRoleOf(stageId) {
+        const role = stageById.get(stageId) && stageById.get(stageId).role;
+        return roleById.has(role) ? role : null;
+      }
+      function stageForRole(roleId) {
+        const role = roleById.get(roleId);
+        if (!role) return null;
+        if (stageRoleOf(active) === roleId) return active;
+        return (role.stages && role.stages[0]) || null;
+      }
+
+      // ---------- 模拟器状态 ----------
+      let entries = [];
+      let active = null;      // { level, id, hit, index }
+      let follow = true;
+      let expanded = null;    // 当前展开的阶段 id
+
+      const el = (id) => document.getElementById(id);
+      const stepperEl = el('sim-stepper');
+      const stagesEl = el('sim-stages');
+      const panelEl = el('sim-panel');
+      const closedEl = el('sim-panel-closed');
+
+      // 预设事件：覆盖 用户消息 / 命令执行 / 文件变更 / 助手回复 / L3 快捷命令
+      const PRESETS = [
+        { label: '用户消息：按开发文档实现…', kind: 'user', text: '按开发文档实现这个页面的字段调整' },
+        { label: '命令执行：npx eslint', kind: 'command', text: 'npx eslint src/main.js' },
+        { label: '文件变更：src/main.js', kind: 'file', text: 'src/main.js' },
+        { label: '命令执行：git commit', kind: 'command', text: 'git commit -m "feat：【#1】字段调整"' },
+        { label: '命令执行：ls 对接/1', kind: 'command', text: 'ls 对接/1' },
+        { label: '命令执行：rg 待后端确认', kind: 'command', text: 'rg "待后端确认" src/' },
+        { label: '用户消息（L3）：校验点', kind: 'user', text: '校验点' },
+        { label: '命令执行：rg bugs.md', kind: 'command', text: 'rg "bugs.md" CHANGE_LOG/' },
+        { label: '助手回复：提到「待后端确认」（不参与）', kind: 'agent', text: '这里还要等后端确认，待后端确认清单已经发过去了' },
+        { label: '文件变更：bugs/bugs.md（L1）', kind: 'file', text: 'bugs/bugs.md' },
+      ];
+
+      function addEntry(e) {
+        if (e.type === 'userMessage') entries = [e]; // 新用户消息 = 新一轮，旧条目不再参与
+        else entries.push(e);
+        recalc();
+      }
+
+      let lastActiveHit = '';
+      function recalc() {
+        const detected = detect(entries);
+        if (detected) { active = detected.id; lastActiveHit = detected.hit; }
+        if (!follow) { render(); return; }
+        if (!active) { expanded = null; render(); return; }
+        const roleId = stageRoleOf(active);
+        if (roleId) {
+          expanded = stageForRole(roleId) || null;
+        } else {
+          expanded = active; // aux 阶段（reply / commit）没有角色段，直接展开自身阶段
+        }
+        render();
+      }
+
+      function render() {
+        // 步骤条
+        stepperEl.innerHTML = ROLES.map((r) => {
+          const isActiveRole = active && stageRoleOf(active) === r.id;
+          const open = expanded && stageRoleOf(expanded) === r.id;
+          return `<button class="sim-role${isActiveRole ? ' active' : ''}${open ? ' open' : ''}" type="button" data-role="${r.id}">${r.name}${isActiveRole ? ' · active' : ''}</button>`;
+        }).join('');
+        // 9 阶段条
+        stagesEl.innerHTML = STAGES.map((s) =>
+          `<span class="sim-stage${s.id === active ? ' active' : ''}">${s.order}. ${s.short}</span>`
+        ).join('');
+        // 面板
+        const stage = expanded ? stageById.get(expanded) : null;
+        if (stage) {
+          panelEl.classList.remove('hidden');
+          closedEl.style.display = 'none';
+          el('sim-panel-title').textContent = stage.title;
+          const rid = stage.role;
+          const roleName = (roleById.get(rid) || {}).name || '辅助（步骤条外）';
+          const rolePill = el('sim-panel-role');
+          rolePill.textContent = `${rid} · ${roleName}`;
+          rolePill.className = `pill role-${rid}`;
+          el('sim-panel-order').textContent = `order ${stage.order} · rank ${RANK[stage.id] || 0}`;
+          const isActiveStage = stage.id === active;
+          const activeOrder = (stageById.get(active) || {}).order || 0;
+          el('sim-panel-reason').textContent = isActiveStage
+            ? `自动识别：对话命中「${(activeHitOf(stage.id) || stage.short)}」`
+            : (activeOrder && stage.order < activeOrder ? '已完成（后面的阶段已被对话命中）' : '尚未在本次对话中命中');
+          el('sim-panel-summary').textContent = stage.summary || '';
+          el('sim-col-info').innerHTML = (stage.skills || []).map((s) => `<span class="chip skill">${escapeHtml(s)}</span>`).join(' ');
+          const doneByOrder = activeOrder && stage.order < activeOrder;
+          el('sim-col-actions').innerHTML = (stage.actions || []).map((a) => {
+            const done = doneByOrder || (isActiveStage && /[\u4e00-\u9fa5]{2,}|[a-zA-Z][a-zA-Z0-9_./-]{2,}/.test(a) && (a.match(/[\u4e00-\u9fa5]{2,}|[a-zA-Z][a-zA-Z0-9_./-]{2,}/g) || []).some((t) => entries.map(itemText).join('\n').includes(t)));
+            return `<div>${done ? '✓ ' : '○ '}${escapeHtml(a)}</div>`;
+          }).join('') || '<span class="dim">（无）</span>';
+          el('sim-col-results').innerHTML = (stage.results || []).map((r) => `<span class="chip res">${escapeHtml(r)}</span>`).join(' ') || '<span class="dim">（无）</span>';
+        } else {
+          panelEl.classList.add('hidden');
+          closedEl.style.display = '';
+        }
+        el('sim-active').textContent = active
+          ? `${stageById.get(active).short}（${active}）`
+          : '未命中';
+        el('sim-expanded').textContent = expanded
+          ? `${stageById.get(expanded).short}（${expanded}）`
+          : '未展开';
+        el('sim-follow').textContent = String(follow);
+        // 日志
+        el('sim-log').innerHTML = entries.map((e) => {
+          const t = e.type;
+          const label = t === 'userMessage' ? '用户消息' : t === 'commandExecution' ? '命令执行' : t === 'fileChange' ? '文件变更' : t === 'agentMessage' ? '助手回复' : t;
+          const text = t === 'userMessage' ? e.text : t === 'commandExecution' ? e.command : t === 'fileChange' ? (e.paths || []).join(', ') : (e.text || '');
+          const one = detect([e]);
+          const lv = one ? one.level : 0;
+          const hit = one ? `<span class="hit">→ ${one.id} · 命中「${one.hit}」</span>` : '<span class="lv lv-0">→ 不参与 / 未命中</span>';
+          return `<li><span class="lv lv-${lv}">L${lv || '—'}</span><b>${label}</b><code>${escapeHtml(text || '')}</code>${t === 'agentMessage' ? '<span class="lv lv-0">（agentMessage 跳过）</span>' : hit}</li>`;
+        }).join('') || '<li><span class="dim">本轮还没有条目，点上方预设事件开始。</span></li>';
+      }
+
+      function activeHitOf(stageId) {
+        return active === stageId ? lastActiveHit : '';
+      }
+
+      function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      }
+
+      // ---------- 事件绑定 ----------
+      stepperEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-role]');
+        if (!btn) return;
+        const roleId = btn.dataset.role;
+        const stageId = stageForRole(roleId);
+        if (!stageId) {
+          // 项目经理没有九阶段面板：点一下等同于收起
+          expanded = null;
+          follow = false;
+          render();
+          return;
+        }
+        const opening = expanded !== stageId;
+        expanded = opening ? stageId : null;
+        follow = opening && roleId === (active && stageRoleOf(active));
+        render();
+      });
+
+      el('sim-presets').innerHTML = PRESETS.map((p, i) => `<button class="btn" type="button" data-preset="${i}">${escapeHtml(p.label)}</button>`).join('');
+      el('sim-presets').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-preset]');
+        if (!btn) return;
+        const p = PRESETS[Number(btn.dataset.preset)];
+        if (p.kind === 'user') addEntry({ type: 'userMessage', text: p.text });
+        else if (p.kind === 'command') addEntry({ type: 'commandExecution', command: p.text });
+        else if (p.kind === 'file') addEntry({ type: 'fileChange', paths: [p.text] });
+        else addEntry({ type: 'agentMessage', text: p.text });
+      });
+
+      el('sim-run-command').addEventListener('click', () => {
+        const input = el('sim-command-input');
+        const cmd = input.value.trim();
+        if (!cmd) return;
+        addEntry({ type: 'commandExecution', command: cmd });
+        input.value = '';
+      });
+      el('sim-command-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') el('sim-run-command').click();
+      });
+      el('sim-send-user').addEventListener('click', () => {
+        const input = el('sim-command-input');
+        const text = input.value.trim();
+        if (!text) return;
+        addEntry({ type: 'userMessage', text });
+        input.value = '';
+      });
+      el('sim-follow-toggle').addEventListener('change', (e) => {
+        follow = e.target.checked;
+        if (follow) recalc(); else render();
+      });
+      el('sim-reset').addEventListener('click', () => {
+        entries = []; active = null; expanded = null; follow = true; lastActiveHit = '';
+        el('sim-follow-toggle').checked = true;
+        render();
+      });
+
+      render();
+    </script>
+  </body>
+</html>

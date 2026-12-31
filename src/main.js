@@ -208,6 +208,13 @@ document.querySelector('#app').innerHTML = `
         </svg>
         <span class="app-menu-label">skill</span>
       </button>
+      <button class="app-menu-item" type="button" data-app-page="doc" title="Doc 文档" aria-label="Doc 文档">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M4 2.5h5.3l3.2 3.2v7.8H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M9.3 2.5v3.2h3.2M6 8h4.5M6 10.3h4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="app-menu-label">Doc</span>
+      </button>
       <button class="app-menu-item" type="button" data-app-page="shortcuts" title="快捷键" aria-label="快捷键">
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <rect x="1.5" y="4" width="13" height="8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>
@@ -500,6 +507,34 @@ document.querySelector('#app').innerHTML = `
         </div>
       </section>
 
+      <!-- Doc 页面：索引 doc/ 目录下的离线 HTML 文档，本应用内 iframe 预览，也可用系统浏览器打开 -->
+      <section class="app-page app-page-sub" id="page-doc" data-app-page-panel="doc" aria-label="Doc" hidden>
+        <header class="app-page-head">
+          <span class="app-page-title">Doc</span>
+          <span class="app-page-meta" id="doc-count"></span>
+          <button class="doc-refresh-btn" id="btn-doc-refresh" type="button" title="重新扫描 doc/ 目录">刷新</button>
+        </header>
+        <div class="app-page-body doc-page-body">
+          <div class="page-content doc-page-content">
+            <p class="app-page-desc">项目里生成的离线 HTML 文档统一放在 <code>doc/</code> 目录，这里列出全部文档：左侧点选后在本应用内预览，也可以点「系统浏览器打开」用本机默认浏览器离线查看。</p>
+            <div class="doc-layout">
+              <aside class="doc-index" id="doc-index" aria-label="文档索引"></aside>
+              <div class="doc-viewer">
+                <div class="doc-viewer-bar">
+                  <div class="doc-viewer-meta">
+                    <span class="doc-viewer-title" id="doc-viewer-title">未选择文档</span>
+                    <span class="doc-viewer-path" id="doc-viewer-path"></span>
+                  </div>
+                  <button class="btn-modal" id="btn-doc-open-browser" type="button" disabled>系统浏览器打开</button>
+                </div>
+                <iframe class="doc-frame" id="doc-frame" title="文档预览" sandbox="allow-scripts allow-same-origin allow-modals allow-popups"></iframe>
+                <div class="doc-empty" id="doc-empty">暂无文档，把离线 HTML 放到项目 <code>doc/</code> 目录后点击右上角「刷新」。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- 快捷键页面：原左侧栏底部的快捷键速查迁到这里 -->
       <section class="app-page app-page-sub" id="page-shortcuts" data-app-page-panel="shortcuts" aria-label="快捷键" hidden>
         <header class="app-page-head">
@@ -636,6 +671,15 @@ const peopleCount = document.querySelector('#people-count')
 const peopleList = document.querySelector('#people-list')
 const skillsCount = document.querySelector('#skills-count')
 const skillsList = document.querySelector('#skills-list')
+// Doc 页：doc/ 离线 HTML 文档索引 + 内嵌预览 + 系统浏览器打开
+const docCount = document.querySelector('#doc-count')
+const docIndex = document.querySelector('#doc-index')
+const docFrame = document.querySelector('#doc-frame')
+const docEmpty = document.querySelector('#doc-empty')
+const docViewerTitle = document.querySelector('#doc-viewer-title')
+const docViewerPath = document.querySelector('#doc-viewer-path')
+const btnDocRefresh = document.querySelector('#btn-doc-refresh')
+const btnDocOpenBrowser = document.querySelector('#btn-doc-open-browser')
 // 设置页：Codex CLI 路径
 const codexCliForm = document.querySelector('#codex-cli-form')
 const codexCliInput = document.querySelector('#codex-cli-input')
@@ -688,7 +732,9 @@ const TODO_DONE_COLLAPSED_KEY = 'codex-todo-done-collapsed'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
 // 当前应用菜单页面（主页 / 人员 / skill / 快捷键），跨刷新保留；todo 是全局侧栏，不参与页面切换
 const APP_PAGE_KEY = 'codex-app-page'
-const APP_PAGES = ['home', 'people', 'skills', 'shortcuts', 'settings']
+// Doc 页上次选中的文档文件名，跨刷新保留
+const DOC_ACTIVE_KEY = 'codex-doc-active'
+const APP_PAGES = ['home', 'doc', 'people', 'skills', 'shortcuts', 'settings']
 // 全局 Todo 侧栏是否展开，跨刷新保留；默认展开，与旧版右侧 Todo 栏一致
 const TODO_PANEL_KEY = 'codex-todo-panel-open'
 // 最左侧应用菜单栏是否折叠（⌘/Ctrl + B），跨刷新保留
@@ -720,6 +766,23 @@ function persistAppPage(page) {
     localStorage.setItem(APP_PAGE_KEY, page)
   } catch {
     // 存储不可用时仅保留内存中的当前页面
+  }
+}
+
+function loadDocActive() {
+  try {
+    return localStorage.getItem(DOC_ACTIVE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function persistDocActive(name) {
+  try {
+    if (name) localStorage.setItem(DOC_ACTIVE_KEY, name)
+    else localStorage.removeItem(DOC_ACTIVE_KEY)
+  } catch {
+    // 存储不可用时仅保留内存中的选中项
   }
 }
 
@@ -1038,8 +1101,11 @@ const state = {
   profileHash,
   // 当前 profile 名称（对应 ~/.codex/auth/<name>.json），底部下拉框回显用
   profile: null,
-  // 当前应用菜单页面：home / people / skills / shortcuts
+  // 当前应用菜单页面：home / doc / people / skills / shortcuts
   appPage: loadAppPage(),
+  // Doc 页：doc/ 下的离线 HTML 文档列表与当前选中项
+  docs: [],
+  docActive: loadDocActive(),
   // 全局 Todo 侧栏是否展开（独立贴在 app body 右侧，由最左侧菜单栏的 todo 项切换）
   todoPanelOpen: loadTodoPanelOpen(),
   // 最左侧应用菜单栏是否折叠（⌘/Ctrl + B 切换）
@@ -9078,6 +9144,8 @@ function setAppPage(page) {
   restorePageScroll(appPagePanels.get(next))
   // 进入人员页时重新扫描 ~/.codex/skills，刚下载放入的第三方 skill 无需刷新页面即可绑定
   if (next === 'people') refreshSkillRegistry()
+  // 进入 Doc 页时重新扫描 doc/ 目录，刚生成的 HTML 文档无需刷新页面即可出现在索引里
+  if (next === 'doc') refreshDocList()
   // 进入设置页时重新读取 Codex CLI 路径解析结果（终端改过环境变量或配置文件也会反映出来）
   if (next === 'settings') refreshCodexCli()
   if (next === 'home') {
@@ -9327,6 +9395,134 @@ function renderSkillsPage() {
     })
     .join('')
 }
+
+// ---------- Doc 页：doc/ 目录下的离线 HTML 文档索引、本应用内预览、系统浏览器打开 ----------
+// 已读过的文档正文缓存：切换索引时不用重复请求；点「刷新」时清空
+const docHtmlCache = new Map()
+
+/** 把字节大小格式化为易读文本（如 91.1 KB） */
+function formatDocSize(bytes) {
+  const n = Number(bytes) || 0
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${n} B`
+}
+
+/** 把 mtime 格式化为「MM-DD HH:mm」 */
+function formatDocTime(ms) {
+  const date = new Date(Number(ms) || 0)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (v) => String(v).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** 渲染左侧文档索引：标题 + 文件名 / 大小 / 修改时间，选中项高亮 */
+function renderDocIndex() {
+  if (!docIndex) return
+  const docs = state.docs
+  docCount.textContent = docs.length ? `${docs.length} 篇` : ''
+  if (!docs.length) {
+    docIndex.innerHTML = '<div class="doc-index-empty">暂无文档</div>'
+    return
+  }
+  docIndex.innerHTML = docs
+    .map((doc) => {
+      const active = doc.name === state.docActive
+      const meta = [doc.name, formatDocSize(doc.size), formatDocTime(doc.mtime)].filter(Boolean).join(' · ')
+      return `<button class="doc-index-item${active ? ' active' : ''}" type="button" data-doc-name="${escapeHtml(doc.name)}" title="${escapeHtml(doc.name)}">
+        <span class="doc-index-title">${escapeHtml(doc.title || doc.name)}</span>
+        <span class="doc-index-meta">${escapeHtml(meta)}</span>
+      </button>`
+    })
+    .join('')
+}
+
+/** 把选中的文档装进 iframe（srcdoc 本应用内预览），并同步标题栏与「系统浏览器打开」按钮状态 */
+async function openDocPreview(name) {
+  const doc = state.docs.find((item) => item.name === name)
+  if (!doc) return
+  state.docActive = name
+  persistDocActive(name)
+  renderDocIndex()
+  docViewerTitle.textContent = doc.title || doc.name
+  docViewerPath.textContent = `doc/${doc.name}`
+  btnDocOpenBrowser.disabled = false
+  docEmpty.hidden = true
+  docFrame.hidden = false
+  let html = docHtmlCache.get(name)
+  if (html == null) {
+    try {
+      const res = await client.docContent(name)
+      html = res?.html || ''
+      docHtmlCache.set(name, html)
+    } catch (error) {
+      // 读取失败时在预览区展示错误，不打断页面其它功能
+      docFrame.srcdoc = `<!doctype html><meta charset="utf-8"><body style="font-family:sans-serif;padding:24px;color:#8b949e">读取文档失败：${escapeHtml(error?.message || '')}</body>`
+      return
+    }
+  }
+  // 防止并发切换时旧请求覆盖新选择
+  if (state.docActive !== name) return
+  docFrame.srcdoc = html
+}
+
+/** 重新扫描 doc/ 目录并刷新索引；保留当前选中项，不存在时默认选第一篇 */
+async function refreshDocList() {
+  if (!docIndex) return
+  if (docCount) docCount.textContent = '读取中…'
+  try {
+    const res = await client.docList()
+    state.docs = Array.isArray(res?.docs) ? res.docs : []
+  } catch (error) {
+    state.docs = []
+    docIndex.innerHTML = `<div class="doc-index-empty">读取文档列表失败：${escapeHtml(error?.message || '')}</div>`
+    if (docCount) docCount.textContent = ''
+    return
+  }
+  const keep = state.docs.some((doc) => doc.name === state.docActive)
+  const target = keep ? state.docActive : state.docs[0]?.name || ''
+  if (!target) {
+    state.docActive = ''
+    persistDocActive('')
+    renderDocIndex()
+    docViewerTitle.textContent = '未选择文档'
+    docViewerPath.textContent = ''
+    btnDocOpenBrowser.disabled = true
+    docFrame.hidden = true
+    docFrame.srcdoc = ''
+    docEmpty.hidden = false
+    return
+  }
+  renderDocIndex()
+  await openDocPreview(target)
+}
+
+docIndex?.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-doc-name]')
+  if (btn) openDocPreview(btn.dataset.docName)
+})
+
+btnDocRefresh?.addEventListener('click', () => {
+  // 手动刷新时清空缓存，保证刚重新生成的文档内容立即生效
+  docHtmlCache.clear()
+  refreshDocList()
+})
+
+btnDocOpenBrowser?.addEventListener('click', async () => {
+  if (!state.docActive) return
+  const original = btnDocOpenBrowser.textContent
+  btnDocOpenBrowser.disabled = true
+  try {
+    await client.openDocInBrowser(state.docActive)
+    btnDocOpenBrowser.textContent = '已打开 ✓'
+  } catch {
+    btnDocOpenBrowser.textContent = '打开失败'
+  }
+  setTimeout(() => {
+    btnDocOpenBrowser.textContent = original
+    btnDocOpenBrowser.disabled = !state.docActive
+  }, 1500)
+})
 
 applyChangesWidth(state.changesWidth)
 applyAppMenuCollapsed()

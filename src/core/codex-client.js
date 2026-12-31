@@ -369,4 +369,30 @@ export class CodexClient {
       this.ws.send(JSON.stringify({ t: 'codex-cli-save', id, path }))
     })
   }
+
+  // Doc 页：列出 doc/ 下的 HTML 离线文档、读取正文、用系统默认浏览器打开；
+  // 三类请求都走 res 信封，复用 request 的 id 匹配与 Promise 机制
+  async docRequest(type, name = null) {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error('与本地 Codex 服务的连接已断开，请刷新页面重试')
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ t: type, id, name }))
+    })
+  }
+
+  docList() {
+    return this.docRequest('doc-list')
+  }
+
+  docContent(name) {
+    return this.docRequest('doc-content', name)
+  }
+
+  openDocInBrowser(name) {
+    return this.docRequest('doc-open-browser', name)
+  }
 }

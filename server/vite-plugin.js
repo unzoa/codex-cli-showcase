@@ -22,6 +22,7 @@ import {
   writeTodos,
 } from './favorites-store.js'
 import { openInVsCode } from './open-in-editor.js'
+import { listDocs, openDocInSystemBrowser, readDoc } from './doc-registry.js'
 import { readRoleSkills, writeRoleSkills } from './role-skills-store.js'
 import { readSessionPipelines, writeSessionPipeline } from './session-pipeline-store.js'
 import { listSkills, watchSkills } from './skill-registry.js'
@@ -201,6 +202,43 @@ export function codexAppServer() {
           // 【人员】页的可插拔 skill：列出本机全部 skill、读取/保存角色绑定覆盖，保存后广播给其它窗口
           if (message.t === 'skill-list') {
             send({ t: 'res', id: message.id, result: { skills: listSkills() } })
+          }
+
+          // Doc 页：列出 doc/ 下的 HTML 离线文档、读取正文（iframe srcdoc 本应用内预览）、系统浏览器打开
+          if (message.t === 'doc-list') {
+            try {
+              send({ t: 'res', id: message.id, result: { docs: listDocs() } })
+            } catch (error) {
+              send({
+                t: 'res',
+                id: message.id,
+                error: { message: error?.message || '读取文档列表失败', code: null },
+              })
+            }
+          }
+
+          if (message.t === 'doc-content') {
+            try {
+              send({ t: 'res', id: message.id, result: readDoc(message.name) })
+            } catch (error) {
+              send({
+                t: 'res',
+                id: message.id,
+                error: { message: error?.message || '读取文档失败', code: null },
+              })
+            }
+          }
+
+          if (message.t === 'doc-open-browser') {
+            try {
+              send({ t: 'res', id: message.id, result: await openDocInSystemBrowser(message.name) })
+            } catch (error) {
+              send({
+                t: 'res',
+                id: message.id,
+                error: { message: error?.message || '系统浏览器打开失败', code: null },
+              })
+            }
           }
 
           if (message.t === 'role-skills-get') {
