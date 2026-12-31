@@ -1536,6 +1536,7 @@ document.addEventListener('click', (e) => {
 // 步骤条每段 label 前的 SVG icon：统一 currentColor 描边，颜色跟着步骤状态走
 const WORKFLOW_ICON_ATTRS = 'fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"'
 const WORKFLOW_ICONS = {
+  pm: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><circle cx="8" cy="4.4" r="2.2"/><path d="M3.6 13.4c0-2.4 2-4.1 4.4-4.1s4.4 1.7 4.4 4.1"/></svg>`,
   intake: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M4 2.5h5.3l3.2 3.2v7.8H4z"/><path d="M9.3 2.5v3.2h3.2"/></svg>`,
   baseline: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M8 2.5 13 5 8 7.5 3 5z"/><path d="M3.5 8 8 10.3 12.5 8"/><path d="M3.5 10.8 8 13.1l4.5-2.3"/></svg>`,
   alignment: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M6.5 9.5 9.5 6.5"/><path d="M7.2 5.3 8.6 3.9a2.4 2.4 0 0 1 3.4 3.4l-1.4 1.4"/><path d="M8.8 10.7l-1.4 1.4a2.4 2.4 0 0 1-3.4-3.4l1.4-1.4"/></svg>`,
@@ -1547,11 +1548,12 @@ const WORKFLOW_ICONS = {
   commit: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><circle cx="8" cy="8" r="2.4"/><path d="M2 8h3.6M10.4 8H14"/></svg>`,
 }
 
-// ---------- 角色流水线：会话级四角色 + 审批门 ----------
-// 每个会话包含四个角色：需求整理员工 → 文档对接员工 → 开发程序员 → 测试员工。
-// 状态机在代码层强制：普通模式角色干完（turn/completed）进入待审批，只有点「通过」才启动下一角色；
-// 快速模式跳过角色间审批并连续执行到测试员工结束，但保留工具级审批。
-const ROLE_ORDER = ['req', 'doc', 'dev', 'qa']
+// ---------- 角色流水线：会话级五角色 + 项目经理指派 ----------
+// 每个会话包含五名员工：项目经理 → 产品经理 → 文档对接员工 → 开发程序员 → 测试员工。
+// 状态机在代码层强制：用户发送需求后先由项目经理判断指派对象，首次指派需用户点「流转」确认；
+// 后续任一员工完成后都交由项目经理重新判断下一角色并自动流转，不再需要角色间审批；
+// 项目经理不输出交接单，只输出「## 指派结论」。
+const ROLE_ORDER = ['pm', 'req', 'doc', 'dev', 'qa']
 const roleById = new Map((rolesConfig.roles || []).map((role) => [role.id, role]))
 const roleList = ROLE_ORDER.map((id) => roleById.get(id)).filter(Boolean)
 // 不归属任何角色的辅助快捷命令（commit / 回复测试等，role 为 aux 的阶段）：
@@ -1570,8 +1572,8 @@ function isAuxQuickCommand(text) {
   if (AUX_QUICK_COMMANDS.has(raw.toLowerCase())) return true
   return /^(git\s+)?commit\b/i.test(raw) || /^提交代码\b/.test(raw)
 }
-// 每个角色在步骤条上的图标复用其首个阶段的图标，避免额外维护一套 SVG
-const ROLE_STAGE_ICON = { req: 'intake', doc: 'baseline', dev: 'implement', qa: 'verify' }
+// 每个角色在步骤条上的图标：项目经理单独一套，其余角色复用其首个阶段的图标
+const ROLE_STAGE_ICON = { pm: 'pm', req: 'intake', doc: 'baseline', dev: 'implement', qa: 'verify' }
 const ROLE_STATUS_LABEL = {
   pending: '未开始',
   working: '进行中',
@@ -1587,6 +1589,7 @@ const PIPELINE_STATUS_LABEL = {
   working: '进行中',
   awaiting_start: '待开始',
   waiting_review: '待审批',
+  awaiting_finish: '待完成',
   blocked: '阻塞',
   done: '已完成',
   failed: '失败',
@@ -1598,23 +1601,29 @@ const FAST_ROLE_STATUS_LABEL = {
   failed: '失败',
 }
 // 本轮开始后到结束或失败停止前，流程控制开关必须锁定
-const PIPELINE_MODE_LOCKED_STATUSES = new Set(['working', 'waiting_review', 'awaiting_start', 'blocked'])
-// 流程模式三选一：审批模式保留逐角色审批，快速模式连续流转，极速模式不经过角色直接与 AI 对话
+const PIPELINE_MODE_LOCKED_STATUSES = new Set([
+  'working',
+  'waiting_review',
+  'awaiting_start',
+  'awaiting_finish',
+  'blocked',
+])
+// 流程模式三选一：审批模式与快速模式都先经过项目经理（首次指派需审批，后续自决），极速模式不经过角色直接与 AI 对话
 const PIPELINE_MODE_OPTIONS = [
   {
     value: 'approval',
     label: '审批模式',
-    description: '四个角色逐角色执行，每个角色完成后需人工审批，通过后自动流转下一角色',
+    description: '先由项目经理指派员工，首次指派需人工审批，后续由项目经理自行决定下一角色并自动流转',
   },
   {
     value: 'fast',
     label: '快速模式',
-    description: '四个角色按顺序连续执行到测试结束，跳过角色间审批，保留工具级审批',
+    description: '先由项目经理指派员工，首次指派需审批，后续由项目经理自行决定下一角色并连续流转，保留工具级审批',
   },
   {
     value: 'turbo',
     label: '极速模式',
-    description: '不经过四个角色，消息直接交给 AI 对话',
+    description: '不经过角色流程，消息直接交给 AI 对话；顶部只记录项目经理状态',
   },
 ]
 // 切换原则：整组模式在本轮运行中锁定，结束后改选只影响下一轮，避免中途切换改变当前轮流程
@@ -1681,7 +1690,7 @@ let pipelineCardHtmlCache = ''
 // 本页启动过的「非角色回合」turnId（commit / 回复测试等辅助指令），turn/completed 时用来排除
 const auxTurnIds = new Set()
 
-// 四个角色的初始状态：都未开始、没有提交记录
+// 五个角色的初始状态：都未开始、没有提交记录
 function freshRoleStates() {
   const roles = {}
   for (const id of ROLE_ORDER) roles[id] = { status: 'pending', runs: [] }
@@ -1826,13 +1835,18 @@ function isFastModePipeline(pipeline) {
 function pipelineRoleDisplayStatus(pipeline, roleId) {
   const status = pipelineRoleStatus(pipeline, roleId)
   if (!isFastModePipeline(pipeline)) return status
+  // 快速模式首次指派仍要用户审批，保留项目经理的待审批状态，避免用户看不到正在等待确认
+  if (roleId === 'pm' && status === 'waiting_review') return status
   return status === 'working' || status === 'failed' ? status : 'pending'
 }
 
 /** 计算角色状态文案；快速模式下非运行中/失败角色返回空串，表示无状态 */
 function pipelineRoleDisplayLabel(pipeline, roleId) {
   const status = pipelineRoleStatus(pipeline, roleId)
-  if (isFastModePipeline(pipeline)) return FAST_ROLE_STATUS_LABEL[status] || ''
+  if (isFastModePipeline(pipeline)) {
+    if (roleId === 'pm' && status === 'waiting_review') return ROLE_STATUS_LABEL.waiting_review
+    return FAST_ROLE_STATUS_LABEL[status] || ''
+  }
   return ROLE_STATUS_LABEL[status] || '未开始'
 }
 
@@ -1841,12 +1855,18 @@ function pipelineThreadBadge(threadId) {
   const pipeline = state.pipelineByThread.get(threadId)
   if (!pipeline || pipeline.cycle <= 0 || pipeline.status === 'idle') return null
   if (pipeline.status === 'done') return { text: '需求已完成', title: `第 ${pipeline.cycle} 轮需求已完成` }
+  // 项目经理已判定可发布，等用户点【完成】关闭卡片：最近记录提前提示待确认完成
+  if (pipeline.status === 'awaiting_finish') {
+    return { text: '待确认完成', title: `第 ${pipeline.cycle} 轮需求待确认完成` }
+  }
   if (pipeline.status === 'terminated') return { text: '需求已终止', title: `第 ${pipeline.cycle} 轮需求已终止` }
   const role = roleById.get(pipeline.currentRole)
   if (!role) return null
   const status = pipelineRoleStatus(pipeline, pipeline.currentRole)
   const label = isFastModePipeline(pipeline)
-    ? FAST_ROLE_STATUS_LABEL[status] || ''
+    ? pipeline.currentRole === 'pm' && status === 'waiting_review'
+      ? ROLE_STATUS_LABEL.waiting_review
+      : FAST_ROLE_STATUS_LABEL[status] || ''
     : ROLE_STATUS_LABEL[status] || PIPELINE_STATUS_LABEL[pipeline.status] || ''
   return {
     text: label ? `${role.short || role.name} · ${label}` : role.short || role.name,
@@ -1891,7 +1911,12 @@ function nextRoleAfter(roleId) {
 function workflowRoleStatesForRender() {
   const pipeline = currentPipeline()
   const states = {}
-  if (pipeline && pipeline.cycle > 0 && pipeline.status !== 'idle') {
+  // 极速模式不建角色轮次（cycle 恒为 0），但顶部仍要展示项目经理状态
+  const hasPipelineState =
+    pipeline &&
+    ((pipeline.cycle > 0 && pipeline.status !== 'idle') ||
+      (pipeline.mode === 'turbo' && pipeline.currentRole === 'pm'))
+  if (hasPipelineState) {
     for (const role of roleList) states[role.id] = pipelineRoleStatus(pipeline, role.id)
     return { states, pipeline }
   }
@@ -1900,8 +1925,15 @@ function workflowRoleStatesForRender() {
   const activeIndex = activeId ? ROLE_ORDER.indexOf(activeId) : -1
   for (const role of roleList) {
     const index = ROLE_ORDER.indexOf(role.id)
+    // 项目经理不在九阶段里，被动识别时始终保持未开始，避免被误标成已通过
     states[role.id] =
-      activeIndex === -1 ? 'pending' : index < activeIndex ? 'approved' : index === activeIndex ? 'working' : 'pending'
+      role.id === 'pm' || activeIndex === -1
+        ? 'pending'
+        : index < activeIndex
+          ? 'approved'
+          : index === activeIndex
+            ? 'working'
+            : 'pending'
   }
   return { states, pipeline }
 }
@@ -1960,7 +1992,7 @@ function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode
   if (kind) lines.push(`本轮需求入口类型：${INTAKE_KIND_LABEL[kind] || kind}`)
   // 快速模式约束放在角色契约块内，既传给模型又不污染对话流中展示给用户的消息
   if (fastMode) {
-    lines.push('【快速模式约束】角色之间不进入手动审批，按需求整理员工 → 文档对接员工 → 开发程序员 → 测试员工连续执行；命令执行、文件写入、权限申请等工具级审批仍按原规则执行。')
+    lines.push('【快速模式约束】用户发送需求后先由项目经理指派员工，首次指派由用户审批确认；后续任一员工完成后由项目经理自行决定下一角色并自动流转，不再进入手动审批；命令执行、文件写入、权限申请等工具级审批仍按原规则执行。')
     lines.push('快速模式本轮交付物仅包含代码改动与 CHANGE_LOG/{project}/{需求目录}/todo-tree.md，需求文档、开发文档等过程文档不作为本轮交付物。')
     if (roleId === 'qa') {
       lines.push('写入 todo-tree.md 前先读取已有文件；文件已存在时必须保留仍有效的条目并原地更新，禁止整文件覆盖。')
@@ -1971,7 +2003,7 @@ function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode
   lines.push('你是本会话的项目负责人（调度员），本轮不亲自完成工作，只做三件事：')
   lines.push('1. 调用派生 subagent 的工具（spawn_agent / spawnAgent），把上面的【子 agent 角色契约】和本轮【任务】一起作为它的 prompt 交给它；')
   lines.push('2. 调用 wait 等它完成；')
-  lines.push('3. 把子 agent 的最终回复全文原样作为你的最终回复输出（不要改写、不要省略，尤其保留末尾的「## 交接单」段落）。')
+  lines.push('3. 把子 agent 的最终回复全文原样作为你的最终回复输出（不要改写、不要省略，尤其保留末尾的「## 指派结论」或「## 交接单」段落）。')
   lines.push('输出完立即结束本回合：不要自己动手完成任务，不要再派生其它角色的子 agent，不要自行进入下一角色。')
   lines.push(ROLE_CONTRACT_END)
   return `${lines.join('\n')}\n\n${visibleText}`.trimEnd() + '\n'
@@ -2046,13 +2078,136 @@ function parseHandoff(agentText) {
   }
 }
 
+// ---------- 项目经理指派结论解析 ----------
+// 角色显示名之外的常见叫法（用户口述 / 模型写法不完全一致时兜底），匹配时取最长命中，避免「产品经理」误命中项目经理
+const ROLE_ALIASES = {
+  pm: ['项目经理'],
+  req: ['产品经理', '需求整理员工', '需求整理'],
+  doc: ['文档对接助理', '文档对接员工', '文档对接员', '文档对接'],
+  dev: ['程序员', '开发程序员', '开发'],
+  qa: ['测试工程师', '测试员工', '测试人员', '测试'],
+}
+
+/**
+ * 把指派文案（角色名称 / 简称 / id / 别名）反查成角色 id。
+ *
+ * @param {string} text 指派目标文案，如「产品经理」「文档对接员」
+ * @returns {string|null} 命中的角色 id，匹配不到返回 null（不猜测）
+ */
+function resolveRoleIdFromText(text) {
+  const value = String(text || '').toLowerCase()
+  if (!value) return null
+  // 在所有角色的候选叫法里取最长命中，保证「产品经理」不会被「经理」类短词抢走
+  let best = null
+  let bestLength = 0
+  for (const role of roleList) {
+    const candidates = [role.id, role.name, role.short, ...(ROLE_ALIASES[role.id] || [])]
+    for (const candidate of candidates) {
+      const word = String(candidate || '').toLowerCase()
+      if (!word || !value.includes(word)) continue
+      if (word.length > bestLength) {
+        best = role.id
+        bestLength = word.length
+      }
+    }
+  }
+  return best
+}
+
+/**
+ * 解析项目经理回复末尾的「## 指派结论」。
+ * 只认「指派给：xxx」这种明确字段；解析失败返回 targetRoleId=null，调用方不得自行猜测目标。
+ *
+ * @param {string} agentText 项目经理回合的回复全文
+ * @returns {{found: boolean, raw: string, targetRoleId: string|null, targetText: string, reason: string}}
+ */
+function parseAssignment(agentText) {
+  const empty = { found: false, completed: false, raw: '', targetRoleId: null, targetText: '', reason: '' }
+  const raw = String(agentText || '')
+  if (!raw) return empty
+  // 先找「指派给：xxx」行，允许 markdown 列表 / 加粗等常见写法
+  const targetMatch = /^\s*[-*]?\s*(?:\*\*)?(?:指派给|指派角色|目标角色)(?:\*\*)?[：:]\s*(.+)$/m.exec(raw)
+  if (!targetMatch) {
+    // 没有指派目标时，识别「本轮需求已完成」的结束结论，避免把正常收尾误当成解析失败
+    const completedMatch = /^\s*[-*]?\s*(?:\*\*)?(?:结论|状态)(?:\*\*)?[：:]\s*(.+)$/m.exec(raw)
+    const completed = Boolean(
+      (completedMatch && /已完成|全部完成|结束|可发布|可以发布/.test(completedMatch[1])) ||
+        /本轮需求已完成|本轮已完成|任务已全部完成|可以发布|可发布/.test(raw),
+    )
+    return completed ? { ...empty, completed: true, raw: completedMatch?.[0] || '' } : empty
+  }
+  const targetText = targetMatch[1].replace(/[`*]/g, '').trim()
+  const targetRoleId = resolveRoleIdFromText(targetText)
+  // 理由字段可缺省，有则一并带给下一角色开场指令
+  const reasonMatch = /^\s*[-*]?\s*(?:\*\*)?(?:指派理由|理由|原因)(?:\*\*)?[：:]\s*(.+)$/m.exec(raw)
+  const reason = reasonMatch ? reasonMatch[1].replace(/[`*]/g, '').trim() : ''
+  return {
+    found: Boolean(targetRoleId),
+    completed: false,
+    raw: [targetMatch[0], reasonMatch?.[0]].filter(Boolean).join('\n').trim(),
+    targetRoleId,
+    targetText,
+    reason,
+  }
+}
+
+/**
+ * 取本轮回复的候选文本：优先父线程最后一条回复，父线程只做调度时再用 wait 结果里的子 agent 回复兜底。
+ *
+ * @param {Array<object>} items turn/completed 里的条目列表
+ * @returns {string[]} 按优先级排列的候选回复文本
+ */
+function collectPipelineReplyTexts(items) {
+  const list = Array.isArray(items) ? items : []
+  const texts = []
+  const lastAgent = [...list].reverse().find((item) => item?.type === 'agentMessage')
+  if (lastAgent?.text) texts.push(lastAgent.text)
+  // 子 agent 的最终回复在 collabAgentToolCall（wait 完成）的 agentsStates[threadId].message 里
+  const waitMessages = []
+  for (const item of list) {
+    if (item?.type !== 'collabAgentToolCall' || item.status !== 'completed') continue
+    for (const agentState of Object.values(item.agentsStates || {})) {
+      if (typeof agentState?.message === 'string' && agentState.message) waitMessages.push(agentState.message)
+    }
+  }
+  texts.push(...waitMessages.reverse())
+  return texts
+}
+
+/** 从候选回复里解析交接单：优先父线程回复，找不到再用子 agent 回复兜底 */
+function parseHandoffFromReplies(replyTexts) {
+  for (const text of replyTexts || []) {
+    const parsed = parseHandoff(text)
+    if (parsed.found) return parsed
+  }
+  return parseHandoff('')
+}
+
+/**
+ * 从候选回复里解析项目经理指派结论：优先取带目标角色的指派，其次取「已完成 / 可发布」的完成结论。
+ * 完成结论的 found 为 false，必须单独兜底保留，否则会被后面的空结果覆盖成解析失败。
+ *
+ * @param {string[]} replyTexts 候选回复文本，按优先级排列
+ * @returns {object} parseAssignment 的解析结果
+ */
+function parseAssignmentFromReplies(replyTexts) {
+  let completedResult = null
+  for (const text of replyTexts || []) {
+    const parsed = parseAssignment(text)
+    if (parsed.found) return parsed
+    // 完成结论没有目标角色（found=false），先记下来，继续往后找是否还有更明确的指派
+    if (parsed.completed && !completedResult) completedResult = parsed
+  }
+  return completedResult || parseAssignment('')
+}
+
 // ---------- 发送前决定角色 & 发送后落状态 ----------
 // 发送前只做“读”判定：属于开启新一轮需求，还是接在当前角色后面继续干
 function buildPipelineSendContext(text) {
   // commit / 回复测试 这类辅助快捷命令不归任何角色：不包角色契约，也不改流水线状态
   if (isAuxQuickCommand(text)) return null
   const pipeline = currentPipeline()
-  // 极速模式：不经过四个角色，消息直接交给 AI 对话（不注入角色契约、不建流水线状态）
+  // 极速模式：不经过角色流程，消息直接交给 AI 对话（不注入角色契约，仅同步项目经理顶部状态）
   const selectedMode = pipeline ? pipeline.mode : state.pipelineModeDraft
   if (selectedMode === 'turbo') return null
   if (
@@ -2063,7 +2218,7 @@ function buildPipelineSendContext(text) {
     pipeline.status === 'terminated' ||
     pipeline.cycle === 0
   ) {
-    return { mode: 'new-cycle', roleId: 'req', round: 1, intake: classifyIntake(text) }
+    return { mode: 'new-cycle', roleId: 'pm', round: 1, intake: classifyIntake(text) }
   }
   const roleId = pipeline.currentRole || ROLE_ORDER[0]
   const round = (pipeline.roles[roleId]?.runs?.length || 0) + 1
@@ -2089,14 +2244,14 @@ function isPipelineCtxFastMode(ctx) {
   return isFastModePipeline(pipeline)
 }
 
-// threadId 确定后真正落状态：新需求重置四角色并开始需求整理；待审批时插话则回到进行中
+// threadId 确定后真正落状态：新需求重置五角色并先进入项目经理；待审批时插话则回到进行中
 function commitPipelineSendStart(ctx) {
   const threadId = state.threadId
   if (!threadId || !ctx) return null
   const pipeline = ensurePipeline(threadId)
   if (ctx.mode === 'new-cycle') {
     const hadCycle = pipeline.cycle > 0
-    // 上一轮需求完成时已在最后一个角色审批通过时归档进 cycles，这里只递增轮次并重置四角色
+    // 上一轮需求完成时已归档进 cycles，这里只递增轮次并重置五角色
     pipeline.cycle = hadCycle ? pipeline.cycle + 1 : 1
     // 只有全新会话才取顶部流程模式草稿值；同一会话后续轮次沿用用户在本轮结束后的选择
     if (!hadCycle) {
@@ -2104,9 +2259,10 @@ function commitPipelineSendStart(ctx) {
     }
     pipeline.intake = ctx.intake
     pipeline.roles = freshRoleStates()
-    pipeline.currentRole = 'req'
+    // 新轮次先进入项目经理，由项目经理判断本次任务指派给谁
+    pipeline.currentRole = 'pm'
     pipeline.status = 'working'
-    pipeline.roles.req.status = 'working'
+    pipeline.roles.pm.status = 'working'
   } else {
     pipeline.currentRole = ctx.roleId
     pipeline.status = 'working'
@@ -2116,6 +2272,37 @@ function commitPipelineSendStart(ctx) {
   persistPipeline(threadId)
   refreshPipelineUi()
   return pipeline
+}
+
+/**
+ * 极速模式发送时同步顶部项目经理状态为进行中。
+ * 极速模式不建角色轮次、不注入契约，仅更新项目经理状态供步骤条展示。
+ *
+ * @param {string} text 用户发送的原始文本（辅助快捷命令不改项目经理状态）
+ * @returns {boolean} true 表示已按极速模式落状态
+ */
+function markTurboPipelineWorking(text) {
+  if (isAuxQuickCommand(text)) return false
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.mode !== 'turbo') return false
+  const pmState = pipeline.roles.pm || (pipeline.roles.pm = { status: 'pending', runs: [] })
+  pipeline.currentRole = 'pm'
+  pipeline.status = 'working'
+  pmState.status = 'working'
+  persistPipeline()
+  refreshPipelineUi()
+  return true
+}
+
+/** 极速模式请求失败时同步顶部项目经理状态为失败，避免步骤条一直停在「运行中」 */
+function markTurboPipelineFailed() {
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.mode !== 'turbo' || pipeline.status !== 'working') return
+  const pmState = pipeline.roles.pm || (pipeline.roles.pm = { status: 'pending', runs: [] })
+  pmState.status = 'failed'
+  pipeline.status = 'failed'
+  persistPipeline()
+  refreshPipelineUi()
 }
 
 /**
@@ -2140,7 +2327,9 @@ function markFastPipelineFailed(threadId) {
 
 /**
  * 一轮角色回合结束后推进流水线。
- * 普通模式进入待审批；快速模式记录交接单后直接启动下一角色，失败则停止本轮并标记「失败」。
+ * 项目经理回合：解析「## 指派结论」，首次指派进入待审批（展示员工 radio-group），
+ * 后续指派直接启动目标角色；其它角色回合：记录交接单后交给项目经理决定下一角色。
+ * 极速模式只同步顶部项目经理状态，不创建角色流转。
  *
  * @param {string} threadId 回合所属会话
  * @param {object} turn turn/completed 事件里的 turn 对象
@@ -2148,6 +2337,18 @@ function markFastPipelineFailed(threadId) {
 function handlePipelineTurnCompleted(threadId, turn) {
   if (!threadId || !turn) return
   const pipeline = state.pipelineByThread.get(threadId)
+  // 极速模式：不经过角色流程，只在回合结束 / 失败时同步顶部项目经理状态
+  if (pipeline && pipeline.mode === 'turbo') {
+    if (pipeline.currentRole !== 'pm' || pipeline.status !== 'working') return
+    const pmState = pipeline.roles.pm || (pipeline.roles.pm = { status: 'pending', runs: [] })
+    const failed = Boolean(turn.status && turn.status !== 'completed')
+    pmState.status = failed ? 'failed' : 'approved'
+    pipeline.status = failed ? 'failed' : 'done'
+    persistPipeline(threadId)
+    if (threadId === state.threadId) refreshPipelineUi()
+    else renderRecentList()
+    return
+  }
   if (!pipeline || pipeline.status !== 'working' || pipeline.cycle === 0) return
   // 上下文超限自动压缩产生的轮次不算角色交付，真正重试的那一轮才会带入用户消息
   if (contextRecovery.compactTurnId && turn.id === contextRecovery.compactTurnId) return
@@ -2190,26 +2391,57 @@ function handlePipelineTurnCompleted(threadId, turn) {
     }
     return
   }
-  // 交接单优先从父线程本轮的最后一条回复里解析；父线程只做调度时，子 agent 的最终回复在
-  // collabAgentToolCall（wait 完成）的 agentsStates[threadId].message 里，做一次兜底
-  const lastAgent = [...items].reverse().find((item) => item?.type === 'agentMessage')
-  let handoff = parseHandoff(lastAgent?.text || '')
-  if (!handoff.found) {
-    const waitMessages = []
-    for (const item of items) {
-      if (item?.type !== 'collabAgentToolCall' || item.status !== 'completed') continue
-      for (const agentState of Object.values(item.agentsStates || {})) {
-        if (typeof agentState?.message === 'string' && agentState.message) waitMessages.push(agentState.message)
-      }
+  // 取本轮候选回复：父线程最后一条回复优先，子 agent 的 wait 结果兜底
+  const replyTexts = collectPipelineReplyTexts(items)
+
+  // 项目经理回合：不解析交接单，只解析指派结论
+  if (roleId === 'pm') {
+    const assignment = parseAssignmentFromReplies(replyTexts)
+    // 本轮还没有任何被用户确认过的指派 → 这次仍属于首次指派，必须用户审批
+    // （等待审批时用户补充指令让项目经理重答，也不能绕过首次审批）
+    const isFirstAssignment = !(roleState.runs || []).some((run) => run.assignment?.confirmedAt)
+    const assignmentRecord = {
+      recommendedRoleId: assignment.targetRoleId || null,
+      finalRoleId: null,
+      reason: assignment.reason || '',
+      raw: assignment.raw || '',
+      completed: Boolean(assignment.completed),
+      // 完成结论直接走完成卡片，不需要审批；其余按是否首次指派 / 是否有目标角色判断
+      needsApproval: !assignment.completed && (isFirstAssignment || !assignment.targetRoleId),
+      confirmedAt: null,
     }
-    for (const message of waitMessages.reverse()) {
-      const parsed = parseHandoff(message)
-      if (parsed.found) {
-        handoff = parsed
-        break
-      }
+    roleState.runs = [
+      ...(roleState.runs || []),
+      { turnId: turn.id || '', at: Date.now(), assignment: assignmentRecord, decision: null, comment: '' },
+    ].slice(-50)
+    // 这一轮已结算：清掉在途 turnId，后续 commit 等辅助回合不会命中
+    pipeline.activeTurnId = null
+    // 项目经理判定本轮需求已完成、可以发布（包括首次项目经理回合）：
+    // 不弹审批卡片（首次指派审批也不弹），进入待完成态并展示完成提示卡片，用户点【完成】后才关闭卡片并归档结束任务
+    if (assignment.completed) {
+      roleState.status = 'approved'
+      pipeline.status = 'awaiting_finish'
+      persistPipeline(threadId)
+      if (threadId === state.threadId) refreshPipelineUi()
+      else renderRecentList()
+      return
     }
+    // 首次指派必须经过用户审批；后续指派解析失败时同样不猜测目标，退回审批卡片让用户手动选择
+    if (isFirstAssignment || !assignment.targetRoleId) {
+      roleState.status = 'waiting_review'
+      pipeline.status = 'waiting_review'
+      persistPipeline(threadId)
+      if (threadId === state.threadId) refreshPipelineUi()
+      else renderRecentList()
+      return
+    }
+    // 后续指派：项目经理自行决定下一角色，直接启动目标角色，不再需要用户审批
+    activateRoleAfterPmAssignment(threadId, assignment.targetRoleId, assignment.reason, { viaApproval: false })
+    return
   }
+
+  // 其它员工：解析交接单并记录本轮提交
+  const handoff = parseHandoffFromReplies(replyTexts)
   roleState.runs = [
     ...(roleState.runs || []),
     { turnId: turn.id || '', at: Date.now(), handoff, decision: null, comment: '' },
@@ -2217,88 +2449,132 @@ function handlePipelineTurnCompleted(threadId, turn) {
   // 这一轮已结算：清掉在途 turnId，后续 commit 等辅助回合不会命中
   pipeline.activeTurnId = null
 
-  // 快速模式：不进入待审批，直接启动下一角色；测试员工完成后归档结束
-  if (isFastModePipeline(pipeline)) {
-    roleState.status = 'pending'
-    const nextRoleId = nextRoleAfter(roleId)
-    if (!nextRoleId) {
-      archiveAndFinishPipeline('快速模式已完成全部角色，本轮需求结束。发送新需求可开始下一轮。', threadId)
-      return
-    }
-    pipeline.currentRole = nextRoleId
-    pipeline.status = 'working'
-    const nextRoleState =
-      pipeline.roles[nextRoleId] || (pipeline.roles[nextRoleId] = { status: 'pending', runs: [] })
-    // 后台会话先保留待启动状态，切回该会话后再继续发送，避免误把下一角色发到当前会话
-    nextRoleState.status = threadId === state.threadId ? 'working' : 'pending'
-    persistPipeline(threadId)
-    if (threadId === state.threadId) {
-      refreshPipelineUi()
-      appendSystem(`快速模式：自动开始「${roleById.get(nextRoleId)?.name || nextRoleId}」`)
-      send(buildNextRolePrompt(nextRoleId), { pipeline: true })
-    } else {
-      renderRecentList()
-    }
-    return
-  }
-
-  // 普通模式继续进入待审批，由用户通过或打回
-  roleState.status = 'waiting_review'
-  pipeline.status = 'waiting_review'
+  // 员工完成后不再弹出角色间审批卡片：直接交由项目经理检查并决定下一角色
+  roleState.status = 'approved'
+  pipeline.currentRole = 'pm'
+  pipeline.status = 'working'
+  const pmState = pipeline.roles.pm || (pipeline.roles.pm = { status: 'pending', runs: [] })
+  // 后台会话先保留待启动状态，切回该会话后再继续发送，避免误把下一角色发到当前会话
+  pmState.status = threadId === state.threadId ? 'working' : 'pending'
   persistPipeline(threadId)
-  if (threadId === state.threadId) refreshPipelineUi()
-  else renderRecentList()
+  if (threadId === state.threadId) {
+    refreshPipelineUi()
+    appendSystem(`「${roleById.get(roleId)?.name || roleId}」已完成，交由项目经理决定下一角色`)
+    send(buildNextRolePrompt('pm'), { pipeline: true })
+  } else {
+    renderRecentList()
+  }
 }
 
-// 组装下一角色的开场指令：角色契约之外，把上游角色的产物路径与交接提示都带上
+/**
+ * 项目经理指派确定后启动目标角色：记录最终指派结果并发送下一角色开场指令。
+ * 目标角色可以是任意角色（包括项目经理本人），不依赖固定角色顺序。
+ *
+ * @param {string} threadId 会话 id
+ * @param {string} targetRoleId 最终指派的角色 id
+ * @param {string} reason 项目经理给出的指派理由
+ * @param {{viaApproval?: boolean}} options viaApproval=true 表示经过首次指派审批
+ */
+function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { viaApproval = false } = {}) {
+  const pipeline = state.pipelineByThread.get(threadId)
+  if (!pipeline || !roleById.has(targetRoleId)) return
+  // 回写最终指派结果：推荐角色保持不动，补上最终角色、是否审批与确认时间
+  const pmState = pipeline.roles.pm || (pipeline.roles.pm = { status: 'pending', runs: [] })
+  const lastRun = pmState.runs?.[pmState.runs.length - 1]
+  if (lastRun?.assignment) {
+    lastRun.assignment.finalRoleId = targetRoleId
+    lastRun.assignment.needsApproval = viaApproval
+    lastRun.assignment.confirmedAt = Date.now()
+    lastRun.decision = viaApproval ? 'approved' : 'auto'
+  }
+  pmState.status = 'approved'
+  // 目标角色开始执行；若目标就是项目经理本人，则重新回到 working，后续回合按「后续指派」处理
+  const targetState = pipeline.roles[targetRoleId] || (pipeline.roles[targetRoleId] = { status: 'pending', runs: [] })
+  targetState.status = threadId === state.threadId ? 'working' : 'pending'
+  pipeline.currentRole = targetRoleId
+  pipeline.status = 'working'
+  pipeline.activeTurnId = null
+  persistPipeline(threadId)
+  if (threadId === state.threadId) {
+    refreshPipelineUi()
+    appendSystem(`项目经理指派「${roleById.get(targetRoleId)?.name || targetRoleId}」${reason ? `：${reason}` : ''}`)
+    send(buildNextRolePrompt(targetRoleId), { pipeline: true })
+  } else {
+    renderRecentList()
+  }
+}
+
+/**
+ * 首次指派审批卡片上点击【流转】：把用户最终选择的员工落盘并启动该角色。
+ * 用户可以在项目经理推荐之外改选任意员工（含项目经理本人）。
+ *
+ * @param {string} selectedRoleId 用户最终选中的员工角色 id
+ */
+function confirmPmAssignment(selectedRoleId) {
+  const pipeline = currentPipeline()
+  if (!pipeline || !isPmAssignmentWaiting(pipeline)) return
+  if (!roleById.has(selectedRoleId)) return
+  const pmState = pipeline.roles.pm
+  const lastRun = pmState?.runs?.[pmState.runs.length - 1]
+  if (!lastRun?.assignment) return
+  lastRun.decision = 'approved'
+  lastRun.decidedAt = Date.now()
+  activateRoleAfterPmAssignment(state.threadId, selectedRoleId, lastRun.assignment.reason || '', { viaApproval: true })
+}
+
+// 组装下一角色的开场指令：不依赖固定角色顺序，汇总各角色最新产物、交接提示与项目经理指派理由
 function buildNextRolePrompt(roleId) {
   const pipeline = currentPipeline()
   if (!pipeline) return ''
   const role = roleById.get(roleId)
-  const lines = [`请开始「${role?.name || roleId}」的工作。`]
+  const isPm = roleId === 'pm'
+  const lines = [
+    isPm
+      ? '请以「项目经理」身份检查上一名员工的产物，并判断本次任务下一步指派给哪一名员工。'
+      : `请开始「${role?.name || roleId}」的工作。`,
+  ]
   if (pipeline.intake) {
     const intakeLabel = INTAKE_KIND_LABEL[pipeline.intake.kind] || pipeline.intake.kind || '手动文本'
     const source = pipeline.intake.resolvedPath || pipeline.intake.source || ''
     lines.push(`需求来源：${intakeLabel}${source ? `（${source}）` : ''}`)
   }
-  const fastMode = isFastModePipeline(pipeline)
-  const index = ROLE_ORDER.indexOf(roleId)
-  for (const upstreamId of ROLE_ORDER.slice(0, Math.max(0, index))) {
-    const upstreamState = pipeline.roles[upstreamId]
-    const upstreamRole = roleById.get(upstreamId)
-    if (!upstreamState) continue
-    if (!fastMode && upstreamState.status !== 'approved') continue
-    // 快速模式不写审批结论，直接取最近一次交接单；普通模式仍只汇总已通过角色的记录
-    const upstreamRun = [...(upstreamState.runs || [])]
-      .reverse()
-      .find((run) =>
-        fastMode
-          ? Boolean(run.handoff)
-          : run.decision === 'approved' || run.decision === 'force_approved',
-      )
-    if (!upstreamRun?.handoff) continue
-    const handoff = upstreamRun.handoff
-    if (handoff.artifacts?.length) {
-      lines.push(`「${upstreamRole?.name || upstreamId}」产物：${handoff.artifacts.join('、')}`)
+  // 遍历所有角色（跳过目标角色自身），各取最近一次有效记录：其它角色取交接单，项目经理取指派理由
+  for (const otherId of ROLE_ORDER) {
+    if (otherId === roleId) continue
+    const otherRole = roleById.get(otherId)
+    const runs = [...(pipeline.roles[otherId]?.runs || [])].reverse()
+    if (otherId === 'pm') {
+      const pmRun = runs.find((run) => run.assignment?.reason)
+      if (pmRun?.assignment?.reason) lines.push(`项目经理指派理由：${pmRun.assignment.reason}`)
+      continue
     }
-    if (handoff.hints) lines.push(`「${upstreamRole?.name || upstreamId}」交接提示：${handoff.hints}`)
+    const handoffRun = runs.find((run) => run.handoff?.found)
+    if (!handoffRun) continue
+    const handoff = handoffRun.handoff
+    if (handoff.artifacts?.length) {
+      lines.push(`「${otherRole?.name || otherId}」产物：${handoff.artifacts.join('、')}`)
+    }
+    if (handoff.hints) lines.push(`「${otherRole?.name || otherId}」交接提示：${handoff.hints}`)
     if (handoff.unresolved && handoff.unresolved !== '无') {
-      lines.push(`「${upstreamRole?.name || upstreamId}」待确认：${handoff.unresolved}`)
+      lines.push(`「${otherRole?.name || otherId}」待确认：${handoff.unresolved}`)
     }
   }
-  lines.push('请按你的角色契约完成本轮工作，结束时在最后一条回复末尾输出交接单。')
+  lines.push(
+    isPm
+      ? '请按你的角色契约完成指派判断，在最后一条回复末尾输出「## 指派结论」（包含「指派给」目标员工与理由）；如果判断本轮需求已完成、可以发布，输出「- 结论：本轮需求已完成（可以发布）」，不要输出「## 交接单」。'
+      : '请按你的角色契约完成本轮工作，结束时在最后一条回复末尾输出交接单。',
+  )
   return lines.join('\n')
 }
 
 /**
- * 恢复后台快速模式的下一角色。
+ * 恢复后台会话停在「待启动」的下一角色。
  * 角色回合在非当前会话结束时只推进状态机，不跨会话调用 send；切回后在这里补发。
  */
 function resumeFastPipelineIfNeeded() {
   const pipeline = currentPipeline()
   if (
     !pipeline ||
-    !isFastModePipeline(pipeline) ||
     pipeline.status !== 'working' ||
     !pipeline.currentRole ||
     state.turnActive
@@ -2327,7 +2603,7 @@ function buildRejectPrompt(roleId, comment) {
   return lines.join('\n')
 }
 
-// 归档本轮四角色记录并结束本轮需求（普通模式全通过 / 快速模式测试结束 / 纯提问答疑 / 用户终止共用）
+// 归档本轮角色记录并结束本轮需求（旧数据审批通过 / 纯提问答疑 / 用户终止共用）
 function archiveAndFinishPipeline(systemNote, threadId = state.threadId, finalStatus = 'done') {
   const pipeline = threadId ? state.pipelineByThread.get(threadId) : currentPipeline()
   if (!pipeline) return
@@ -2352,6 +2628,24 @@ function archiveAndFinishPipeline(systemNote, threadId = state.threadId, finalSt
   }
 }
 
+/**
+ * 完成卡片上点击【完成】：关闭完成卡片并结束本轮任务。
+ * 项目经理判定可发布时只进入 awaiting_finish 待完成态，用户确认后才归档进 cycles、流水线置为 done，
+ * 卡片随状态刷新隐藏，顶部步骤条显示「本轮需求已完成」。
+ */
+function finishCompletedCycle() {
+  const pipeline = currentPipeline()
+  if (!pipeline || !isPmFinishWaiting(pipeline)) return
+  const pmState = pipeline.roles.pm
+  const lastRun = pmState?.runs?.[pmState.runs.length - 1]
+  if (lastRun) {
+    lastRun.decision = 'approved'
+    lastRun.decidedAt = Date.now()
+  }
+  if (pmState) pmState.status = 'approved'
+  archiveAndFinishPipeline('本轮需求已完成。发送新需求可开始下一轮。')
+}
+
 // 纯提问：需求整理员工答疑完，用户点「结束本轮（仅答疑）」直接结束，不必为了走流程硬开文档对接
 function finishQuestionCycle() {
   const pipeline = currentPipeline()
@@ -2369,7 +2663,8 @@ function finishQuestionCycle() {
 // 终止本轮需求：在审批卡片上点「终止」时放弃当前角色与后续流转，归档本轮记录并回到可开始新一轮的状态
 function terminateCurrentCycle() {
   const pipeline = currentPipeline()
-  if (!pipeline || isFastModePipeline(pipeline)) return
+  // 快速模式没有审批卡片，只有首次项目经理指派卡片允许终止
+  if (!pipeline || (isFastModePipeline(pipeline) && !isPmAssignmentWaiting(pipeline))) return
   if (pipeline.status !== 'waiting_review' && pipeline.status !== 'awaiting_start') return
   const roleState = pipeline.roles[pipeline.currentRole]
   if (roleState) roleState.status = 'terminated'
@@ -2388,6 +2683,8 @@ function approveCurrentRole() {
   const pipeline = currentPipeline()
   if (!pipeline || isFastModePipeline(pipeline) || pipeline.status !== 'waiting_review') return
   const roleId = pipeline.currentRole
+  // 项目经理待审批走指派卡片（员工 radio-group + 【流转】），不走旧的交接单通过逻辑
+  if (roleId === 'pm') return
   const roleState = pipeline.roles[roleId]
   if (!roleState) return
   const lastRun = roleState.runs?.[roleState.runs.length - 1]
@@ -2398,8 +2695,8 @@ function approveCurrentRole() {
   roleState.status = 'approved'
   const nextRoleId = nextRoleAfter(roleId)
   if (!nextRoleId) {
-    // 四个角色全部通过：归档本轮四角色记录，会话回到已完成
-    archiveAndFinishPipeline('四个角色全部审批通过，本轮需求已完成。发送新需求可开始下一轮。')
+    // 旧数据全部角色通过：归档本轮记录，会话回到已完成
+    archiveAndFinishPipeline('全部角色审批通过，本轮需求已完成。发送新需求可开始下一轮。')
     return
   }
   pipeline.currentRole = nextRoleId
@@ -2602,6 +2899,9 @@ function renderWorkflowStepper() {
         } else if (status === 'failed') {
           badgeLabel = '失败'
           badgeClass = ' failed'
+        } else if (role.id === 'pm' && status === 'waiting_review') {
+          // 快速模式首次指派仍需用户审批，项目经理段保留待审批徽标
+          badgeLabel = '待审批'
         }
       } else if (status === 'waiting_review') {
         badgeLabel = '待审批'
@@ -2627,15 +2927,104 @@ function renderWorkflowStepper() {
   renderWorkflowMeta(pipeline)
 }
 
-// 审批卡片：待审批时展示交接单与「通过 / 打回（意见必填）/ 终止」；待开始时展示「开始 / 终止」按钮
+/** 当前流水线是否停在项目经理「首次指派待审批」状态 */
+function isPmAssignmentWaiting(pipeline) {
+  return Boolean(
+    pipeline &&
+      pipeline.status === 'waiting_review' &&
+      pipeline.currentRole === 'pm' &&
+      pipeline.roles?.pm?.runs?.length,
+  )
+}
+
+/** 当前流水线是否停在项目经理「已判定可发布、待用户点【完成】」状态 */
+function isPmFinishWaiting(pipeline) {
+  return Boolean(pipeline && pipeline.status === 'awaiting_finish' && pipeline.currentRole === 'pm')
+}
+
+/**
+ * 渲染项目经理判定可发布后的完成提示卡片：只提示完成并给出【完成】按钮。
+ * 与审批卡片区分：不出现员工 radio-group、交接单、打回或终止控件；点击【完成】关闭卡片并结束任务。
+ *
+ * @param {object} pipeline 当前会话流水线
+ * @returns {string} 卡片 HTML
+ */
+function buildPmFinishCardHtml(pipeline) {
+  const runs = pipeline.roles.pm?.runs || []
+  const lastRun = runs[runs.length - 1]
+  // 结论文案优先取项目经理本次「结论：…」原文（去掉列表符与「结论：」前缀），缺失时回落到固定提示
+  const conclusion = lastRun?.assignment?.raw
+    ? escapeHtml(
+        lastRun.assignment.raw
+          .replace(/^[-*\s]+/, '')
+          .replace(/^(?:\*\*)?(?:结论|状态)(?:\*\*)?[：:]\s*/, ''),
+      )
+    : ''
+  return `
+    <div class="pipeline-card-head">
+      <span class="pipeline-card-role">项目经理</span>
+      <span class="pipeline-card-badge done">已完成 · 可发布</span>
+    </div>
+    <div class="pipeline-card-body">
+      <p class="pm-finish-note">${conclusion ? `项目经理判定：${conclusion}。` : '项目经理已判定本轮需求已完成、可以发布。'}点击【完成】关闭卡片并结束本轮任务。</p>
+    </div>
+    <div class="pipeline-card-actions">
+      <button class="pipeline-btn primary" type="button" data-pipeline-finish>完成</button>
+    </div>`
+}
+
+/**
+ * 渲染项目经理首次指派审批卡片：指派结论 + 五名员工 radio-group + 【流转】/【终止】。
+ * 卡片不展示「交接单」区块；项目经理没给出可解析结论时不预选，必须由用户手动选择。
+ *
+ * @param {object} pipeline 当前会话流水线
+ * @returns {string} 卡片 HTML
+ */
+function buildPmAssignmentCardHtml(pipeline) {
+  const runs = pipeline.roles.pm?.runs || []
+  const assignment = runs[runs.length - 1]?.assignment || {}
+  const recommendedId = roleById.has(assignment.recommendedRoleId) ? assignment.recommendedRoleId : ''
+  const recommendedRole = recommendedId ? roleById.get(recommendedId) : null
+  // 指派结论：推荐角色 + 理由；解析失败时提示用户手动选择，不自行猜测
+  const conclusion = recommendedRole
+    ? `项目经理建议指派给「${escapeHtml(recommendedRole.name)}」${assignment.reason ? `：${escapeHtml(assignment.reason)}` : ''}`
+    : '项目经理未给出可解析的指派结论，请手动选择要流转的员工。'
+  // 五名员工 radio-group：默认选中项目经理的推荐目标，用户可改选任意员工（含项目经理本人）
+  const radioOptions = roleList
+    .map(
+      (role) => `<label class="pm-assign-option">
+        <input type="radio" name="pm-assign-role" value="${escapeHtml(role.id)}" data-pm-assign-role${role.id === recommendedId ? ' checked' : ''}>
+        <span>${escapeHtml(role.name)}</span>
+      </label>`,
+    )
+    .join('')
+  return `
+    <div class="pipeline-card-head">
+      <span class="pipeline-card-role">项目经理</span>
+      <span class="pipeline-card-badge waiting">首次指派 · 待审批</span>
+    </div>
+    <div class="pipeline-card-body">
+      <p class="pm-assign-conclusion">${conclusion}</p>
+      <div class="pm-assign-group" role="radiogroup" aria-label="选择本次任务指派给谁">${radioOptions}</div>
+    </div>
+    <div class="pipeline-card-actions">
+      <button class="pipeline-btn primary" type="button" data-pipeline-assign-confirm${recommendedId ? '' : ' disabled'}>流转</button>
+      <button class="pipeline-btn danger" type="button" data-pipeline-terminate title="终止本轮需求，不再继续后续角色">终止</button>
+    </div>`
+}
+
+// 审批卡片：项目经理首次指派展示「指派结论 + 员工 radio-group + 流转 / 终止」；
+// 旧数据角色待审批仍展示交接单与「通过 / 打回（意见必填）/ 终止」；待开始时展示「开始 / 终止」按钮
 function renderPipelineCard() {
   if (!pipelineCardEl) return
   const pipeline = currentPipeline()
+  const pmAssignment = isPmAssignmentWaiting(pipeline)
+  const pmFinish = isPmFinishWaiting(pipeline)
   if (
     !pipeline ||
     pipeline.cycle <= 0 ||
-    isFastModePipeline(pipeline) ||
-    (pipeline.status !== 'waiting_review' && pipeline.status !== 'awaiting_start')
+    (isFastModePipeline(pipeline) && !pmAssignment && !pmFinish) ||
+    (pipeline.status !== 'waiting_review' && pipeline.status !== 'awaiting_start' && !pmFinish)
   ) {
     if (pipelineCardHtmlCache !== '') {
       pipelineCardHtmlCache = ''
@@ -2653,7 +3042,11 @@ function renderPipelineCard() {
   const nextName = nextRoleId ? roleById.get(nextRoleId)?.name : ''
 
   let html
-  if (pipeline.status === 'awaiting_start') {
+  if (pmAssignment) {
+    html = buildPmAssignmentCardHtml(pipeline)
+  } else if (pmFinish) {
+    html = buildPmFinishCardHtml(pipeline)
+  } else if (pipeline.status === 'awaiting_start') {
     html = `
       <div class="pipeline-card-head">
         <span class="pipeline-card-role">${escapeHtml(role?.name || roleId)}</span>
@@ -2747,8 +3140,19 @@ function renderPipelineCard() {
 
 // 审批卡片事件：通过 / 打回（意见必填）/ 终止 / 开始 / 打开产物文件
 pipelineCardEl?.addEventListener('click', (e) => {
+  // 首次指派卡片：【流转】按钮读取用户最终选中的员工并启动该角色
+  if (e.target.closest('[data-pipeline-assign-confirm]')) {
+    const checked = pipelineCardEl.querySelector('[data-pm-assign-role]:checked')
+    if (checked) confirmPmAssignment(checked.value)
+    return
+  }
   if (e.target.closest('[data-pipeline-approve]')) {
     approveCurrentRole()
+    return
+  }
+  // 完成卡片：【完成】关闭卡片并结束本轮任务
+  if (e.target.closest('[data-pipeline-finish]')) {
+    finishCompletedCycle()
     return
   }
   if (e.target.closest('[data-pipeline-finish-question]')) {
@@ -2777,6 +3181,14 @@ pipelineCardEl?.addEventListener('input', (e) => {
   if (!box) return
   const btn = pipelineCardEl.querySelector('[data-pipeline-reject]')
   if (btn) btn.disabled = !box.value.trim()
+})
+
+// 首次指派卡片：用户改选员工后解除【流转】按钮的禁用态
+pipelineCardEl?.addEventListener('change', (e) => {
+  const radio = e.target.closest('[data-pm-assign-role]')
+  if (!radio) return
+  const btn = pipelineCardEl.querySelector('[data-pipeline-assign-confirm]')
+  if (btn) btn.disabled = false
 })
 
 // 步骤条右侧元信息：三选一流程模式 radio（审批模式 / 快速模式 / 极速模式）与来源纠正
@@ -2819,7 +3231,7 @@ workflowMetaEl?.addEventListener('change', (e) => {
 
 /**
  * 计算员工折叠卡片标题的展示序号。
- * 四个员工按步骤条顺序连续编号；辅助阶段不归属员工，继续使用内部阶段序号，
+ * 五名员工按步骤条顺序连续编号；辅助阶段不归属员工，继续使用内部阶段序号，
  * 这样可以把展示编号与 `stage.order` 的九阶段进度判断解耦，避免多阶段角色跳号。
  *
  * @param {object} stage 当前展开的工作流阶段
@@ -2974,7 +3386,8 @@ function followWorkflowActiveOnChange(prevActiveId) {
   // 流水线已启动时面板跟随当前角色（而不是被动识别的阶段）
   const roleId = activeRoleId()
   if (roleId) {
-    workflowExpandedId = stageForRole(roleId) || workflowActiveId || null
+    // 项目经理没有九阶段面板，展开为空，避免回落显示成被动识别的其它阶段
+    workflowExpandedId = stageForRole(roleId) || null
     return
   }
   workflowExpandedId = workflowActiveId || null
@@ -7336,10 +7749,10 @@ async function send(quickPrompt = null, sendOptions = null) {
     turnRequest.threadId = state.threadId
     // 新线程先拿到一份流水线：极速模式不建角色流程，但模式选择仍要按 threadId 落盘
     if (!currentPipeline()) ensurePipeline(state.threadId)
-    // threadId 就绪后再把流水线状态落下来：新需求重置四角色；待审批时插话则回到进行中
-    // 极速模式 / 辅助命令没有角色流水线上下文，只持久化当前模式选择
+    // threadId 就绪后再把流水线状态落下来：新需求重置五角色并先进入项目经理；待审批时插话则回到进行中
+    // 极速模式没有角色流水线上下文，只同步顶部项目经理状态；辅助命令仅持久化当前模式选择
     if (pipelineCtx) commitPipelineSendStart(pipelineCtx)
-    else persistPipeline()
+    else if (!markTurboPipelineWorking(text)) persistPipeline()
     // 接管外部发起的对话时可能只知道线程在运行、不知道 turnId，
     // 先从历史里找到进行中的 turn，才能正确走追加指令（steer）分支
     if (state.turnActive && !state.turnId) {
@@ -7398,6 +7811,8 @@ async function send(quickPrompt = null, sendOptions = null) {
     const activeTurnId = state.turnId
     setTurnActive(false)
     setThreadListStatus(state.threadId, { type: 'idle' })
+    // 极速模式发送失败同样要同步顶部项目经理状态
+    markTurboPipelineFailed()
     // 快速模式请求发送失败时直接停止本轮并显示失败，不进入自动重试
     const fastFailed = markFastPipelineFailed(state.threadId)
     // turn/start / turn/steer 请求本身被拒时，同样尝试自动处理上下文超限

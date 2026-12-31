@@ -3678,9 +3678,22 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   border: 1px solid var(--accent-border);
 }
 
+.pipeline-card-badge.done {
+  color: var(--green);
+  background: var(--green-soft);
+  border: 1px solid var(--green);
+}
+
 .pipeline-card-body {
   font-size: 12px;
   color: var(--text-dim);
+}
+
+/* 项目经理判定可发布的完成提示文案 */
+.pm-finish-note {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--text);
 }
 
 .handoff-list {
@@ -3733,6 +3746,50 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 }
 
 .handoff-missing { margin: 0; color: var(--yellow); }
+
+/* 项目经理首次指派卡片：指派结论 + 五名员工 radio-group */
+.pm-assign-conclusion {
+  margin: 0 0 8px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.pm-assign-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.pm-assign-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.pm-assign-option:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
+}
+
+.pm-assign-option:has(input:checked) {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pm-assign-option input {
+  margin: 0;
+  accent-color: var(--accent);
+}
 
 .pipeline-history {
   margin-top: 8px;
