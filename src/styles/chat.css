@@ -11,7 +11,7 @@
 /* ============ 最左侧应用菜单栏（类似 VS Code 活动栏） ============ */
 .app-menu {
   flex: none;
-  width: 56px;
+  width: 48px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
