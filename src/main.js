@@ -1573,6 +1573,7 @@ const ROLE_STATUS_LABEL = {
   approved: '已通过',
   failed: '失败',
   blocked: '阻塞',
+  terminated: '已终止',
 }
 const PIPELINE_STATUS_LABEL = {
   idle: '未开始',
@@ -1582,6 +1583,7 @@ const PIPELINE_STATUS_LABEL = {
   blocked: '阻塞',
   done: '已完成',
   failed: '失败',
+  terminated: '已终止',
 }
 // 快速模式不展示普通审批状态，只保留运行中与失败；其余阶段按“无状态”处理
 const FAST_ROLE_STATUS_LABEL = {
@@ -1832,6 +1834,7 @@ function pipelineThreadBadge(threadId) {
   const pipeline = state.pipelineByThread.get(threadId)
   if (!pipeline || pipeline.cycle <= 0 || pipeline.status === 'idle') return null
   if (pipeline.status === 'done') return { text: '需求已完成', title: `第 ${pipeline.cycle} 轮需求已完成` }
+  if (pipeline.status === 'terminated') return { text: '需求已终止', title: `第 ${pipeline.cycle} 轮需求已终止` }
   const role = roleById.get(pipeline.currentRole)
   if (!role) return null
   const status = pipelineRoleStatus(pipeline, pipeline.currentRole)
@@ -2050,6 +2053,7 @@ function buildPipelineSendContext(text) {
     pipeline.status === 'idle' ||
     pipeline.status === 'done' ||
     pipeline.status === 'failed' ||
+    pipeline.status === 'terminated' ||
     pipeline.cycle === 0
   ) {
     return { mode: 'new-cycle', roleId: 'req', round: 1, intake: classifyIntake(text) }
@@ -2316,8 +2320,8 @@ function buildRejectPrompt(roleId, comment) {
   return lines.join('\n')
 }
 
-// 归档本轮四角色记录并结束本轮需求（普通模式全通过 / 快速模式测试结束 / 纯提问答疑共用）
-function archiveAndFinishPipeline(systemNote, threadId = state.threadId) {
+// 归档本轮四角色记录并结束本轮需求（普通模式全通过 / 快速模式测试结束 / 纯提问答疑 / 用户终止共用）
+function archiveAndFinishPipeline(systemNote, threadId = state.threadId, finalStatus = 'done') {
   const pipeline = threadId ? state.pipelineByThread.get(threadId) : currentPipeline()
   if (!pipeline) return
   pipeline.cycles = [
@@ -2329,7 +2333,7 @@ function archiveAndFinishPipeline(systemNote, threadId = state.threadId) {
       finishedAt: Date.now(),
     },
   ].slice(-20)
-  pipeline.status = 'done'
+  pipeline.status = finalStatus
   pipeline.currentRole = null
   pipeline.activeTurnId = null
   persistPipeline(threadId)
@@ -2353,6 +2357,18 @@ function finishQuestionCycle() {
   }
   if (roleState) roleState.status = 'approved'
   archiveAndFinishPipeline('纯提问已答疑完毕，本轮结束。发送新需求可开始下一轮。')
+}
+
+// 终止本轮需求：在审批卡片上点「终止」时放弃当前角色与后续流转，归档本轮记录并回到可开始新一轮的状态
+function terminateCurrentCycle() {
+  const pipeline = currentPipeline()
+  if (!pipeline || isFastModePipeline(pipeline)) return
+  if (pipeline.status !== 'waiting_review' && pipeline.status !== 'awaiting_start') return
+  const roleState = pipeline.roles[pipeline.currentRole]
+  if (roleState) roleState.status = 'terminated'
+  // 卡片出现时通常已无在途回合；若状态残留仍在运行，先打断避免终止后模型继续执行
+  if (state.turnActive) stop()
+  archiveAndFinishPipeline('已终止本轮需求，发送新消息可开始下一轮。', state.threadId, 'terminated')
 }
 
 // ---------- 审批操作 ----------
@@ -2480,6 +2496,8 @@ function renderWorkflowMeta(pipeline) {
     parts.push('<span class="workflow-meta-done">本轮需求已完成</span>')
   } else if (pipeline && pipeline.status === 'failed') {
     parts.push('<span class="workflow-meta-done failed">本轮执行失败</span>')
+  } else if (pipeline && pipeline.status === 'terminated') {
+    parts.push('<span class="workflow-meta-done failed">本轮需求已终止</span>')
   }
   const disabled = locked ? ' disabled' : ''
   // 三选一 radio：同一时刻只能选中一项；运行中整组 disabled，点击也不改变当前模式
@@ -2550,7 +2568,7 @@ function renderWorkflowStepper() {
           ? ' done'
           : status === 'working'
             ? ' active'
-            : status === 'failed'
+            : status === 'failed' || status === 'terminated'
               ? ' failed'
               : status === 'waiting_review' || status === 'awaiting_start' || status === 'blocked'
                 ? ' waiting'
@@ -2585,6 +2603,9 @@ function renderWorkflowStepper() {
       } else if (status === 'failed') {
         badgeLabel = '失败'
         badgeClass = ' failed'
+      } else if (status === 'terminated') {
+        badgeLabel = '已终止'
+        badgeClass = ' failed'
       }
       const badge = badgeLabel
         ? `<span class="workflow-step-badge${badgeClass}">${badgeLabel}</span>`
@@ -2599,7 +2620,7 @@ function renderWorkflowStepper() {
   renderWorkflowMeta(pipeline)
 }
 
-// 审批卡片：待审批时展示交接单与「通过 / 打回（意见必填）」；待开始时展示「开始」按钮
+// 审批卡片：待审批时展示交接单与「通过 / 打回（意见必填）/ 终止」；待开始时展示「开始 / 终止」按钮
 function renderPipelineCard() {
   if (!pipelineCardEl) return
   const pipeline = currentPipeline()
@@ -2636,6 +2657,7 @@ function renderPipelineCard() {
       </div>
       <div class="pipeline-card-actions">
         <button class="pipeline-btn primary" type="button" data-pipeline-start>开始「${escapeHtml(role?.name || roleId)}」</button>
+        <button class="pipeline-btn danger" type="button" data-pipeline-terminate title="终止本轮需求，不再继续后续角色">终止</button>
       </div>`
   } else {
     const handoff = lastRun?.handoff
@@ -2707,6 +2729,7 @@ function renderPipelineCard() {
             placeholder="打回意见（必填）：告诉员工要改什么" aria-label="打回意见"></textarea>
           <button class="pipeline-btn danger" type="button" data-pipeline-reject disabled>打回修改</button>
         </div>
+        <button class="pipeline-btn danger" type="button" data-pipeline-terminate title="终止本轮需求，不再继续后续角色">终止</button>
       </div>`
   }
   if (html === pipelineCardHtmlCache) return
@@ -2715,7 +2738,7 @@ function renderPipelineCard() {
   pipelineCardEl.innerHTML = html
 }
 
-// 审批卡片事件：通过 / 打回（意见必填）/ 开始 / 打开产物文件
+// 审批卡片事件：通过 / 打回（意见必填）/ 终止 / 开始 / 打开产物文件
 pipelineCardEl?.addEventListener('click', (e) => {
   if (e.target.closest('[data-pipeline-approve]')) {
     approveCurrentRole()
@@ -2723,6 +2746,10 @@ pipelineCardEl?.addEventListener('click', (e) => {
   }
   if (e.target.closest('[data-pipeline-finish-question]')) {
     finishQuestionCycle()
+    return
+  }
+  if (e.target.closest('[data-pipeline-terminate]')) {
+    terminateCurrentCycle()
     return
   }
   if (e.target.closest('[data-pipeline-start]')) {
