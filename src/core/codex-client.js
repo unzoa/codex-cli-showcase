@@ -343,4 +343,30 @@ export class CodexClient {
       this.ws.send(JSON.stringify({ t: 'profile-switch', id, name }))
     })
   }
+
+  // 读取 Codex CLI 路径解析结果：用户配置、实际生效路径、来源（env/config/detect/path）
+  async getCodexCli() {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error('与本地 Codex 服务的连接已断开，请刷新页面重试')
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ t: 'codex-cli-get', id }))
+    })
+  }
+
+  // 保存 Codex CLI 路径并重启 app-server；传空字符串表示恢复自动探测
+  async saveCodexCli(path) {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error('与本地 Codex 服务的连接已断开，请刷新页面重试')
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ t: 'codex-cli-save', id, path }))
+    })
+  }
 }

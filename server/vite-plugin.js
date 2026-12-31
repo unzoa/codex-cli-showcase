@@ -4,16 +4,17 @@
  */
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
 import {
   CodexBridge,
+  codexHome,
   codexProfileHash,
   currentProfile,
   listProfiles,
   switchProfile,
 } from './codex-bridge.js'
+import { getCodexCliStatus, writeCodexCliConfig } from './codex-cli.js'
 import {
   readProfileFavorites,
   readTodos,
@@ -160,12 +161,41 @@ export function codexAppServer() {
             // 只允许合法的 skill 目录名，避免任意路径读取
             if (/^[a-z0-9][a-z0-9_-]*$/i.test(name)) {
               try {
-                content = readFileSync(join(homedir(), '.codex', 'skills', name, 'SKILL.md'), 'utf8')
+                content = readFileSync(join(codexHome(), 'skills', name, 'SKILL.md'), 'utf8')
               } catch {
                 content = ''
               }
             }
             send({ t: 'res', id: message.id, result: { content } })
+          }
+
+          // Codex CLI 可执行文件路径：不同机器安装位置不同，「设置」页读取并保存
+          if (message.t === 'codex-cli-get') {
+            send({ t: 'res', id: message.id, result: getCodexCliStatus() })
+          }
+
+          if (message.t === 'codex-cli-save') {
+            try {
+              writeCodexCliConfig(message.path)
+              // 保存后立即用新路径重启 app-server；启动失败不吞掉，随结果返回给设置页提示
+              let startError = null
+              try {
+                await codex.restart()
+              } catch (error) {
+                startError = error?.message || 'Codex CLI 启动失败'
+              }
+              send({
+                t: 'res',
+                id: message.id,
+                result: { ...getCodexCliStatus(), startError },
+              })
+            } catch (error) {
+              send({
+                t: 'res',
+                id: message.id,
+                error: { message: error?.message || '保存 Codex CLI 路径失败', code: null },
+              })
+            }
           }
 
           // 【人员】页的可插拔 skill：列出本机全部 skill、读取/保存角色绑定覆盖，保存后广播给其它窗口

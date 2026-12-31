@@ -1,15 +1,16 @@
 /**
- * 本机 skill 注册表：扫描 ~/.codex/skills 下每个 skill 目录的 SKILL.md，供【人员】页把任意本机 skill
+ * 本机 skill 注册表：扫描 Codex 配置目录下的 skills/ 每个 skill 目录的 SKILL.md，供【人员】页把任意本机 skill
  * （含用户自行下载的第三方 skill）绑定给角色。只做只读发现，不负责安装。
  */
 import { readdirSync, readFileSync, watch } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { codexHome } from './codex-bridge.js'
 
 // skill 目录名白名单：与 skill-get 校验保持一致，防止路径穿越
 const SKILL_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i
 
-const skillsRoot = () => join(homedir(), '.codex', 'skills')
+// 跟随 codexHome（优先 CODEX_HOME，否则 ~/.codex），与 codex app-server 读取 skill 的目录保持一致
+const skillsRoot = () => join(codexHome(), 'skills')
 
 // 解析 SKILL.md 头部 YAML frontmatter 的 name / description 两个字段（只需要这两个）
 function parseFrontmatter(raw) {

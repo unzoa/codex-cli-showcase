@@ -19,6 +19,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { ProviderUsageProxy, readActiveProviderBaseUrl } from './provider-proxy.js'
+import { resolveCodexCli } from './codex-cli.js'
 
 // codex 配置目录：优先 CODEX_HOME，否则 ~/.codex
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex')
@@ -148,10 +149,37 @@ export class CodexBridge {
   async #launch() {
     this.#closeProxy()
     const args = await this.#prepareProxyArgs()
-    const child = spawn('codex', [...args, 'app-server', '--stdio'], {
+    // 可执行文件路径可配置（设置页 / CODEX_CLI_PATH / 自动探测），不再假定固定路径
+    const cliPath = resolveCodexCli()
+    const child = spawn(cliPath, [...args, 'app-server', '--stdio'], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      // Windows 下 npm 全局安装的是 codex.cmd，必须经 shell 才能启动
+      shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(cliPath),
     })
     this.child = child
+
+    // 可执行文件不存在（换机器后路径不同）时 spawn 不会抛异常，只发 error 事件；
+    // 这里转成可读错误并清空 child，避免初始化请求一直挂起，也让后续调用可以重新尝试启动
+    const spawnFailure = new Promise((_, reject) => {
+      child.once('error', (error) => {
+        const reason =
+          error.code === 'ENOENT'
+            ? `找不到 Codex CLI（${cliPath}），请在 App「设置」页填写本机 codex 路径，或设置环境变量 CODEX_CLI_PATH`
+            : `启动 Codex CLI 失败（${cliPath}）：${error.message}`
+        const failure = new Error(reason)
+        if (this.child === child) {
+          this.child = null
+          this.ready = null
+          this.#closeProxy()
+          for (const { reject: rejectPending, timer } of this.pending.values()) {
+            clearTimeout(timer)
+            rejectPending(failure)
+          }
+          this.pending.clear()
+        }
+        reject(failure)
+      })
+    })
 
     child.stderr.on('data', (d) => {
       console.error('[codex app-server]', String(d).trim())
@@ -188,7 +216,8 @@ export class CodexBridge {
     })
 
     this.#watchProfile()
-    await this.#initialize()
+    // 初始化握手与启动失败赛跑：spawn 失败时立即暴露错误，而不是等 180s 超时
+    await Promise.race([this.#initialize(), spawnFailure])
   }
 
   // 返回传给 codex 的 -c 覆盖参数；解析失败或代理起不来时返回空数组，退化为直连上游

@@ -81,6 +81,17 @@
 - 本机已安装并登录 Codex CLI
 - `codex app-server` 命令可用
 
+### 指定 Codex CLI 路径
+
+不同电脑上 Codex CLI 的安装位置不同（nvm、Homebrew、Windows npm 全局等），App 不会写死路径。启动时按以下优先级查找可执行文件：
+
+1. 环境变量 `CODEX_CLI_PATH`（例如 `CODEX_CLI_PATH=/Users/you/.nvm/versions/node/v22.23.2/bin/codex npm run dev`）
+2. App 左侧菜单「设置」页保存的路径（写入 `~/.codex/web-controller-config.json` 的 `codexCliPath`）
+3. 自动探测：`PATH`、Homebrew、`~/.local/bin`、volta、bun、`~/.nvm/versions/node/*/bin` 等常见位置
+4. 回落到 `codex`（交给系统 `PATH` 解析）
+
+打开「设置」页可看到当前生效的路径与来源，也能直接填写本机路径并保存，保存后会自动用新路径重启 `codex app-server`。人员页读取的 skill 目录跟随 Codex 配置目录：默认 `~/.codex/skills`，设置 `CODEX_HOME` 时为 `$CODEX_HOME/skills`。
+
 ## 快速开始
 
 ```bash
@@ -217,6 +228,7 @@ npm run dev
 ```
 
 - `server/codex-bridge.js`：启动 `codex app-server --stdio`，转发 JSON-RPC；监听 `~/.codex` 配置与 profile 变化并重启子进程。
+- `server/codex-cli.js`：解析 / 校验 / 保存 Codex CLI 可执行文件路径（环境变量 → 设置页配置 → 自动探测）。
 - `server/provider-proxy.js`：在配置了自定义 provider 时启动本地透明代理，捕获上游 429 / 用量限制响应体和恢复时间。
 - `server/git-branch.js`：监听项目 `.git`，同步分支、待拉取 / 待推送数、未提交文件、合并状态和冲突列表，并执行 `git checkout`、`git merge`、冲突解决和 `git push`。
 - `server/favorites-store.js`：按 profile 将收藏顺序、全局保存 Todo 待办到 `~/.codex/web-controller-state.json`，供 Chrome PWA 与原生 App 共享。

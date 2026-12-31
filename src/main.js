@@ -215,6 +215,13 @@ document.querySelector('#app').innerHTML = `
         </svg>
         <span class="app-menu-label">快捷键</span>
       </button>
+      <button class="app-menu-item" type="button" data-app-page="settings" title="设置" aria-label="设置">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <span class="app-menu-label">设置</span>
+      </button>
       </div>
       <!-- 菜单栏底部的折叠按钮：点击或按 ⌘/Ctrl + B 收起菜单栏 -->
       <button class="app-menu-toggle" id="btn-toggle-app-menu" type="button" title="收起菜单栏 (⌘/Ctrl + B)" aria-label="收起菜单栏" aria-keyshortcuts="Meta+B Control+B" aria-expanded="true">
@@ -473,7 +480,7 @@ document.querySelector('#app').innerHTML = `
         </header>
         <div class="app-page-body">
           <div class="page-content">
-            <p class="app-page-desc">会话级流水线的角色配置。默认值来自 docs/roles.json，绑定 Skill 可在本页运行时插拔：把下载的 skill 放入 ~/.codex/skills/ 后，「+ 绑定 Skill」即可绑给任意角色，保存后模型派发会按新绑定注入。</p>
+            <p class="app-page-desc">会话级流水线的角色配置。默认值来自 docs/roles.json，绑定 Skill 可在本页运行时插拔：把下载的 skill 放入 Codex 配置目录的 skills/（默认 ~/.codex/skills/，可用 CODEX_HOME 指定）后，「+ 绑定 Skill」即可绑给任意角色，保存后模型派发会按新绑定注入。</p>
             <div class="info-card-list" id="people-list"></div>
           </div>
         </div>
@@ -515,6 +522,38 @@ document.querySelector('#app').innerHTML = `
               <div class="shortcut-row"><span class="shortcut-desc">切换右侧最近记录</span><kbd>↑ / ↓</kbd></div>
               <div class="shortcut-row"><span class="shortcut-desc">调整文件变更栏宽度</span><kbd>← / →</kbd></div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 设置页面：本机环境相关配置，目前仅 Codex CLI 可执行文件路径 -->
+      <section class="app-page app-page-sub" id="page-settings" data-app-page-panel="settings" aria-label="设置" hidden>
+        <header class="app-page-head">
+          <span class="app-page-title">设置</span>
+          <span class="app-page-meta">本机环境</span>
+        </header>
+        <div class="app-page-body">
+          <div class="page-content">
+            <p class="app-page-desc">不同电脑上 Codex CLI 的安装位置不一样。默认会按「环境变量 → 本页配置 → 自动探测（PATH / Homebrew / nvm 等）」的顺序查找；自动探测失败或想指定其它版本时，在下面填写 codex 可执行文件的路径。</p>
+            <article class="info-card">
+              <div class="info-card-head">
+                <div class="info-card-heading">
+                  <h2 class="info-card-title">Codex CLI 路径</h2>
+                  <span class="info-card-sub" id="codex-cli-source"></span>
+                </div>
+              </div>
+              <div class="info-card-section">
+                <span class="info-card-label">当前生效</span>
+                <code class="codex-cli-current" id="codex-cli-current">读取中…</code>
+              </div>
+              <form class="codex-cli-form" id="codex-cli-form" autocomplete="off">
+                <input class="codex-cli-input" id="codex-cli-input" type="text" placeholder="留空自动探测，例如 /Users/you/.nvm/versions/node/v22.23.2/bin/codex" autocomplete="off" spellcheck="false" aria-label="Codex CLI 路径">
+                <button class="btn-modal primary" type="submit" id="btn-codex-cli-save">保存并重启</button>
+                <button class="btn-modal" type="button" id="btn-codex-cli-reset">恢复自动探测</button>
+              </form>
+              <p class="app-page-desc" id="codex-cli-msg"></p>
+              <p class="app-page-desc">提示：终端执行 <code>which codex</code>（Windows 用 <code>where codex</code>）查看本机路径。环境变量 <code>CODEX_CLI_PATH</code> 优先于本页配置；保存后配置写入 <code>~/.codex/web-controller-config.json</code>。</p>
+            </article>
           </div>
         </div>
       </section>
@@ -597,6 +636,14 @@ const peopleCount = document.querySelector('#people-count')
 const peopleList = document.querySelector('#people-list')
 const skillsCount = document.querySelector('#skills-count')
 const skillsList = document.querySelector('#skills-list')
+// 设置页：Codex CLI 路径
+const codexCliForm = document.querySelector('#codex-cli-form')
+const codexCliInput = document.querySelector('#codex-cli-input')
+const codexCliCurrent = document.querySelector('#codex-cli-current')
+const codexCliSource = document.querySelector('#codex-cli-source')
+const codexCliMsg = document.querySelector('#codex-cli-msg')
+const btnCodexCliSave = document.querySelector('#btn-codex-cli-save')
+const btnCodexCliReset = document.querySelector('#btn-codex-cli-reset')
 const changesSidebar = document.querySelector('#changes-sidebar')
 const changesList = document.querySelector('#changes-list')
 const changesCount = document.querySelector('#changes-count')
@@ -643,7 +690,7 @@ const TODO_DONE_COLLAPSED_KEY = 'codex-todo-done-collapsed'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
 // 当前应用菜单页面（主页 / 人员 / skill / 快捷键），跨刷新保留；todo 是全局侧栏，不参与页面切换
 const APP_PAGE_KEY = 'codex-app-page'
-const APP_PAGES = ['home', 'people', 'skills', 'shortcuts']
+const APP_PAGES = ['home', 'people', 'skills', 'shortcuts', 'settings']
 // 全局 Todo 侧栏是否展开，跨刷新保留；默认展开，与旧版右侧 Todo 栏一致
 const TODO_PANEL_KEY = 'codex-todo-panel-open'
 // 最左侧应用菜单栏是否折叠（⌘/Ctrl + B），跨刷新保留
@@ -9099,6 +9146,8 @@ function setAppPage(page) {
   restorePageScroll(appPagePanels.get(next))
   // 进入人员页时重新扫描 ~/.codex/skills，刚下载放入的第三方 skill 无需刷新页面即可绑定
   if (next === 'people') refreshSkillRegistry()
+  // 进入设置页时重新读取 Codex CLI 路径解析结果（终端改过环境变量或配置文件也会反映出来）
+  if (next === 'settings') refreshCodexCli()
   if (next === 'home') {
     // 页面重新可见后再测量，避免隐藏期间 offsetHeight 为 0
     syncProjectHeaderHeights()
@@ -9392,6 +9441,75 @@ function refreshSkillRegistry() {
   })
 }
 refreshSkillRegistry()
+
+// ---------- 设置页：Codex CLI 可执行文件路径 ----------
+// 来源说明：让用户知道当前生效路径是被环境变量、本页配置还是自动探测决定的
+const CODEX_CLI_SOURCE_LABEL = {
+  env: '来自环境变量 CODEX_CLI_PATH',
+  config: '来自本页配置',
+  detect: '自动探测',
+  path: '来自系统 PATH',
+}
+
+// 渲染当前路径与来源；message 为空时清空提示文案
+function renderCodexCliStatus(status, message = '') {
+  if (!status) return
+  codexCliCurrent.textContent = status.resolved || '未检测到'
+  setClassFlag(codexCliCurrent, 'missing', !status.exists)
+  const label = CODEX_CLI_SOURCE_LABEL[status.source] || status.source
+  codexCliSource.textContent = status.exists ? label : `${label}（未找到可执行文件）`
+  codexCliInput.value = status.configured || ''
+  codexCliMsg.textContent = message
+  codexCliMsg.classList.toggle('error', Boolean(message) && /失败|找不到/.test(message))
+}
+
+// 读取服务端解析结果：读取失败只提示，不影响页面其它功能
+async function refreshCodexCli() {
+  try {
+    renderCodexCliStatus(await client.getCodexCli())
+  } catch (error) {
+    codexCliCurrent.textContent = '读取失败'
+    codexCliMsg.textContent = error?.message || '读取 Codex CLI 路径失败'
+    codexCliMsg.classList.add('error')
+  }
+}
+
+// 保存路径（空字符串表示恢复自动探测），随后服务端会用新路径重启 app-server
+async function submitCodexCliPath(path) {
+  btnCodexCliSave.disabled = true
+  btnCodexCliReset.disabled = true
+  codexCliMsg.textContent = '正在保存并重启 Codex CLI…'
+  try {
+    const status = await client.saveCodexCli(path)
+    if (status.startError) {
+      // 路径已保存但启动失败：保留输入框里刚填的值，提示具体原因
+      codexCliInput.value = status.configured || path
+      renderCodexCliStatus(status, `已保存，但启动失败：${status.startError}`)
+      codexCliMsg.classList.add('error')
+      return
+    }
+    renderCodexCliStatus(status, '已保存并重启 Codex CLI，正在刷新页面…')
+    // CLI 重启后模型、profile、历史会话都需要重新拉取，直接刷新页面最稳妥
+    setTimeout(() => location.reload(), 600)
+  } catch (error) {
+    codexCliMsg.textContent = error?.message || '保存 Codex CLI 路径失败'
+    codexCliMsg.classList.add('error')
+  } finally {
+    btnCodexCliSave.disabled = false
+    btnCodexCliReset.disabled = false
+  }
+}
+
+codexCliForm?.addEventListener('submit', (e) => {
+  e.preventDefault()
+  submitCodexCliPath(codexCliInput.value.trim())
+})
+
+btnCodexCliReset?.addEventListener('click', () => {
+  codexCliInput.value = ''
+  submitCodexCliPath('')
+})
+
 setAppPage(state.appPage)
 
 // 会话项的公共点击处理：星标切换收藏，双击标题行内重命名，单击打开会话

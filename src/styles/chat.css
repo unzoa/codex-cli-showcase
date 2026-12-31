@@ -250,6 +250,52 @@
   color: var(--text-dim);
 }
 
+/* 设置页：Codex CLI 路径（当前生效地址 + 配置输入框） */
+.codex-cli-current {
+  display: block;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg-code);
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  word-break: break-all;
+}
+
+.codex-cli-current.missing {
+  color: var(--red);
+  border-color: var(--red);
+}
+
+.codex-cli-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.codex-cli-input {
+  flex: 1 1 320px;
+  min-width: 0;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg-code);
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+}
+
+.codex-cli-input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+.app-page-desc.error {
+  color: var(--red);
+}
+
 /* 人员 / Skill 卡片列表：自适应多列，窄屏回落单列 */
 .info-card-list {
   display: grid;
