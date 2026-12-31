@@ -1934,15 +1934,15 @@ const WORKFLOW_ICONS = {
   ui: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M8 2.5c3 0 5.5 2.2 5.5 5 0 1.9-1.6 3-3.2 3h-1c-.9 0-1.5.8-1.2 1.6.3.9-.3 1.9-1.4 1.9-2.6 0-4.7-2.6-4.7-5.7 0-3.3 2.7-5.8 6-5.8z"/><circle cx="5.6" cy="6.2" r=".8"/><circle cx="8.2" cy="5.2" r=".8"/><circle cx="10.6" cy="6.8" r=".8"/></svg>`,
 }
 
-// ---------- 角色流水线：会话级六角色 + 审批模式用户指派 ----------
-// 每个会话包含六名员工：项目经理 → 产品经理 → 文档对接员工 → UI设计师 → 开发程序员 → 测试员工。
+// ---------- 角色流水线：会话级七角色 + 审批模式用户指派 ----------
+// 每个会话包含七名员工：项目经理 → 产品经理 → 文档对接员工 → UI设计师 → 开发程序员 → 测试员工 → 微信引流运营。
 // 审批模式由用户在卡片里自行指派执行人员，执行者完成后由用户审批并可选择下一执行人员或完成；
 // 快速模式仍由项目经理判断指派并自动流转，旧会话历史待审批状态单独兼容；
 // 项目经理不输出交接单，只输出「## 指派结论」。
-const ROLE_ORDER = ['pm', 'req', 'doc', 'uidesign', 'dev', 'qa']
+const ROLE_ORDER = ['pm', 'req', 'doc', 'uidesign', 'dev', 'qa', 'growth']
 const roleById = new Map((rolesConfig.roles || []).map((role) => [role.id, role]))
 const roleList = ROLE_ORDER.map((id) => roleById.get(id)).filter(Boolean)
-// 审批模式面向用户指派五名执行员工；项目经理只在快速模式负责指派，不作为审批模式的执行选项
+// 审批模式面向用户指派六名执行员工；项目经理只在快速模式负责指派，不作为审批模式的执行选项
 const USER_ASSIGNABLE_ROLE_IDS = ROLE_ORDER.filter((id) => id !== 'pm')
 // 人员启用状态：被禁用的角色不出现在项目经理的可指派名单里，默认全部启用
 function isRoleEnabled(roleId) {
@@ -1973,7 +1973,7 @@ function isAuxQuickCommand(text) {
   return /^(git\s+)?commit\b/i.test(raw) || /^提交代码\b/.test(raw)
 }
 // 每个角色在步骤条上的图标：项目经理单独一套，其余角色复用其首个阶段的图标
-const ROLE_STAGE_ICON = { pm: 'pm', req: 'intake', doc: 'baseline', uidesign: 'ui', dev: 'implement', qa: 'verify' }
+const ROLE_STAGE_ICON = { pm: 'pm', req: 'intake', doc: 'baseline', uidesign: 'ui', dev: 'implement', qa: 'verify', growth: 'reply' }
 const ROLE_STATUS_LABEL = {
   pending: '未开始',
   working: '进行中',
@@ -3742,7 +3742,7 @@ function buildPmFinishCardHtml(pipeline) {
 }
 
 /**
- * 生成审批模式「指派人员」radio-group 选项；只列五名执行员工，不含负责分派的项目经理。
+ * 生成审批模式「指派人员」radio-group 选项；只列六名执行员工，不含负责分派的项目经理。
  *
  * @param {string} name radio 原生 name
  * @param {string} dataAttr 供事件监听识别的 data 属性名

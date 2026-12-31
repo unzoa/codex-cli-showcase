@@ -33,6 +33,7 @@
 | UI设计师 | `uidesign` | uidesign（界面设计） | oil-ui | 设计需求、页面现状 | 设计说明、设计稿或可运行界面 | 设计方向明确；视觉验收基于真实截图；交接单完整 |
 | 开发程序员 | `dev` | 编码实现、专项能力、BUG 记录 | reuse-first、tiger-vue2、vue2-syntax-contract、comment-code、frontend-no-dev-server | 开发文档、待确认结论 | 代码改动、ESLint 结果、bugs.md、开发文档回写 | 有代码改动（fileChange）；ESLint 已跑；bugs.md 条目已记；开发文档已回写 |
 | 测试员工 | `qa` | 校验清单 | page-check-tree、bug-tree-record | 需求文档、开发文档、改动清单 | `todo-tree.md`、bugs.md 回标、回归结论 | todo-tree 存在且每条可肉眼判定；bugs.md 已回标 |
+| 微信引流运营 | `growth` | 无（不占 workflow 阶段） | wechat-growth-copy（配图时再用 imagegen） | 课程信息与目标家长画像 | 家长群话术、朋友圈文案、私信承接话术、配图或视频脚本、合规自检 | 六段内容齐全；至少 3 个钩子版本；合规自检四条逐条通过；交接单完整 |
 
 `reply`（回复测试）和 `commit`（提交）不归任何员工：前者是对外解释工具，后者是测试通过后的收尾动作。
 
