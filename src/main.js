@@ -1976,8 +1976,12 @@ function normalizePipeline(raw) {
         : [],
     }
   }
-  const status = normalizePipelineStatus(raw.status)
-  const currentRole = roleById.has(raw.currentRole) ? raw.currentRole : null
+  const cycle = Number.isFinite(Number(raw.cycle)) ? Number(raw.cycle) : 0
+  // 极速模式不经过角色流程：旧版本实现曾在 cycle=0 的极速会话里写入项目经理状态，读回时一律清掉
+  const turboIdle = flags.mode === 'turbo' && cycle === 0
+  const status = turboIdle ? 'idle' : normalizePipelineStatus(raw.status)
+  const currentRole = turboIdle ? null : roleById.has(raw.currentRole) ? raw.currentRole : null
+  if (turboIdle) Object.assign(roles, freshRoleStates())
   const latestPmRun = roles.pm?.runs?.[roles.pm.runs.length - 1]
   // 本规则上线前已落盘的首次指派待审批会话必须保留旧卡片；标记写入流水线后，补充重答期间刷新也不会误自动流转
   const legacyWaitingReview = Boolean(
@@ -1992,7 +1996,7 @@ function normalizePipeline(raw) {
     latestPmRun.assignment.legacyApprovalCompat = true
   }
   return {
-    cycle: Number.isFinite(Number(raw.cycle)) ? Number(raw.cycle) : 0,
+    cycle,
     ...flags,
     status,
     currentRole,
@@ -2150,9 +2154,11 @@ function stageRoleId(stageId) {
   return roleById.has(role) ? role : null
 }
 
-// 当前活跃角色：流水线已启动时以状态机为准，否则按被动识别的阶段反查所属角色
+// 当前活跃角色：流水线已启动时以状态机为准，否则按被动识别的阶段反查所属角色。
+// 极速模式不经过角色流程，不标任何角色为活跃，也不回落到被动阶段识别。
 function activeRoleId() {
   const pipeline = currentPipeline()
+  if (pipeline && pipeline.mode === 'turbo' && pipeline.cycle === 0) return null
   if (pipeline && pipeline.cycle > 0 && pipeline.status !== 'idle') return pipeline.currentRole || null
   return stageRoleId(workflowActiveId)
 }
@@ -2182,11 +2188,12 @@ function nextRoleAfter(roleId) {
 function workflowRoleStatesForRender() {
   const pipeline = currentPipeline()
   const states = {}
-  // 极速模式不建角色轮次（cycle 恒为 0），但顶部仍要展示项目经理状态
-  const hasPipelineState =
-    pipeline &&
-    ((pipeline.cycle > 0 && pipeline.status !== 'idle') ||
-      (pipeline.mode === 'turbo' && pipeline.currentRole === 'pm'))
+  // 极速模式不经过角色流程：所有角色一律无状态，也不走被动阶段识别
+  if (pipeline && pipeline.mode === 'turbo' && pipeline.cycle === 0) {
+    for (const role of roleList) states[role.id] = 'pending'
+    return { states, pipeline }
+  }
+  const hasPipelineState = Boolean(pipeline && pipeline.cycle > 0 && pipeline.status !== 'idle')
   if (hasPipelineState) {
     for (const role of roleList) states[role.id] = pipelineRoleStatus(pipeline, role.id)
     return { states, pipeline }
@@ -2658,37 +2665,6 @@ function commitPipelineSendStart(ctx) {
 }
 
 /**
- * 极速模式发送时同步顶部项目经理状态为进行中。
- * 极速模式不建角色轮次、不注入契约，仅更新项目经理状态供步骤条展示。
- *
- * @param {string} text 用户发送的原始文本（辅助快捷命令不改项目经理状态）
- * @returns {boolean} true 表示已按极速模式落状态
- */
-function markTurboPipelineWorking(text) {
-  if (isAuxQuickCommand(text)) return false
-  const pipeline = currentPipeline()
-  if (!pipeline || pipeline.mode !== 'turbo') return false
-  const pmState = pipeline.roles.pm || (pipeline.roles.pm = { status: 'pending', runs: [] })
-  pipeline.currentRole = 'pm'
-  pipeline.status = 'working'
-  pmState.status = 'working'
-  persistPipeline()
-  refreshPipelineUi()
-  return true
-}
-
-/** 极速模式请求失败时同步顶部项目经理状态为失败，避免步骤条一直停在「运行中」 */
-function markTurboPipelineFailed() {
-  const pipeline = currentPipeline()
-  if (!pipeline || pipeline.mode !== 'turbo' || pipeline.status !== 'working') return
-  const pmState = pipeline.roles.pm || (pipeline.roles.pm = { status: 'pending', runs: [] })
-  pmState.status = 'failed'
-  pipeline.status = 'failed'
-  persistPipeline()
-  refreshPipelineUi()
-}
-
-/**
  * 快速模式失败收尾：标记当前角色失败并停止本轮自动流转。
  *
  * @param {string} threadId 失败回合所属会话
@@ -2712,7 +2688,7 @@ function markFastPipelineFailed(threadId) {
  * 一轮角色回合结束后推进流水线。
  * 项目经理回合：解析「## 指派结论」，有效指派免审批自动流转，无效指派直接失败；
  * 仅旧会话兼容待审批轮次继续展示员工 radio-group；其它角色回合记录交接单后交给项目经理。
- * 极速模式只同步顶部项目经理状态，不创建角色流转。
+ * 极速模式不经过角色流水线，回合结束不改流水线状态。
  *
  * @param {string} threadId 回合所属会话
  * @param {object} turn turn/completed 事件里的 turn 对象
@@ -2720,18 +2696,6 @@ function markFastPipelineFailed(threadId) {
 function handlePipelineTurnCompleted(threadId, turn) {
   if (!threadId || !turn) return
   const pipeline = state.pipelineByThread.get(threadId)
-  // 极速模式：不经过角色流程，只在回合结束 / 失败时同步顶部项目经理状态
-  if (pipeline && pipeline.mode === 'turbo') {
-    if (pipeline.currentRole !== 'pm' || pipeline.status !== 'working') return
-    const pmState = pipeline.roles.pm || (pipeline.roles.pm = { status: 'pending', runs: [] })
-    const failed = Boolean(turn.status && turn.status !== 'completed')
-    pmState.status = failed ? 'failed' : 'approved'
-    pipeline.status = failed ? 'failed' : 'done'
-    persistPipeline(threadId)
-    if (threadId === state.threadId) refreshPipelineUi()
-    else renderRecentList()
-    return
-  }
   if (!pipeline || pipeline.status !== 'working' || pipeline.cycle === 0) return
   // 上下文超限自动压缩产生的轮次不算角色交付，真正重试的那一轮才会带入用户消息
   if (contextRecovery.compactTurnId && turn.id === contextRecovery.compactTurnId) return
@@ -8499,9 +8463,9 @@ async function send(quickPrompt = null, sendOptions = null) {
     // 新线程先拿到一份流水线：极速模式不建角色流程，但模式选择仍要按 threadId 落盘
     if (!currentPipeline()) ensurePipeline(state.threadId)
     // threadId 就绪后再把流水线状态落下来：新需求重置五角色，审批模式停在用户指派卡片，快速模式进入项目经理；待审批时插话则回到进行中
-    // 极速模式没有角色流水线上下文，只同步顶部项目经理状态；辅助命令仅持久化当前模式选择
+    // 极速模式没有角色流水线上下文，不改角色状态；辅助命令同样只持久化当前模式选择
     if (pipelineCtx) commitPipelineSendStart(pipelineCtx)
-    else if (!markTurboPipelineWorking(text)) persistPipeline()
+    else persistPipeline()
     // 审批模式新一轮先停在用户指派卡片，不发模型；用户选中执行人员后再启动对应角色
     if (pipelineCtx && currentPipeline()?.awaitingUserAssign) return
     // 接管外部发起的对话时可能只知道线程在运行、不知道 turnId，
@@ -8562,8 +8526,6 @@ async function send(quickPrompt = null, sendOptions = null) {
     const activeTurnId = state.turnId
     setTurnActive(false)
     setThreadListStatus(state.threadId, { type: 'idle' })
-    // 极速模式发送失败同样要同步顶部项目经理状态
-    markTurboPipelineFailed()
     // 快速模式请求发送失败时直接停止本轮并显示失败，不进入自动重试
     const fastFailed = markFastPipelineFailed(state.threadId)
     // turn/start / turn/steer 请求本身被拒时，同样尝试自动处理上下文超限
