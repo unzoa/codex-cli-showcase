@@ -7374,7 +7374,8 @@ function setCwd(path) {
   renderComposerGit()
   const cwdEl = document.querySelector('#cwd')
   if (cwdEl) {
-    const nextText = state.cwd || '—'
+    // 左侧栏工作目录只显示路径最后一段，完整路径放 title 工具提示上，避免长路径溢出
+    const nextText = pathBasename(state.cwd) || state.cwd || '—'
     if (cwdEl.textContent !== nextText) cwdEl.textContent = nextText
     const nextTitle = state.cwd || ''
     if (cwdEl.title !== nextTitle) cwdEl.title = nextTitle
@@ -7387,18 +7388,48 @@ function setCwd(path) {
   }
 }
 
+// 工作目录弹窗的路径工具：同时兼容 Unix 的斜杠与 Windows 的反斜杠分隔符
+const WINDOWS_PATH_RE = /^[A-Za-z]:/
+
+function isWindowsPath(path) {
+  return WINDOWS_PATH_RE.test(String(path ?? ''))
+}
+
+// 输入框手填的路径先做规整：D: 补成 D:\，Windows 路径里的正斜杠统一换成反斜杠
+function normalizeDirPath(value) {
+  const path = String(value ?? '').trim()
+  if (!path) return ''
+  if (!isWindowsPath(path)) return path
+  const unified = path.replace(/\//g, '\\')
+  return /^[A-Za-z]:$/.test(unified) ? `${unified}\\` : unified
+}
+
+// 返回上一级目录；Windows 盘符根（如 D:\）再往上一级是「我的电脑」磁盘列表，用 null 表示这一层
 function parentDir(path) {
   if (!path || path === '/') return '/'
+  if (isWindowsPath(path)) {
+    // 去掉末尾分隔符后只剩盘符（D:\）说明已到磁盘根，交给调用方展示磁盘列表
+    const normalized = path.replace(/[\\/]+$/, '')
+    if (/^[A-Za-z]:$/.test(normalized)) return null
+    const index = Math.max(normalized.lastIndexOf('\\'), normalized.lastIndexOf('/'))
+    // 只有盘符前缀（D:xxx 这类异常写法）时回到磁盘根
+    return index <= 2 ? `${normalized.slice(0, 2)}\\` : normalized.slice(0, index)
+  }
   const parts = path.split('/').filter(Boolean)
   parts.pop()
   return `/${parts.join('/')}`
 }
 
-const joinPath = (base, name) => `${base === '/' ? '' : base.replace(/\/$/, '')}/${name}`
+// 拼接子目录路径：分隔符跟随 base，保证 D:\ 拼出来是 D:\Users 而不是 D:\\Users 或混用 /
+function joinPath(base, name) {
+  if (!base) return name
+  if (isWindowsPath(base)) return `${base.replace(/\//g, '\\').replace(/\\+$/, '')}\\${name}`
+  return `${base.replace(/\/+$/, '')}/${name}`
+}
 
-// 目录浏览弹窗：fs/readDirectory 列出子目录，逐级进入或手动输入路径
+// 目录浏览弹窗：fs/readDirectory 列出子目录，逐级进入或手动输入路径；
+// 「上一级」可以一直退到「我的电脑」磁盘列表（Windows）或根目录（Unix）
 async function openCwdPicker() {
-  let current = state.cwd || '/'
   const modal = openModal(`
     <div class="modal-title">选择工作目录</div>
     <div class="dir-nav">
@@ -7413,16 +7444,26 @@ async function openCwdPicker() {
 
   const listEl = modal.querySelector('.dir-list')
   const pathInput = modal.querySelector('.dir-path')
+  const upBtn = modal.querySelector('[data-up]')
+  const confirmBtn = modal.querySelector('[data-confirm]')
+  // current 为 null 表示停在「我的电脑」磁盘列表层，这一层没有可选的目录
+  let current = null
+  // 磁盘根由本地服务探测（Windows 是各盘符，其它平台只有 /），首次进入磁盘列表时缓存
+  let roots = null
 
   const load = async (path) => {
     current = path
     pathInput.value = path
+    pathInput.placeholder = ''
+    confirmBtn.disabled = false
+    upBtn.disabled = path === '/'
     listEl.innerHTML = '<div class="dir-empty">加载中…</div>'
     try {
       // 直接用 client.request，读取失败只提示在弹窗内，不污染对话流
       const res = await client.request('fs/readDirectory', { path })
+      // 以 . 开头的目录（如 ~/.codex、.git）也要列出来，用户经常要选到这类隐藏目录
       const dirs = (res.entries || [])
-        .filter((entry) => entry.isDirectory && !entry.fileName.startsWith('.'))
+        .filter((entry) => entry.isDirectory)
         .sort((a, b) => a.fileName.localeCompare(b.fileName))
       listEl.innerHTML = dirs.length
         ? dirs
@@ -7437,24 +7478,59 @@ async function openCwdPicker() {
     }
   }
 
+  // 「我的电脑」层：列出磁盘根，从盘符根再按「上一级」或直接点盘符都会到这里
+  const loadRoots = async () => {
+    current = null
+    pathInput.value = ''
+    pathInput.placeholder = '我的电脑'
+    confirmBtn.disabled = true
+    upBtn.disabled = true
+    if (!roots) {
+      listEl.innerHTML = '<div class="dir-empty">加载中…</div>'
+      try {
+        const res = await client.fsRoots()
+        roots = Array.isArray(res?.roots) ? res.roots : []
+      } catch (error) {
+        roots = []
+        listEl.innerHTML = `<div class="dir-empty">读取磁盘失败：${escapeHtml(error.message)}</div>`
+        return
+      }
+    }
+    listEl.innerHTML = roots.length
+      ? roots.map((root) => `<div class="dir-row" data-path="${escapeHtml(root)}">💽 ${escapeHtml(root)}</div>`).join('')
+      : '<div class="dir-empty">没有可用的磁盘</div>'
+  }
+
   listEl.addEventListener('click', (e) => {
     const row = e.target.closest('[data-path]')
     if (row) load(row.dataset.path)
   })
-  modal.querySelector('[data-up]').addEventListener('click', () => load(parentDir(current)))
+  upBtn.addEventListener('click', () => {
+    const up = parentDir(current)
+    if (up === null) loadRoots()
+    else if (up !== current) load(up)
+  })
   pathInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      load(pathInput.value.trim() || '/')
-    }
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    // 停在「我的电脑」层时输入框为空，直接回车不做跳转，避免去读一个无效路径
+    const next = normalizeDirPath(pathInput.value)
+    if (next) load(next)
   })
   modal.querySelector('[data-cancel]').addEventListener('click', closeModal)
-  modal.querySelector('[data-confirm]').addEventListener('click', () => {
+  confirmBtn.addEventListener('click', () => {
+    if (!current) return
     setCwd(current)
     closeModal()
   })
 
-  await load(current)
+  if (state.cwd) {
+    await load(state.cwd)
+    return
+  }
+  // 没有已选目录时：先探测磁盘根，Windows 落在「我的电脑」列表，其它平台直接进根目录
+  await loadRoots()
+  if (roots.length && !isWindowsPath(roots[0])) await load(roots[0])
 }
 
 // ---------- 会话管理 ----------
@@ -7528,8 +7604,16 @@ async function renameThread(threadId, name) {
 }
 
 // 项目默认取目录最后一段作为名称；根目录与缺失目录保留可读名称
+// 路径分隔符同时兼容 Unix 的 / 与 Windows 的 \，保证 Windows 路径也能取到最后一段
+function pathBasename(path) {
+  return String(path ?? '')
+    .split(/[\\/]/)
+    .filter(Boolean)
+    .pop() || ''
+}
+
 function defaultProjectName(cwd) {
-  return cwd.split('/').filter(Boolean).pop() || cwd || '未指定项目'
+  return pathBasename(cwd) || cwd || '未指定项目'
 }
 
 // 项目展示名优先使用用户自定义名称，没有自定义时回落到目录名

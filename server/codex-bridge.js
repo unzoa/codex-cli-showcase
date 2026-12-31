@@ -14,6 +14,7 @@ import {
   renameSync,
   symlinkSync,
   watch,
+  writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -25,6 +26,37 @@ import { resolveCodexCli } from './codex-cli.js'
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex')
 
 const execFileAsync = promisify(execFile)
+
+// Windows 下把可执行文件 + 参数解析成 spawn 真正要用的命令。
+// npm 全局安装的 codex 是 codex.cmd/.bat 包装，遇到带空格路径时经 cmd 启动会被按空格拆开，
+// 这里解析 shim 底层调用的 node 脚本，直接 spawn node.exe + 脚本，绕开 cmd 引号规则。
+function resolveSpawnTarget(cliPath, args) {
+  const isWinShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cliPath)
+  if (isWinShim) {
+    const nodeTarget = resolveWindowsShim(cliPath)
+    if (nodeTarget) {
+      return { command: nodeTarget.node, args: [nodeTarget.script, ...args], shell: false }
+    }
+  }
+  // 非 shim 或 shim 解析失败时，保留原逻辑：.cmd/.bat 经 shell 启动，其余直接 spawn
+  return { command: cliPath, args, shell: isWinShim }
+}
+
+// 解析 npm 生成的 .cmd/.bat shim，取出它最终要执行的 node 脚本与 node 可执行文件。
+// shim 形如：IF EXIST "%dp0%\node.exe" (...) & "%_prog%" "%dp0%\node_modules\<pkg>\bin\<file>.js" %*
+function resolveWindowsShim(cliPath) {
+  try {
+    const content = readFileSync(cliPath, 'utf8')
+    const rel = content.match(/node_modules[\\/][^"\s]+\.js/)
+    if (!rel) return null
+    const script = join(dirname(cliPath), rel[0])
+    if (!existsSync(script)) return null
+    const node = join(dirname(cliPath), 'node.exe')
+    return { node: existsSync(node) ? node : 'node', script }
+  } catch {
+    return null
+  }
+}
 
 // profile 列表与 cx -s 保持一致：取 ~/.codex/auth/*.json 的文件名（去后缀），按版本号顺序排序
 export function listProfiles() {
@@ -40,19 +72,220 @@ export function listProfiles() {
   return names.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
 }
 
-// 当前 profile：auth.json 软链指向 ~/.codex/auth/<name>.json 时取 <name>，否则返回 null
-export function currentProfile() {
+// 当前 profile：auth.json 以软链（macOS/Linux）或以路径文本（Windows 原生）指向
+// ~/.codex/auth/<name>.json，能解析出指向 auth 目录下的文件时取 <name>，否则返回 null
+
+// Windows 上 codex CLI 的 profile 切换依赖符号链接，但普通 Windows 用户
+// （未开开发者模式 / 非管理员）创建符号链接会 EPERM，终端 `cx -s` 同样会失败。
+// 因此 Windows 上退而求其次：把目标 profile 的 JSON 凭据直接写入 auth.json
+// （codex 按 JSON 读取 key，等价于软链效果），另存一个 sidecar 记录当前 profile 名，
+// 供本 App 在 currentProfile() 里回显与按 profile 隔离会话偏好。
+function activeProfileFile() {
+  return join(codexHome(), '.active-profile')
+}
+
+// 读取 sidecar 里记录的当前 profile 名；不存在或名字不合法时返回 null
+function readActiveProfileFromSidecar() {
   try {
-    const authDir = realpathSync(join(codexHome(), 'auth'))
-    const target = realpathSync(join(codexHome(), 'auth.json'))
-    if (dirname(target) !== authDir) return null
-    return basename(target).replace(/\.json$/, '')
+    const raw = readFileSync(activeProfileFile(), 'utf8').trim()
+    return raw && listProfiles().includes(raw) ? raw : null
   } catch {
     return null
   }
 }
 
-// 等价于终端执行 `cx -s <name>`：把 auth.json 软链切到目标账号，并同步顶层 config.toml
+export function currentProfile() {
+  // 1) 软链模式：auth.json 是符号链接，realpath 直接落到 auth/<name>.json
+  try {
+    const authDir = realpathSync(join(codexHome(), 'auth'))
+    const target = realpathSync(join(codexHome(), 'auth.json'))
+    if (dirname(target) === authDir && basename(target).endsWith('.json')) {
+      return basename(target).replace(/\.json$/, '')
+    }
+  } catch {
+    // auth.json 缺失或不是软链时，继续尝试路径文本 / sidecar 模式
+  }
+  // macOS/Linux 只有软链一种语义：软链不在就说明当前没有选中 profile（例如用户直接
+  // 跑 codex login 把 auth.json 写成了普通 JSON），不能再用 sidecar 回显旧的 profile 名
+  if (process.platform !== 'win32') return null
+  // 2) Windows 原生路径文本模式：auth.json 内容是 auth/<name>.json 的绝对路径
+  const fromPathText = currentProfileFromPathText()
+  if (fromPathText) return fromPathText
+  // 3) sidecar 记录：Windows 把凭据 JSON 写入 auth.json 后，靠它回显当前 profile 名
+  return readActiveProfileFromSidecar()
+}
+
+// Windows 上 codex CLI 的原生 profile 机制：把当前 profile 的绝对路径以文本写入 auth.json
+// （无权限创建符号链接也能工作）。这里读取该文本并校验它确实指向 auth/ 下的某个 profile。
+function currentProfileFromPathText() {
+  try {
+    const authDir = realpathSync(join(codexHome(), 'auth'))
+    const raw = readFileSync(join(codexHome(), 'auth.json'), 'utf8').trim()
+    if (!raw) return null
+    const target = realpathSync(raw)
+    if (dirname(target) === authDir && basename(target).endsWith('.json')) {
+      return basename(target).replace(/\.json$/, '')
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+// Windows 上把 auth.json 从「路径文本」（旧版不可读）自愈为「凭据 JSON」+ sidecar。
+// 旧版曾把目标 profile 的绝对路径以文本写入 auth.json，而 codex 按 JSON 解析该文件会失败、
+// 读不到任何 key，直接向上游返回 401。这里在启动时检测并迁移：若 auth.json 是指向
+// auth/ 下某个 profile 的路径文本，就改写为凭据 JSON 并同步 sidecar，让 codex 真正读到 key。
+function healWindowsAuthIfPathText() {
+  if (process.platform !== 'win32') return
+  const authJson = join(codexHome(), 'auth.json')
+  // 已是软链指向 auth/<name>.json（正常语义，codex 能读）则不动
+  try {
+    const authDir = realpathSync(join(codexHome(), 'auth'))
+    const target = realpathSync(authJson)
+    if (dirname(target) === authDir && basename(target).endsWith('.json')) return
+  } catch {
+    // 非软链，继续走路径文本判断
+  }
+  const name = currentProfileFromPathText()
+  if (!name) return // 不是路径文本模式，无需迁移
+  const profilePath = join(codexHome(), 'auth', `${name}.json`)
+  try {
+    const content = readFileSync(profilePath, 'utf8')
+    const tmp = join(codexHome(), `.auth.json.${process.pid}.${Date.now()}`)
+    writeFileSync(tmp, content, 'utf8')
+    renameSync(tmp, authJson)
+    const sidecar = activeProfileFile()
+    const sidecarTmp = `${sidecar}.tmp-${process.pid}`
+    writeFileSync(sidecarTmp, name, 'utf8')
+    renameSync(sidecarTmp, sidecar)
+  } catch {
+    // 迁移失败则保持现状，不阻塞启动
+  }
+}
+
+// 依据 profile 的 key 格式推断它属于哪个供应商，用于切换时同步 config.toml 的 model_provider。
+// 只识别有把握的格式；识别不出时返回 null（保持现状，不强改配置）。
+//   DeepSeek：sk- 后跟 32 位十六进制（共 35 位）
+//   Ark/Volcengine：ark- 开头
+function providerForProfile(name) {
+  let key = ''
+  try {
+    const j = JSON.parse(readFileSync(join(codexHome(), 'auth', `${name}.json`), 'utf8'))
+    key = String(j.OPENAI_API_KEY || j.api_key || '').trim()
+  } catch {
+    return null
+  }
+  if (/^sk-[0-9a-f]{32}$/i.test(key)) return 'deepseek'
+  if (/^ark-/i.test(key)) return 'volcengine-coding-plan'
+  return null
+}
+
+// 只改 config.toml 顶层的 model_provider 一行，其余内容（注释、model、各 provider 段）原样保留。
+// 找不到该行或写入失败时不报错，不影响切换本身。
+function syncModelProviderTo(providerId) {
+  const file = join(codexHome(), 'config.toml')
+  let text
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return
+  }
+  const lineRe = /^(\s*)model_provider\s*=\s*"[^"]*"\s*(?=\r?\n|$)/m
+  if (!lineRe.test(text)) return
+  text = text.replace(lineRe, (m, indent) => `${indent}model_provider = "${providerId}"`)
+  try {
+    const tmp = `${file}.tmp-${process.pid}`
+    writeFileSync(tmp, text, 'utf8')
+    renameSync(tmp, file)
+  } catch {
+    // 写入失败则忽略，保持原配置
+  }
+}
+
+// 读取 profile 对应的独立 <name>.config.toml（Mac 上 cx-sync.py 用的就是这份），
+// 提取切换该 profile 时应写回主配置的目标值：顶层 model / model_provider /
+// model_reasoning_effort，以及对应 [model_providers.<id>] 段的 base_url。
+// 个人版（qiye-old）与 企业版（qiye / qiye-Mr-Tian）的 base_url 不同
+// （coding/v3 vs plan/v3），只有按 profile 各自读这份文件才能拿到正确的端点。
+// 文件不存在时返回 null，由调用方退回按 key 格式推断的 providerForProfile 逻辑。
+function readProfileTarget(name) {
+  const file = join(codexHome(), `${name}.config.toml`)
+  let text
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+  const top = {}
+  const topKey = (k) => {
+    const m = text.match(new RegExp(`^\\s*${k}\\s*=\\s*"([^"]*)"`, 'm'))
+    if (m) top[k] = m[1]
+  }
+  topKey('model')
+  topKey('model_provider')
+  topKey('model_reasoning_effort')
+  if (!top.model_provider) return null
+  // 取该 profile 所用 provider 段里的 base_url（存在才带回）
+  const id = top.model_provider
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const secStart = text.search(new RegExp(`^\\[model_providers\\.${escaped}\\]\\s*$`, 'm'))
+  if (secStart >= 0) {
+    const rest = text.slice(secStart + 1)
+    const nextSec = rest.search(/^\[[^\]]+\]\s*$/m)
+    const sec = nextSec >= 0 ? rest.slice(0, nextSec) : rest
+    const bm = sec.match(/^\s*base_url\s*=\s*"([^"]+)"/m)
+    if (bm) top.baseUrl = bm[1]
+  }
+  return top
+}
+
+// 把 profile 的目标配置有选择地写回主 config.toml：只改顶层的 model /
+// model_provider / model_reasoning_effort，以及对应 [model_providers.<id>] 段的 base_url，
+// 其余内容（MCP、项目信任、tui、注释等）原样保留。找不到目标行或写入失败时不报错。
+function syncProfileConfigToMain(target) {
+  const file = join(codexHome(), 'config.toml')
+  let text
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return
+  }
+  // 顶层键值替换
+  for (const k of ['model', 'model_provider', 'model_reasoning_effort']) {
+    if (typeof target[k] !== 'string') continue
+    const re = new RegExp(`^(\\s*)${k}\\s*=\\s*"[^"]*"`, 'm')
+    if (!re.test(text)) continue
+    text = text.replace(re, (m, indent) => `${indent}${k} = "${target[k]}"`)
+  }
+  // 供应商段内 base_url 替换
+  if (target.baseUrl && target.model_provider) {
+    const id = target.model_provider
+    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const headerRe = new RegExp(`^(\\[model_providers\\.${escaped}\\]\\s*$)`, 'm')
+    const headerMatch = text.match(headerRe)
+    if (headerMatch) {
+      const start = text.indexOf(headerMatch[1]) + headerMatch[1].length
+      const after = text.slice(start)
+      const nextSec = after.search(/^\[[^\]]+\]\s*$/m)
+      const secText = nextSec >= 0 ? after.slice(0, nextSec) : after
+      const baseRe = /^(\s*)base_url\s*=\s*"[^"]*"/m
+      if (baseRe.test(secText)) {
+        const replaced = secText.replace(baseRe, (m2, indent) => `${indent}base_url = "${target.baseUrl}"`)
+        text = text.slice(0, start) + replaced + text.slice(start + secText.length)
+      }
+    }
+  }
+  try {
+    const tmp = `${file}.tmp-${process.pid}`
+    writeFileSync(tmp, text, 'utf8')
+    renameSync(tmp, file)
+  } catch {
+    // 写入失败则忽略，保持原配置
+  }
+}
+
+// 等价于终端执行 `cx -s <name>`：把 auth.json 指向目标账号，并同步顶层 config.toml
 export async function switchProfile(name) {
   if (typeof name !== 'string' || !/^[A-Za-z0-9._-]+$/.test(name)) {
     throw new Error('无效的 profile 名称')
@@ -73,18 +306,52 @@ export async function switchProfile(name) {
   // 与 cx 函数一致：用 cx-sync.py 把 profile 的 model / provider / 推理强度写回顶层配置
   // 先同步配置再切软链：避免文件监听在 auth.json 已变、config.toml 还没写完时提前重启 app-server
   const syncScript = join(codexHome(), 'cx-sync.py')
-  if (existsSync(syncScript)) {
+  const hasSyncScript = existsSync(syncScript)
+  if (hasSyncScript) {
     // cx-sync.py 用 Path.home() 定位 ~/.codex；CODEX_HOME 指向自定义的 .codex 目录时同步修正 HOME
     const env = { ...process.env }
     if (basename(codexHome()) === '.codex') env.HOME = dirname(codexHome())
     await execFileAsync('python3', [syncScript, name], { env })
   }
 
-  // 先建临时软链再 rename 覆盖，避免先删后建出现 auth.json 短暂缺失
+  // 依据 profile 的独立 <name>.config.toml（等价 cx-sync.py 的结果）同步主配置：
+  // 顶层 model / model_provider / model_reasoning_effort，以及对应供应商段的 base_url。
+  // 企业版（plan/v3）与个人版（coding/v3）端点不同，必须按 profile 各自取这份配置。
+  // 没有独立配置文件时，退回按 key 格式推断供应商（providerForProfile）。
+  // 先同步配置再切 auth.json，避免文件监听在 auth.json 已变、config.toml 还没写完时提前重启。
+  // 只在没有 cx-sync.py 时才用这套 JS 兜底：macOS 上 cx-sync.py 已是权威实现，
+  // 再跑一遍可能把脚本刚写好的 model_provider 按 key 前缀误判改掉，也会把软链形式的
+  // config.toml 覆盖成普通文件
+  if (!hasSyncScript) {
+    const profileTarget = readProfileTarget(name)
+    if (profileTarget) {
+      syncProfileConfigToMain(profileTarget)
+    } else {
+      const providerId = providerForProfile(name)
+      if (providerId) syncModelProviderTo(providerId)
+    }
+  }
+
   const authJson = join(codexHome(), 'auth.json')
   const tempLink = join(codexHome(), `.auth.json.${process.pid}.${Date.now()}`)
-  symlinkSync(target, tempLink)
+  if (process.platform === 'win32') {
+    // Windows 上创建符号链接会 EPERM（普通用户 / 未开开发者模式）。
+    // 直接把目标 profile 的 JSON 凭据写入 auth.json：codex 按 JSON 读取 key，
+    // 效果等价于软链指向 auth/<name>.json，先写临时文件再 rename 保证原子覆盖。
+    writeFileSync(tempLink, readFileSync(target, 'utf8'), 'utf8')
+  } else {
+    // macOS/Linux 与终端 cx -s 一致：把 auth.json 软链切到目标账号
+    symlinkSync(target, tempLink)
+  }
   renameSync(tempLink, authJson)
+  // 记录当前 profile 名，仅 Windows 需要：那边 auth.json 写的是凭据 JSON，没有软链可认，
+  // 靠 sidecar 供 currentProfile 回显与前端按 profile 隔离；macOS/Linux 软链已能识别
+  if (process.platform === 'win32') {
+    const sidecar = activeProfileFile()
+    const sidecarTmp = `${sidecar}.tmp-${process.pid}`
+    writeFileSync(sidecarTmp, name, 'utf8')
+    renameSync(sidecarTmp, sidecar)
+  }
   return { profiles: listProfiles(), current: currentProfile() }
 }
 
@@ -128,6 +395,9 @@ export class CodexBridge {
     // #launch 需要先等本地代理监听端口，期间可能被再次调用，用 launching 防止重复拉起子进程
     if (this.child || this.launching) return this.ready
 
+    // 启动前自愈：Windows 上把旧版「路径文本」auth.json 迁移为凭据 JSON，
+    // 避免 codex 读不到 key 直接返回 401（详见 healWindowsAuthIfPathText 注释）
+    healWindowsAuthIfPathText()
     this.profileHash = codexProfileHash()
     this.launching = true
     this.ready = this.#launch()
@@ -151,10 +421,14 @@ export class CodexBridge {
     const args = await this.#prepareProxyArgs()
     // 可执行文件路径可配置（设置页 / CODEX_CLI_PATH / 自动探测），不再假定固定路径
     const cliPath = resolveCodexCli()
-    const child = spawn(cliPath, [...args, 'app-server', '--stdio'], {
+    // Windows 下 npm 全局安装的是 codex.cmd/.bat 包装。带空格的路径（如 "C:\Program Files\..."）
+    // 经 shell 启动时会被 cmd 按空格拆开（'C:\Program' 不是内部或外部命令），而 node 的
+    // spawn 又会把命令里内嵌的引号转义成 \"，导致手动加引号也失效。
+    // 可靠做法：解析 shim 底层真正调用的 node 脚本，直接 spawn node.exe + 脚本，绕开 cmd 引号规则。
+    const target = resolveSpawnTarget(cliPath, [...args, 'app-server', '--stdio'])
+    const child = spawn(target.command, target.args, {
       stdio: ['pipe', 'pipe', 'pipe'],
-      // Windows 下 npm 全局安装的是 codex.cmd，必须经 shell 才能启动
-      shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(cliPath),
+      shell: target.shell,
     })
     this.child = child
 

@@ -3,7 +3,7 @@
  * 把浏览器消息桥接到 codex app-server。
  */
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
 import {
@@ -36,6 +36,18 @@ import {
   pushGit,
   resolveGitConflict,
 } from './git-branch.js'
+
+// 工作目录弹窗的「我的电脑」层：Windows 盘符不固定，逐个探测 A-Z 收集存在的磁盘根；
+// 其它平台只有 / 一个根目录，直接返回它
+function listFsRoots() {
+  if (process.platform !== 'win32') return ['/']
+  const roots = []
+  for (let code = 65; code <= 90; code++) {
+    const root = `${String.fromCharCode(code)}:\\`
+    if (existsSync(root)) roots.push(root)
+  }
+  return roots
+}
 
 export function codexAppServer() {
   const token = randomBytes(24).toString('hex')
@@ -215,6 +227,11 @@ export function codexAppServer() {
                 error: { message: error?.message || '读取文档列表失败', code: null },
               })
             }
+          }
+
+          // 工作目录弹窗「上一级」退到顶时的磁盘列表：由本地服务探测，不经过 codex app-server
+          if (message.t === 'fs-roots') {
+            send({ t: 'res', id: message.id, result: { roots: listFsRoots() } })
           }
 
           if (message.t === 'doc-content') {

@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 
 const isWindows = process.platform === 'win32'
 
@@ -31,10 +31,16 @@ function expandHome(input) {
   return input
 }
 
+// Windows 下 node 的 spawn 只能直接启动 .exe/.cmd/.bat/.com；
+// .ps1 和无扩展名的 sh 脚本（npm 生成的 unix 包装）都不能被直接 spawn。
+// 若不按可执行扩展名过滤，自动探测或设置页会保存一个必然启动失败的路径。
+const WINDOWS_EXEC_EXT = new Set(['.exe', '.cmd', '.bat', '.com'])
+
 // 可执行文件校验：存在、是文件、非 Windows 下还要有执行权限
 function isExecutableFile(file) {
   try {
     if (!statSync(file).isFile()) return false
+    if (isWindows && !WINDOWS_EXEC_EXT.has(extname(file).toLowerCase())) return false
     if (!isWindows) accessSync(file, constants.X_OK)
     return true
   } catch {
@@ -103,7 +109,9 @@ function detectCodexCli() {
 // 读配置文件：不存在或损坏时返回空对象，不影响自动探测
 function readConfigFile() {
   try {
-    const raw = JSON.parse(readFileSync(configFile(), 'utf8'))
+    // Windows 下不少编辑器/脚本会用带 BOM 的 UTF-8 写 JSON，BOM 会让 JSON.parse 直接抛错，
+    // 导致已保存的 codexCliPath 读不出来（静默回落到自动探测）。这里先剥掉开头的 BOM。
+    const raw = JSON.parse(readFileSync(configFile(), 'utf8').replace(/^\uFEFF/, ''))
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   } catch {
     return {}
