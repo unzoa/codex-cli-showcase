@@ -24,6 +24,7 @@ import {
 import { openInVsCode } from './open-in-editor.js'
 import { listDocs, openDocInSystemBrowser, readDoc } from './doc-registry.js'
 import { readRoleSkills, writeRoleSkills } from './role-skills-store.js'
+import { readDisabledRoles, writeDisabledRoles } from './role-enabled-store.js'
 import { readSessionPipelines, writeSessionPipeline, writeTaskReport } from './session-pipeline-store.js'
 import { listSkills, watchSkills } from './skill-registry.js'
 import {
@@ -265,6 +266,15 @@ export function codexAppServer() {
           if (message.t === 'role-skills-save') {
             const overrides = writeRoleSkills(message.overrides)
             broadcast({ t: 'role-skills', overrides })
+          }
+
+          if (message.t === 'role-enabled-get') {
+            send({ t: 'role-enabled', disabled: readDisabledRoles() })
+          }
+
+          if (message.t === 'role-enabled-save') {
+            const disabled = writeDisabledRoles(message.disabled)
+            broadcast({ t: 'role-enabled', disabled })
           }
 
           // 输入框顶部的 git 操作：分支列表 / 切换分支 / merge / 冲突解决 / push，

@@ -321,6 +321,39 @@
   border-radius: 10px;
 }
 
+/* 人员页禁用态卡片：整体降透明度 + 虚线边框，一眼区分已停用角色 */
+.info-card.disabled {
+  border-style: dashed;
+  opacity: 0.62;
+}
+
+/* 人员页启用 / 禁用开关：放在卡片头右侧，可随时切回 */
+.role-enable-toggle {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 9px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.role-enable-toggle:hover {
+  color: var(--text);
+  border-color: var(--accent-border);
+}
+
+/* 已禁用卡片上的「开启」按钮：用强调色提示可恢复启用 */
+.role-enable-toggle.off {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
 .info-card-head {
   display: flex;
   align-items: center;
@@ -591,6 +624,8 @@
   color: var(--conversation-text);
   /* 滚动条出现/消失时保持内容宽度不变，避免 Markdown 重新排版造成闪动 */
   scrollbar-gutter: stable;
+  /* 关闭浏览器滚动锚定：内容增长时浏览器会自动改 scrollTop，与 JS 自动跟随打架并误触发 scroll 监听 */
+  overflow-anchor: none;
   /* 右侧留出空间给滚动条与轮次书签轨道，避免刻度压到用户气泡上 */
   /* 底部留白：12px 基础间距 + 输入框上方悬浮标签行（24px 高 + 8px 间距），避免末条消息被标签遮挡 */
   /* 顶部留白：20px 基础间距 + --workflow-panel-offset（步骤折叠面板展开时由 main.js 写入的面板高度），
@@ -3544,8 +3579,8 @@
   align-items: center;
   gap: 5px;
   height: 24px;
-  margin: 0 10px;
-  padding: 0 10px;
+  margin: 0 5px;
+  padding: 0 7px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 7px;
@@ -3559,15 +3594,15 @@
   transition: background 0.12s, color 0.12s, border-color 0.12s, opacity 0.12s;
 }
 
-/* 面包屑分隔符 ›，画在每段左侧，落在 10px margin 的空隙里，不占点击区域 */
+/* 角色之间的分隔符 |，画在相邻步骤的空隙正中，不占点击区域 */
 .workflow-step + .workflow-step::before {
-  content: '›';
+  content: '|';
   position: absolute;
-  left: -13px;
+  left: -7px;
   top: 50%;
   transform: translateY(-50%);
   color: var(--text-faint);
-  font-size: 13px;
+  font-size: 11px;
   line-height: 1;
   pointer-events: none;
 }

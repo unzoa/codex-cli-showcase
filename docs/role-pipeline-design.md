@@ -7,7 +7,7 @@
 > 2026-12-31 更新：角色流水线新增「UI设计师」（id `uidesign`），绑定 `oil-ui` skill，负责界面设计、改进与评审；步骤条顺序为 项目经理 → 产品经理 → 文档对接助理 → UI设计师 → 程序员 → 测试工程师。
 
 > 状态：已确认；一期（MVP）已实现，见文末「一期实现落点」。
-> 配套：[docs/workflow.json](./workflow.json)（九阶段数据源）、[docs/workflow-analysis.md](./workflow-analysis.md)（九阶段分析）。
+> 配套：[docs/workflow.json](./workflow.json)（十阶段数据源）、[docs/workflow-analysis.md](./workflow-analysis.md)（九阶段分析）。
 > 2026-12-30 更新：流程控制区已改为互斥的「审批流转」「快速模式」两个 switch；新流程默认开启快速模式，本轮运行中不可切换。快速模式跳过角色间手动审批并连续执行到测试员工结束，仅保留运行中 / 失败状态且不显示审批卡片；工具级审批不变。权威口径见 [快速模式开关需求文档](../CHANGE_LOG/codex-cli-showcase/快速模式开关/需求文档.md) 与 [开发文档-v2](../CHANGE_LOG/codex-cli-showcase/快速模式开关/快速模式开关开发文档-v2.md)。
 
 ## 一句话总览
@@ -18,19 +18,19 @@
 
 现状是**被动识别**的阶段标签：
 
-- [docs/workflow.json](./workflow.json) 定义 9 个阶段；[src/main.js](../src/main.js) 用关键词 + AI 复核猜当前活跃阶段；步骤条只做展示，没有任何门禁，下一阶段随时可开始。
+- [docs/workflow.json](./workflow.json) 定义 10 个阶段；[src/main.js](../src/main.js) 用关键词 + AI 复核猜当前活跃阶段；步骤条只做展示，没有任何门禁，下一阶段随时可开始。
 - 会话状态只有内存里的 `workflowByThread`（见 `src/main.js` 的 `state` 定义），没有持久化的流程状态。
 - 已有的命令 / 文件写入 / 权限审批是 Codex 的**工具级审批**，和本设计的**里程碑审批**是两回事，互不替代。
 
-本设计做的事：把“猜阶段”升级为由状态机推进的“角色流水线”；九阶段保留为每个角色内部的细步骤。
+本设计做的事：把“猜阶段”升级为由状态机推进的“角色流水线”；十阶段保留为每个角色内部的细步骤。
 
 ## 角色与阶段映射
 
-| 角色 | id | 负责的九阶段 | 核心 skills | 输入 | 交付物 | 完成标准（DoD） |
+| 角色 | id | 负责的阶段 | 核心 skills | 输入 | 交付物 | 完成标准（DoD） |
 | --- | --- | --- | --- | --- | --- | --- |
 | 需求整理员工 | `req` | 需求采集 | zentao-task-to-reqdoc | 需求入口（禅道链接 / 手动文本 / 本地文档路径） | `需求文档.md`、图片和附件/、extraction.json | 需求文档存在；禅道来源图片必须落盘；待确认项标注出处；交接单完整 |
 | 文档对接员工 | `doc` | 文档基线、接口对齐 | doc-priority-baseline、api-doc-alignment | 需求文档 | `开发文档-vN.md`、冲突裁决表、`对接/1/待确认v1.md` | 开发文档本轮有更新；冲突有裁决表；待确认清单只含未解决项 |
-| UI设计师 | `uidesign` | 不占九阶段 | oil-ui | 设计需求、页面现状 | 设计说明、设计稿或可运行界面 | 设计方向明确；视觉验收基于真实截图；交接单完整 |
+| UI设计师 | `uidesign` | uidesign（界面设计） | oil-ui | 设计需求、页面现状 | 设计说明、设计稿或可运行界面 | 设计方向明确；视觉验收基于真实截图；交接单完整 |
 | 开发程序员 | `dev` | 编码实现、专项能力、BUG 记录 | reuse-first、tiger-vue2、vue2-syntax-contract、comment-code、frontend-no-dev-server | 开发文档、待确认结论 | 代码改动、ESLint 结果、bugs.md、开发文档回写 | 有代码改动（fileChange）；ESLint 已跑；bugs.md 条目已记；开发文档已回写 |
 | 测试员工 | `qa` | 校验清单 | page-check-tree、bug-tree-record | 需求文档、开发文档、改动清单 | `todo-tree.md`、bugs.md 回标、回归结论 | todo-tree 存在且每条可肉眼判定；bugs.md 已回标 |
 

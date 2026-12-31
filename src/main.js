@@ -487,7 +487,7 @@ document.querySelector('#app').innerHTML = `
         </header>
         <div class="app-page-body">
           <div class="page-content">
-            <p class="app-page-desc">会话级流水线的角色配置。默认值来自 docs/roles.json，绑定 Skill 可在本页运行时插拔：把下载的 skill 放入 Codex 配置目录的 skills/（默认 ~/.codex/skills/，可用 CODEX_HOME 指定）后，「+ 绑定 Skill」即可绑给任意角色，保存后模型派发会按新绑定注入。</p>
+<p class="app-page-desc">会话级流水线的角色配置。默认值来自 docs/roles.json；每个角色可在此禁用 / 开启，禁用后项目经理在主页不会再指派给该角色（步骤条与指派卡片同步变化）。绑定 Skill 可在本页运行时插拔：把下载的 skill 放入 Codex 配置目录的 skills/（默认 ~/.codex/skills/，可用 CODEX_HOME 指定）后，「+ 绑定 Skill」即可绑给任意角色，保存后模型派发会按新绑定注入。</p>
             <div class="info-card-list" id="people-list"></div>
           </div>
         </div>
@@ -1142,6 +1142,8 @@ const state = {
   todos: [],
   // 【人员】页可插拔 skill：服务端 role-skills 覆盖表（roleId -> skillId[]）与本机 skill 注册表
   roleSkillOverrides: {},
+  // 【人员】页启用 / 禁用状态：被禁用的角色 id 列表，项目经理不会把任务指派给这些角色
+  disabledRoleIds: [],
   skillRegistry: [],
   // skill 注册表是否成功读取过：false 时提示「重启 dev server」而不是「没有可用 skill」
   skillRegistryLoaded: false,
@@ -1203,6 +1205,19 @@ let gitRefreshTimer = 0
 const autoFollow = { on: true }
 // 自动跟随的缓动状态：内容按约 100ms 的节拍增长时，滚动仍按帧逼近最新底部，避免整段页面跟着一起跳
 const autoScroll = { raf: 0, running: false, lastTime: 0, expectedTop: -1 }
+// 程序性写入 scrollTop 后浏览器会在下一帧异步派发 scroll 事件；记录预期位置，
+// 让 scroll 监听能识别并跳过这次「伪用户滚动」（滚动步骤先于 rAF 执行，故用 rAF 清理标记）
+const programmaticScroll = { top: -1, clearRaf: 0 }
+
+function writeConversationScrollTop(top) {
+  programmaticScroll.top = top
+  conversation.scrollTop = top
+  if (programmaticScroll.clearRaf) return
+  programmaticScroll.clearRaf = requestAnimationFrame(() => {
+    programmaticScroll.clearRaf = 0
+    programmaticScroll.top = -1
+  })
+}
 
 function nearBottom() {
   return conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 120
@@ -1237,7 +1252,7 @@ function stepAutoScroll(now) {
   const distance = target - current
   // 距离不足 1px 时直接落底，避免整数滚动位置下亚像素步长推不动而空转
   if (distance <= 1) {
-    if (distance > 0) conversation.scrollTop = target
+    if (distance > 0) writeConversationScrollTop(target)
     autoScroll.running = false
     autoScroll.lastTime = 0
     autoScroll.expectedTop = -1
@@ -1273,7 +1288,7 @@ function maybeScroll(force = false) {
   stopAutoScroll()
   const target = Math.max(0, conversation.scrollHeight - conversation.clientHeight)
   if (Math.abs(conversation.scrollTop - target) <= 1) return
-  conversation.scrollTop = target
+  writeConversationScrollTop(target)
 }
 
 // 滚动时同步跟随状态：自动滚动自身触发的 scroll 不算用户接管；
@@ -1281,7 +1296,15 @@ function maybeScroll(force = false) {
 conversation.addEventListener(
   'scroll',
   () => {
-    if (autoScroll.running && Math.abs(conversation.scrollTop - autoScroll.expectedTop) <= 2) {
+    const top = conversation.scrollTop
+    if (autoScroll.running && Math.abs(top - autoScroll.expectedTop) <= 2) {
+      scheduleActiveTurnMark()
+      return
+    }
+    // 程序性滚动（让位补偿 / 强制落底）也会派发 scroll 事件，位置与预期一致时跳过，
+    // 避免把自动跟随误判成用户接管而永久关掉
+    if (programmaticScroll.top >= 0 && Math.abs(top - programmaticScroll.top) <= 2) {
+      programmaticScroll.top = -1
       scheduleActiveTurnMark()
       return
     }
@@ -1493,7 +1516,7 @@ function renderWelcome() {
 }
 
 // ---------- 工作流步骤条 ----------
-// 数据来自 docs/workflow.json：9 个阶段 + 识别关键词(signals) + 结果规则(results)。
+// 数据来自 docs/workflow.json：10 个阶段 + 识别关键词(signals) + 结果规则(results)。
 // 步骤条贴在标题栏下方常驻；active 阶段由当前会话条目自动识别；点步骤展开动作与结果面板。
 const workflowTrackEl = document.querySelector('#workflow-track')
 const workflowPanelEl = document.querySelector('#workflow-panel')
@@ -1696,11 +1719,11 @@ function parseSkillTriggerWords(description) {
  * 计算某个阶段里哪些 skill 被本轮会话「命中」：用 skill id、name 和触发词去匹配对话证据，
  * 只认用户消息/命令/工具调用/文件变更（不含助手正文，避免总结里复述 skill 名造成误判）。
  * @param {object} stage workflow.json 中的阶段对象
+ * @param {string[]} [skillIds] 覆盖阶段自带的 skill 列表（角色自有阶段用它当前绑定的 skill）
  * @returns {Set<string>} 命中的 skill id 集合；没命中时为空集合
  */
-function workflowSkillHits(stage) {
+function workflowSkillHits(stage, skillIds = stage?.skills || []) {
   const hits = new Set()
-  const skillIds = stage?.skills || []
   if (!skillIds.length) return hits
   // 每个 skill 的匹配词：id、name 和触发词，统一小写做包含匹配
   const registry = skillRegistryById()
@@ -1916,6 +1939,18 @@ const roleById = new Map((rolesConfig.roles || []).map((role) => [role.id, role]
 const roleList = ROLE_ORDER.map((id) => roleById.get(id)).filter(Boolean)
 // 审批模式面向用户指派五名执行员工；项目经理只在快速模式负责指派，不作为审批模式的执行选项
 const USER_ASSIGNABLE_ROLE_IDS = ROLE_ORDER.filter((id) => id !== 'pm')
+// 人员启用状态：被禁用的角色不出现在项目经理的可指派名单里，默认全部启用
+function isRoleEnabled(roleId) {
+  return !state.disabledRoleIds.includes(roleId)
+}
+// 项目经理当前可调用的角色（保持 ROLE_ORDER 顺序，供契约 / 指派卡片 / 解析共用）
+function enabledRoleList() {
+  return roleList.filter((role) => isRoleEnabled(role.id))
+}
+// 审批模式下可选的执行员工 id（排除项目经理，再按启用状态过滤）
+function enabledUserAssignableRoleIds() {
+  return USER_ASSIGNABLE_ROLE_IDS.filter((id) => isRoleEnabled(id))
+}
 // 不归属任何角色的辅助快捷命令（commit / 回复测试等，role 为 aux 的阶段）：
 // 整句命中时跳过角色契约与流水线状态，避免 commit 被当成某个角色的工作提交
 const AUX_QUICK_COMMANDS = new Set(
@@ -2479,6 +2514,16 @@ function classifyIntake(text) {
 }
 
 // ---------- 角色契约隐藏块：拼在发给模型的消息最前，界面展示时剥掉 ----------
+// 项目经理契约里写死的可指派范围（roles.json 中的「可选范围」「六选一」），按人员页当前启用状态动态替换
+function applyPmAssignableContract(line) {
+  const names = enabledRoleList().map((role) => role.name)
+  const range = names.length ? names.join('、') : '暂无启用角色'
+  const choice = names.length ? `<员工名称，${names.length}选一：${names.join(' / ')}>` : '<员工名称，暂无启用角色>'
+  return String(line)
+    .replace(/（可选范围：[^）]*）/, `（可选范围：${range}）`)
+    .replace(/<员工名称，[^>]*>/, choice)
+}
+
 function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode = false, freshCycle = false } = {}) {
   const role = roleById.get(roleId)
   if (!role) return visibleText
@@ -2491,7 +2536,8 @@ function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode
   lines.push('')
   lines.push('【角色契约】')
   // contract 里写死的「必须加载的技能：…」由人员页绑定关系动态生成，避免固定引用失效
-  lines.push(...(role.contract || []).filter((line) => !/^\s*必须加载的技能/.test(line)))
+  const contractLines = (role.contract || []).filter((line) => !/^\s*必须加载的技能/.test(line))
+  lines.push(...(roleId === 'pm' ? contractLines.map(applyPmAssignableContract) : contractLines))
   lines.push(...buildRoleSkillContractLines(role))
   if (kind) lines.push(`本轮需求入口类型：${INTAKE_KIND_LABEL[kind] || kind}`)
   // 快速模式约束放在角色契约块内，既传给模型又不污染对话流中展示给用户的消息
@@ -2608,7 +2654,8 @@ function resolveRoleIdFromText(text) {
   // 在所有角色的候选叫法里取最长命中，保证「产品经理」不会被「经理」类短词抢走
   let best = null
   let bestLength = 0
-  for (const role of roleList) {
+  // 只在当前启用的角色里匹配：被禁用的角色即使模型写出名字也按非法指派对象处理
+  for (const role of enabledRoleList()) {
     const candidates = [role.id, role.name, role.short, ...(ROLE_ALIASES[role.id] || [])]
     for (const candidate of candidates) {
       const word = String(candidate || '').toLowerCase()
@@ -3096,7 +3143,7 @@ function handlePipelineTurnCompleted(threadId, turn) {
  */
 function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { viaApproval = false } = {}) {
   const pipeline = state.pipelineByThread.get(threadId)
-  if (!pipeline || !roleById.has(targetRoleId)) return
+  if (!pipeline || !roleById.has(targetRoleId) || !isRoleEnabled(targetRoleId)) return
   // 回写最终指派结果：推荐角色保持不动，补上最终角色、是否审批与确认时间
   const pmState = pipeline.roles.pm || (pipeline.roles.pm = { status: 'pending', runs: [] })
   const lastRun = pmState.runs?.[pmState.runs.length - 1]
@@ -3142,7 +3189,7 @@ function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { vi
 function confirmPmAssignment(selectedRoleId) {
   const pipeline = currentPipeline()
   if (!pipeline || !isPmAssignmentWaiting(pipeline)) return
-  if (!roleById.has(selectedRoleId)) return
+  if (!roleById.has(selectedRoleId) || !isRoleEnabled(selectedRoleId)) return
   const pmState = pipeline.roles.pm
   const lastRun = pmState?.runs?.[pmState.runs.length - 1]
   if (!lastRun?.assignment) return
@@ -3160,7 +3207,7 @@ function confirmPmAssignment(selectedRoleId) {
 function confirmUserAssignment(selectedRoleId) {
   const pipeline = currentPipeline()
   if (!pipeline || !isUserAssignWaiting(pipeline)) return
-  if (!USER_ASSIGNABLE_ROLE_IDS.includes(selectedRoleId)) return
+  if (!USER_ASSIGNABLE_ROLE_IDS.includes(selectedRoleId) || !isRoleEnabled(selectedRoleId)) return
   const roleState =
     pipeline.roles[selectedRoleId] || (pipeline.roles[selectedRoleId] = { status: 'pending', runs: [] })
   pipeline.awaitingUserAssign = false
@@ -3181,7 +3228,7 @@ function buildNextRolePrompt(roleId) {
   const isPm = roleId === 'pm'
   const lines = [
     isPm
-      ? '请以「项目经理」身份检查上一名员工的产物，并判断本次任务下一步指派给哪一名员工。'
+      ? `请以「项目经理」身份检查上一名员工的产物，并判断本次任务下一步指派给哪一名员工（可选：${enabledRoleList().map((item) => item.name).join('、') || '暂无启用角色'}）。`
       : `请开始「${role?.name || roleId}」的工作。`,
   ]
   if (pipeline.intake) {
@@ -3352,7 +3399,7 @@ function approveCurrentRole(selectedRoleId) {
   const roleId = pipeline.currentRole
   // 项目经理待审批走指派卡片（员工 radio-group + 【流转】），不走旧的交接单通过逻辑
   if (!roleId || roleId === 'pm') return
-  if (!USER_ASSIGNABLE_ROLE_IDS.includes(selectedRoleId)) return
+  if (!USER_ASSIGNABLE_ROLE_IDS.includes(selectedRoleId) || !isRoleEnabled(selectedRoleId)) return
   const roleState = pipeline.roles[roleId]
   if (!roleState) return
   const lastRun = roleState.runs?.[roleState.runs.length - 1]
@@ -3544,7 +3591,8 @@ function renderWorkflowStepper() {
     hasCycle ? `${pipeline.intake?.kind || ''}:${pipeline.status}` : 'draft',
   ].join(':')
   const sig = [
-    roleList
+    // 步骤条只展示启用角色：人员页禁用后该角色直接不出现
+    enabledRoleList()
       .map(
         (role) =>
           `${role.id}:${hasCycle ? pipelineRoleDisplayStatus(pipeline, role.id) : states[role.id]}:${expandedRole === role.id ? 'o' : ''}`,
@@ -3554,7 +3602,7 @@ function renderWorkflowStepper() {
   ].join('§')
   if (sig === workflowSig) return
   workflowSig = sig
-  workflowTrackEl.innerHTML = roleList
+  workflowTrackEl.innerHTML = enabledRoleList()
     .map((role) => {
       const rawStatus = states[role.id]
       const status = hasCycle ? pipelineRoleDisplayStatus(pipeline, role.id) : rawStatus
@@ -3575,7 +3623,7 @@ function renderWorkflowStepper() {
       const active = status === 'working'
       const shortcutTarget = role.id === shortcutRoleId
       const tip = [
-        statusLabel ? `${role.name} · ${statusLabel}` : role.name,
+        `${statusLabel ? `${role.name} · ${statusLabel}` : role.name}`,
         shortcutTarget ? `⌘/Ctrl + S ${open ? '收起' : '展开'}详情` : `${open ? '收起' : '展开'}详情`,
       ]
         .filter(Boolean)
@@ -3677,7 +3725,8 @@ function buildPmFinishCardHtml(pipeline) {
  * @returns {string} 选项 HTML
  */
 function buildUserAssignRadioOptions(name, dataAttr) {
-  return USER_ASSIGNABLE_ROLE_IDS.map((id) => {
+  // 只列出当前启用的执行员工，人员页禁用后这里随之减少
+  return enabledUserAssignableRoleIds().map((id) => {
     const role = roleById.get(id)
     return `<label class="pm-assign-option">
       <input type="radio" name="${name}" value="${escapeHtml(id)}" ${dataAttr}>
@@ -3719,14 +3768,17 @@ function buildUserAssignCardHtml() {
 function buildPmAssignmentCardHtml(pipeline) {
   const runs = pipeline.roles.pm?.runs || []
   const assignment = runs[runs.length - 1]?.assignment || {}
-  const recommendedId = roleById.has(assignment.recommendedRoleId) ? assignment.recommendedRoleId : ''
+  const recommendedId =
+    roleById.has(assignment.recommendedRoleId) && isRoleEnabled(assignment.recommendedRoleId)
+      ? assignment.recommendedRoleId
+      : ''
   const recommendedRole = recommendedId ? roleById.get(recommendedId) : null
   // 指派结论：推荐角色 + 理由；解析失败时提示用户手动选择，不自行猜测
   const conclusion = recommendedRole
     ? `项目经理建议指派给「${escapeHtml(recommendedRole.name)}」${assignment.reason ? `：${escapeHtml(assignment.reason)}` : ''}`
     : '项目经理未给出可解析的指派结论，请手动选择要流转的员工。'
   // 全部员工 radio-group：默认选中项目经理的推荐目标，用户可改选任意员工（含项目经理本人）
-  const radioOptions = roleList
+  const radioOptions = enabledRoleList()
     .map(
       (role) => `<label class="pm-assign-option">
         <input type="radio" name="pm-assign-role" value="${escapeHtml(role.id)}" data-pm-assign-role${role.id === recommendedId ? ' checked' : ''}>
@@ -4186,7 +4238,8 @@ function syncWorkflowPanelOffset() {
   workflowPanelOffset = next
   conversation.style.setProperty('--workflow-panel-offset', `${next}px`)
   if (delta && conversation.scrollHeight > conversation.clientHeight) {
-    conversation.scrollTop = Math.max(0, conversation.scrollTop + delta)
+    // 走统一写入入口，避免这次让位补偿触发的 scroll 被当成用户滚动而关掉自动跟随
+    writeConversationScrollTop(Math.max(0, conversation.scrollTop + delta))
   }
 }
 
@@ -4211,12 +4264,15 @@ function renderWorkflowPanel() {
   }))
   const results = workflowPanelResults(stage, evidence)
   const isActive = stage.id === workflowActiveId
-  // 第一栏 skill chips 的命中态：从整段会话证据计算，非 active 阶段展开时同样保留高亮
-  const skillHits = workflowSkillHits(stage)
   // 角色流水线状态行：展开阶段所属角色在流水线里的进度（没有流水线时为空）
   const pipeline = currentPipeline()
   const panelRoleId = stageRoleId(stage.id)
   const panelRole = panelRoleId ? roleById.get(panelRoleId) : null
+  // 第一栏 skill chips：阶段自带 skill 列表为空时（如 UI设计师）改用该角色当前绑定的 skill，
+  // 这样人员页增删绑定后卡片随之变化，不把角色框死在单个 skill 上
+  const stageSkills = stage.skills?.length ? stage.skills : panelRole ? roleSkillIds(panelRole) : []
+  // 命中态：从整段会话证据计算，非 active 阶段展开时同样保留高亮
+  const skillHits = workflowSkillHits(stage, stageSkills)
   // 只有当前活跃角色的卡片受 Cmd/Ctrl + S 控制，避免在其它角色面板上提示无法生效的快捷键
   const panelShortcutTarget = Boolean(panelRoleId && panelRoleId === activeRoleId())
   const panelStatusLabel =
@@ -4229,6 +4285,7 @@ function renderWorkflowPanel() {
     stage.id,
     workflowActiveId,
     workflowActiveHit,
+    stageSkills.join(','),
     [...skillHits].join(','),
     pipelineLine,
     actions.map((action) => (action.done ? '1' : '0')).join(''),
@@ -4254,12 +4311,16 @@ function renderWorkflowPanel() {
       <p class="workflow-panel-summary">${escapeHtml(stage.summary || '')}</p>
       <p class="workflow-panel-reason${isActive ? ' active' : ''}">${escapeHtml(reason)}</p>
       ${pipelineLine ? `<p class="workflow-panel-pipeline">${escapeHtml(pipelineLine)}</p>` : ''}
-      <div class="workflow-chips">${(stage.skills || [])
-        .map((skill) => {
-          const hit = skillHits.has(skill)
-          return `<span class="workflow-chip${hit ? ' active' : ''}"${hit ? ' title="本轮对话已命中该 skill"' : ''}>${escapeHtml(skill)}</span>`
-        })
-        .join('')}</div>
+      <div class="workflow-chips">${
+        stageSkills.length
+          ? stageSkills
+              .map((skill) => {
+                const hit = skillHits.has(skill)
+                return `<span class="workflow-chip${hit ? ' active' : ''}"${hit ? ' title="本轮对话已命中该 skill"' : ''}>${escapeHtml(skill)}</span>`
+              })
+              .join('')
+          : '<span class="workflow-chip" title="在【人员】页给该角色绑定 skill 后会显示在这里">未绑定 skill</span>'
+      }</div>
       <div class="workflow-panel-buttons">
         <button class="workflow-mini-btn" type="button" data-workflow-copy-prompt>复制 prompt</button>
       </div>
@@ -5285,6 +5346,8 @@ function updateItem(item, turnId = null, { completed = false } = {}) {
       scheduleMarkdown(entry, true)
       break
   }
+  // 命令/文件/MCP 等非 Markdown 条目更新后高度会变化，统一补一次跟随滚动（autoFollow 关闭时内部忽略）
+  maybeScroll()
 }
 
 // ---------- 状态展示 ----------
@@ -9360,7 +9423,10 @@ function restorePageScroll(panel) {
   if (!panel) return
   for (const node of panel.querySelectorAll(PAGE_SCROLL_SELECTOR)) {
     const top = pageScrollMemory.get(node)
-    if (top) node.scrollTop = top
+    if (!top) continue
+    // 对话流属于自动跟随的滚动容器，走统一写入入口，避免恢复位置时误关跟随
+    if (node === conversation) writeConversationScrollTop(top)
+    else node.scrollTop = top
   }
 }
 
@@ -9483,6 +9549,48 @@ function saveRoleSkillIds(roleId, ids) {
   client.saveRoleSkills(next)
   renderPeoplePage()
   renderSkillsPage()
+  // 展开中的卡片要跟着换 skill chips，重置签名强制重绘
+  workflowPanelSig = ''
+  renderWorkflowPanel()
+}
+
+// 人员启用 / 禁用状态写回服务端，并同步主页步骤条、展开面板与指派卡片
+function saveDisabledRoleIds(disabled) {
+  state.disabledRoleIds = ROLE_ORDER.filter((id) => disabled.includes(id))
+  client.saveRoleEnabled(state.disabledRoleIds)
+  renderPeoplePage()
+  // 被禁用的角色已从步骤条隐藏，若它正展开着面板则一并收起
+  collapseDisabledExpandedStage()
+  // 步骤条 / 面板 / 指派卡片都依赖启用状态，重置签名强制重绘
+  workflowSig = ''
+  workflowPanelSig = ''
+  pipelineCardHtmlCache = ''
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+  renderPipelineCard()
+}
+
+// 展开中的角色被禁用时收起面板，避免出现「面板还在、步骤条已无该项」的悬空状态
+function collapseDisabledExpandedStage() {
+  const expandedRoleId = stageRoleId(workflowExpandedId)
+  if (expandedRoleId && !isRoleEnabled(expandedRoleId)) {
+    workflowExpandedId = null
+    workflowFollowActive = false
+  }
+}
+
+// 切换单个角色的启用状态；至少保留一名启用角色，避免项目经理无人可指派
+function toggleRoleEnabled(roleId) {
+  if (!roleById.has(roleId)) return
+  const disabled = new Set(state.disabledRoleIds)
+  if (disabled.has(roleId)) {
+    disabled.delete(roleId)
+  } else {
+    const enabledAfter = roleList.filter((role) => role.id !== roleId && !disabled.has(role.id))
+    if (!enabledAfter.length) return
+    disabled.add(roleId)
+  }
+  saveDisabledRoleIds([...disabled])
 }
 
 // 角色绑定 skill 的模型注入段：替换 contract 里写死的「必须加载的技能：…」，
@@ -9547,10 +9655,12 @@ function renderSkillPickerOptions(role) {
 // 人员页：展示全部角色的名称、定位、负责阶段，并支持把任意本机 skill 插拔绑定到角色
 function renderPeoplePage() {
   if (!peopleList) return
-  peopleCount.textContent = `${roleList.length} 人`
+  const enabledCount = roleList.filter((role) => isRoleEnabled(role.id)).length
+  peopleCount.textContent = `${enabledCount} / ${roleList.length} 人启用`
   const registry = skillRegistryById()
   peopleList.innerHTML = roleList
     .map((role) => {
+      const enabled = isRoleEnabled(role.id)
       const stageTags = (role.stages || [])
         .map((stageId) => workflowStageById.get(stageId))
         .filter(Boolean)
@@ -9576,15 +9686,17 @@ function renderPeoplePage() {
           </div>`
         : ''
       return `
-        <article class="info-card">
+        <article class="info-card${enabled ? '' : ' disabled'}">
           <div class="info-card-head">
             <span class="info-card-icon" aria-hidden="true">${WORKFLOW_ICONS[ROLE_STAGE_ICON[role.id]] || ''}</span>
             <div class="info-card-heading">
               <h2 class="info-card-title">${escapeHtml(role.name)}</h2>
-              <span class="info-card-sub">${escapeHtml(role.short || role.id)}</span>
+              <span class="info-card-sub">${escapeHtml(role.short || role.id)}${enabled ? '' : ' · 已禁用'}</span>
             </div>
+            <button type="button" class="role-enable-toggle${enabled ? '' : ' off'}" data-role-toggle="${escapeHtml(role.id)}"
+              aria-pressed="${enabled}" title="${enabled ? '禁用后项目经理不会把任务指派给该角色' : '重新开启后项目经理可以指派该角色'}">${enabled ? '禁用' : '开启'}</button>
           </div>
-          <p class="info-card-desc">${escapeHtml(role.summary || '')}</p>
+          <p class="info-card-desc">${escapeHtml(role.summary || '')}${enabled ? '' : '（已禁用：项目经理不会指派该角色）'}</p>
           ${stageTags ? `<div class="info-card-section"><span class="info-card-label">负责阶段</span><div class="info-tags">${stageTags}</div></div>` : ''}
           <div class="info-card-section">
             <span class="info-card-label">绑定 Skill${overridden ? '（已自定义）' : ''}</span>
@@ -9602,6 +9714,11 @@ function renderPeoplePage() {
 
 // 人员页交互：解绑 / 展开选择器 / 选择 skill / 恢复默认 / 搜索（搜索只重绘候选列表，不重绘输入框）
 peopleList?.addEventListener('click', (e) => {
+  const toggleBtn = e.target.closest('[data-role-toggle]')
+  if (toggleBtn) {
+    toggleRoleEnabled(toggleBtn.dataset.roleToggle)
+    return
+  }
   const removeBtn = e.target.closest('[data-role-skill-remove]')
   if (removeBtn) {
     const role = roleById.get(removeBtn.dataset.roleId)
@@ -9843,6 +9960,20 @@ client.onRoleSkills((overrides) => {
   state.roleSkillOverrides = overrides || {}
   renderPeoplePage()
   renderSkillsPage()
+  workflowPanelSig = ''
+  renderWorkflowPanel()
+})
+// 人员启用 / 禁用：启动时拉取，其它窗口保存后由服务端广播同步
+client.onRoleEnabled((disabled) => {
+  state.disabledRoleIds = ROLE_ORDER.filter((id) => Array.isArray(disabled) && disabled.includes(id))
+  renderPeoplePage()
+  collapseDisabledExpandedStage()
+  workflowSig = ''
+  workflowPanelSig = ''
+  pipelineCardHtmlCache = ''
+  renderWorkflowStepper()
+  renderWorkflowPanel()
+  renderPipelineCard()
 })
 // 服务端监听 ~/.codex/skills 后主动推送：下载/删除 skill 时选择器实时更新，无需重启或刷新
 client.onSkillRegistry((skills) => {
@@ -9856,6 +9987,7 @@ client.onSkillRegistry((skills) => {
   renderWorkflowPanel()
 })
 client.loadRoleSkills()
+client.loadRoleEnabled()
 // 注册表内容未变化时跳过重绘，避免打断正在输入的选择器搜索框焦点
 function sameSkillRegistry(a, b) {
   if (a.length !== b.length) return false

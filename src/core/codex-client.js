@@ -14,6 +14,7 @@ export class CodexClient {
     this.todoHandlers = new Set()
     this.pipelineHandlers = new Set()
     this.roleSkillHandlers = new Set()
+    this.roleEnabledHandlers = new Set()
     this.skillRegistryHandlers = new Set()
     this.nextId = 1
 
@@ -84,6 +85,10 @@ export class CodexClient {
 
       if (message.t === 'role-skills') {
         for (const fn of this.roleSkillHandlers) fn(message.overrides || {})
+      }
+
+      if (message.t === 'role-enabled') {
+        for (const fn of this.roleEnabledHandlers) fn(Array.isArray(message.disabled) ? message.disabled : [])
       }
 
       if (message.t === 'skills-registry') {
@@ -326,6 +331,29 @@ export class CodexClient {
 
   onRoleSkills(fn) {
     this.roleSkillHandlers.add(fn)
+  }
+
+  // 人员启用 / 禁用状态：页面启动时拉取，保存后由服务端广播给其它窗口
+  loadRoleEnabled() {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'role-enabled-get' }))
+      })
+      .catch(() => {})
+  }
+
+  saveRoleEnabled(disabled) {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'role-enabled-save', disabled }))
+      })
+      .catch(() => {})
+  }
+
+  onRoleEnabled(fn) {
+    this.roleEnabledHandlers.add(fn)
   }
 
   // 服务端监听 ~/.codex/skills 推送的最新 skill 注册表
