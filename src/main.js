@@ -536,6 +536,8 @@ const HIDDEN_PROJECTS_KEY = 'codex-hidden-projects'
 const PROJECT_NAMES_KEY = 'codex-project-names'
 const FAVORITE_THREADS_KEY = 'codex-favorite-threads'
 const TODOS_KEY = 'codex-todos'
+// 已完成待办分组是否折叠，跨刷新保留；默认折叠
+const TODO_DONE_COLLAPSED_KEY = 'codex-todo-done-collapsed'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
 const CHANGES_WIDTH_KEY = 'codex-changes-sidebar-width'
 const THEME_KEY = 'codex-theme'
@@ -800,6 +802,24 @@ function writeTodosLocal(todos) {
   }
 }
 
+// 读取已完成分组折叠状态：未保存过时默认折叠，只有明确存为 '0' 才视为展开
+function loadTodoDoneCollapsed() {
+  try {
+    const saved = localStorage.getItem(TODO_DONE_COLLAPSED_KEY)
+    return saved === null ? true : saved !== '0'
+  } catch {
+    return true
+  }
+}
+
+function persistTodoDoneCollapsed() {
+  try {
+    localStorage.setItem(TODO_DONE_COLLAPSED_KEY, state.todoDoneCollapsed ? '1' : '0')
+  } catch {
+    // 存储不可用时仅保留内存中的折叠状态
+  }
+}
+
 // 持久化 Todo：本地缓存 + 共享服务端，Chrome PWA 与原生 App 保持一致
 function persistTodos() {
   writeTodosLocal(state.todos)
@@ -912,6 +932,8 @@ const state = {
   favoriteThreads: loadFavoriteThreads(profileHash),
   // 右侧 Todo 栏的待办列表，不区分 profile，通过本地服务跨窗口共享
   todos: loadTodos(),
+  // 右侧 Todo 栏已完成分组是否折叠，默认折叠，展开状态跨刷新保留
+  todoDoneCollapsed: loadTodoDoneCollapsed(),
   // 文件变更栏里已展开 diff 的文件路径，实时更新重绘时保留展开状态
   expandedChanges: new Set(),
   // 文件变更栏宽度，支持拖拽左侧分隔条调整并跨刷新保留
@@ -7439,7 +7461,21 @@ function removeTodo(id) {
   renderTodoList()
 }
 
-// 渲染 Todo 列表：搜索框按关键字过滤，已完成条目置灰划线
+// 单条 Todo 的 HTML：已完成条目置灰划线，双击文本进入行内编辑
+function renderTodoItem(todo) {
+  return `
+        <div class="todo-item${todo.done ? ' done' : ''}" data-todo-id="${escapeHtml(todo.id)}">
+          <button class="todo-check" type="button" role="checkbox" aria-checked="${todo.done}"
+            data-todo-toggle="${escapeHtml(todo.id)}" title="${todo.done ? '标记为未完成' : '标记为完成'}"
+            aria-label="${todo.done ? '标记为未完成' : '标记为完成'}">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.4 2.4 4.6-5.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <span class="todo-text" data-todo-text="${escapeHtml(todo.id)}" title="双击编辑">${escapeHtml(todo.text)}</span>
+          <button class="todo-remove" type="button" data-todo-remove="${escapeHtml(todo.id)}" title="删除待办" aria-label="删除待办">×</button>
+        </div>`
+}
+
+// 渲染 Todo 列表：搜索框按关键字过滤；未完成条目在上，已完成条目合并到下方可折叠分组
 function renderTodoList() {
   if (todoEditingId) return
   const total = state.todos.length
@@ -7450,22 +7486,28 @@ function renderTodoList() {
   const visible = keyword
     ? state.todos.filter((todo) => todo.text.toLowerCase().includes(keyword))
     : state.todos
-  const html = visible.length
-    ? visible
-        .map(
-          (todo) => `
-        <div class="todo-item${todo.done ? ' done' : ''}" data-todo-id="${escapeHtml(todo.id)}">
-          <button class="todo-check" type="button" role="checkbox" aria-checked="${todo.done}"
-            data-todo-toggle="${escapeHtml(todo.id)}" title="${todo.done ? '标记为未完成' : '标记为完成'}"
-            aria-label="${todo.done ? '标记为未完成' : '标记为完成'}">
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.4 2.4 4.6-5.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  const activeTodos = visible.filter((todo) => !todo.done)
+  const doneTodos = visible.filter((todo) => todo.done)
+  const doneCollapsed = state.todoDoneCollapsed
+  let html = ''
+  if (visible.length) {
+    html += activeTodos.map(renderTodoItem).join('')
+    // 已完成分组标题可点击折叠/展开，折叠时隐藏内部条目但保留数量
+    if (doneTodos.length) {
+      html += `
+        <div class="todo-done-group${doneCollapsed ? ' collapsed' : ''}">
+          <button class="todo-done-toggle" type="button" data-todo-done-toggle
+            aria-expanded="${!doneCollapsed}" title="${doneCollapsed ? '展开已完成待办' : '折叠已完成待办'}">
+            <svg class="project-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>已完成</span>
+            <span class="todo-done-count">${doneTodos.length}</span>
           </button>
-          <span class="todo-text" data-todo-text="${escapeHtml(todo.id)}" title="双击编辑">${escapeHtml(todo.text)}</span>
-          <button class="todo-remove" type="button" data-todo-remove="${escapeHtml(todo.id)}" title="删除待办" aria-label="删除待办">×</button>
-        </div>`,
-        )
-        .join('')
-    : `<div class="favorite-empty">${total ? '没有匹配的待办' : '暂无待办，输入内容按 Enter 添加'}</div>`
+          <div class="todo-done-items">${doneTodos.map(renderTodoItem).join('')}</div>
+        </div>`
+    }
+  } else {
+    html = `<div class="favorite-empty">${total ? '没有匹配的待办' : '暂无待办，输入内容按 Enter 添加'}</div>`
+  }
   if (todoListHtml === html) return
   todoListHtml = html
   syncHtmlKeepingScroll(todoList, html, todoSidebar)
@@ -8897,6 +8939,13 @@ todoSearch.addEventListener('input', () => {
 })
 
 todoList.addEventListener('click', (e) => {
+  // 点击「已完成」分组标题折叠/展开已完成条目
+  if (e.target.closest('[data-todo-done-toggle]')) {
+    state.todoDoneCollapsed = !state.todoDoneCollapsed
+    persistTodoDoneCollapsed()
+    renderTodoList()
+    return
+  }
   const toggle = e.target.closest('[data-todo-toggle]')
   if (toggle) {
     toggleTodo(toggle.dataset.todoToggle)

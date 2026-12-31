@@ -2009,6 +2009,53 @@
   font-size: 12.5px;
 }
 
+/* 已完成待办分组：与上方未完成条目用分隔线区分，折叠时隐藏内部条目 */
+.todo-done-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.todo-done-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  font-family: var(--sans);
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.todo-done-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.todo-done-count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.todo-done-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.todo-done-group.collapsed .todo-done-items { display: none; }
+.todo-done-group.collapsed .project-arrow { transform: rotate(-90deg); }
+
 /* 侧边栏右键菜单：项目为「重命名」「移除」，历史记录为「重命名」「删除」 */
 .context-menu {
   position: fixed;
