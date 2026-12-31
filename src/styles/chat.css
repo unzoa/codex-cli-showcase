@@ -99,8 +99,8 @@
   height: 15px;
 }
 
-/* 折叠态给左上角悬浮圆钮让出位置，避免压住侧栏品牌与子页面标题 */
-.app.app-menu-collapsed .sidebar-head { padding-left: 38px; }
+/* 折叠态给左上角悬浮圆钮让出位置，避免压住左侧栏品牌与子页面标题；仅限左侧栏，收藏 / Todo 标题栏仍需贴左 */
+.app.app-menu-collapsed .sidebar > .sidebar-head { padding-left: 38px; }
 
 .app.app-menu-collapsed .app-page-head { padding-left: 50px; }
 
