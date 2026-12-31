@@ -242,13 +242,6 @@ document.querySelector('#app').innerHTML = `
 
     <main class="chat">
       <div class="chat-titlebar">
-        <button class="sidebar-icon-btn" id="btn-open-left" type="button" title="打开侧边栏 (⌘/Ctrl + [)" aria-label="打开侧边栏" aria-keyshortcuts="Meta+[ Control+[" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
-            <path d="M6 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
-            <path d="M9.8 5.8L12 8l-2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
         <button class="sidebar-icon-btn" id="btn-rename-thread" type="button" title="编辑对话标题（Enter 保存 · Esc 取消）" aria-label="编辑对话标题" aria-keyshortcuts="Enter Escape" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M10.8 2.6l2.6 2.6-7.7 7.7-3.3.7.7-3.3 7.7-7.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
@@ -256,23 +249,34 @@ document.querySelector('#app').innerHTML = `
           </svg>
         </button>
         <span class="chat-title" id="chat-title"></span>
-        <button class="sidebar-icon-btn" id="btn-open-right" type="button" title="打开收藏栏 (⌘/Ctrl + ])" aria-label="打开收藏栏" aria-keyshortcuts="Meta+] Control+]" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
-            <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
-            <path d="M6.2 5.8L4 8l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
-        <button class="sidebar-icon-btn" id="btn-open-todo" type="button" title="打开 Todo 栏 (⌘/Ctrl + T)" aria-label="打开 Todo 栏" aria-keyshortcuts="Meta+T Control+T" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M2.5 4l1.2 1.2L6 2.8M2.5 8.5l1.2 1.2L6 7.3M2.5 13l1.2 1.2L6 11.8M8 4h5.5M8 8.5h5.5M8 13h5.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
       </div>
       <div class="workflow-shell">
         <div class="workflow-stepper" id="workflow-stepper" aria-label="工作流步骤条">
+          <!-- 左侧栏收起后的「打开」入口：固定在步骤条最左侧 -->
+          <button class="sidebar-icon-btn" id="btn-open-left" type="button" title="打开侧边栏 (⌘/Ctrl + [)" aria-label="打开侧边栏" aria-keyshortcuts="Meta+[ Control+[" hidden>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M6 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M9.8 5.8L12 8l-2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
           <div class="workflow-track" id="workflow-track" role="tablist" aria-label="四个角色"></div>
           <div class="workflow-meta" id="workflow-meta" hidden></div>
+          <!-- 收藏栏 / Todo 栏收起后的「打开」入口：固定在步骤条最右侧，避免为此显示顶部标题栏 -->
+          <div class="workflow-actions">
+            <button class="sidebar-icon-btn" id="btn-open-right" type="button" title="打开收藏栏 (⌘/Ctrl + ])" aria-label="打开收藏栏" aria-keyshortcuts="Meta+] Control+]" hidden>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
+                <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
+                <path d="M6.2 5.8L4 8l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <button class="sidebar-icon-btn" id="btn-open-todo" type="button" title="打开 Todo 栏 (⌘/Ctrl + T)" aria-label="打开 Todo 栏" aria-keyshortcuts="Meta+T Control+T" hidden>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2.5 4l1.2 1.2L6 2.8M2.5 8.5l1.2 1.2L6 7.3M2.5 13l1.2 1.2L6 11.8M8 4h5.5M8 8.5h5.5M8 13h5.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
         </div>
         <!-- React 孤岛：内部由 src/components/workflow-panel.jsx 的 GlassCard 接管（玻璃 + 三栏内容） -->
         <div class="workflow-panel" id="workflow-panel" hidden></div>
@@ -7615,7 +7619,7 @@ btnRefreshThreads.addEventListener('click', async () => {
 // 底部栏折叠全部
 btnCollapseProjects.addEventListener('click', collapseAllProjects)
 
-// 左右侧边栏与文件变更栏折叠/打开：收藏栏收起后「打开」icon 出现在标题栏右侧
+// 左右侧边栏与文件变更栏折叠/打开：收藏栏 / Todo 栏收起后「打开」icon 出现在步骤条最右侧
 function applySidebarCollapsed() {
   const { left, right, changes, todo } = state.sidebarCollapsed
   setClassFlag(appEl, 'left-collapsed', left)

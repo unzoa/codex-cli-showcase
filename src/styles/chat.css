@@ -2037,7 +2037,7 @@
 /* 顶部标题栏：显示当前会话标题 */
 .chat-titlebar {
   flex: none;
-  display: flex;
+  display: none;
   align-items: center;
   gap: 8px;
   padding: 9px 18px;
@@ -3399,6 +3399,17 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 
 .workflow-meta[hidden] { display: none; }
 
+/* 步骤条最右侧的「打开收藏栏 / 打开 Todo 栏」入口：仅在对应侧栏收起时出现 */
+.workflow-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 两个入口都隐藏时不占位，避免步骤条右侧多出一段空隙 */
+.workflow-actions:not(:has(> .sidebar-icon-btn:not([hidden]))) { display: none; }
+
 .workflow-meta-item {
   display: inline-flex;
   align-items: center;
@@ -3819,5 +3830,4 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   border-color: var(--accent-border);
 }
 
-/* 隐藏顶部对话标题栏：步骤条直接贴住 chat 顶部；左右侧栏有折叠时仍显示，保留重新展开侧栏的按钮 */
-.app:not(.left-collapsed):not(.right-collapsed):not(.todo-collapsed) .chat-titlebar { display: none; }
+/* 顶部对话标题栏常驻隐藏：步骤条直接贴住 chat 顶部，侧栏的「打开」入口统一放在步骤条左右两端 */
