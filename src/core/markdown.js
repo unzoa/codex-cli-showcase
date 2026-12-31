@@ -9,7 +9,7 @@ import DOMPurify from 'dompurify'
 // 大代码块高亮耗时随字符数线性增长，超过阈值时直接按纯文本展示，避免阻塞主线程
 const MAX_HIGHLIGHT_CHARS = 20_000
 
-// 流式渲染期间关闭高亮：每 100ms 重渲染一次时没必要重复执行语法分析，完成后再高亮一次
+// 流式渲染期间关闭高亮：文字持续增长时没必要每轮重复执行语法分析，完成后再高亮一次
 let highlightEnabled = true
 
 // 转义 HTML 特殊字符，防止代码块内容被当成标签执行

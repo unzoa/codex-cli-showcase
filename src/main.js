@@ -1201,6 +1201,8 @@ let gitRefreshTimer = 0
 // ---------- 滚动 ----------
 // 自动跟随开关：流式输出时贴底滚动；用户向上翻阅后暂停，滚回底部自动恢复
 const autoFollow = { on: true }
+// 自动跟随的缓动状态：内容按约 100ms 的节拍增长时，滚动仍按帧逼近最新底部，避免整段页面跟着一起跳
+const autoScroll = { raf: 0, running: false, lastTime: 0, expectedTop: -1 }
 
 function nearBottom() {
   return conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 120
@@ -1214,17 +1216,76 @@ function scrollOutputToBottom(node) {
   node.scrollTop = target
 }
 
+// 停止自动跟随的缓动滚动：切换会话、强制跳转或用户接管滚动时立即让出控制权
+function stopAutoScroll() {
+  if (autoScroll.raf) cancelAnimationFrame(autoScroll.raf)
+  autoScroll.raf = 0
+  autoScroll.running = false
+  autoScroll.lastTime = 0
+  autoScroll.expectedTop = -1
+}
+
+// 每帧向最新底部靠近：指数缓动保持跟手，步长上限避免长输出堆积后一次瞬移
+function stepAutoScroll(now) {
+  autoScroll.raf = 0
+  if (!autoFollow.on) {
+    stopAutoScroll()
+    return
+  }
+  const target = Math.max(0, conversation.scrollHeight - conversation.clientHeight)
+  const current = conversation.scrollTop
+  const distance = target - current
+  // 距离不足 1px 时直接落底，避免整数滚动位置下亚像素步长推不动而空转
+  if (distance <= 1) {
+    if (distance > 0) conversation.scrollTop = target
+    autoScroll.running = false
+    autoScroll.lastTime = 0
+    autoScroll.expectedTop = -1
+    return
+  }
+  // elapsed 上限 32ms：标签页切回或短暂掉帧后仍按一帧步长推进，不一口气跳过一大段
+  const elapsed = autoScroll.lastTime ? Math.min(32, Math.max(1, now - autoScroll.lastTime)) : 16
+  autoScroll.lastTime = now
+  const easing = 1 - Math.exp(-elapsed / 36) // 36ms 时间常数：约 3 帧覆盖八成距离，连续增长时既跟手又不突跳
+  const step = Math.min(distance, Math.max(1, Math.min(72, distance * easing)))
+  const nextTop = current + step
+  autoScroll.expectedTop = nextTop
+  conversation.scrollTop = nextTop
+  autoScroll.raf = requestAnimationFrame(stepAutoScroll)
+}
+
+// 启动自动跟随；动画已在跑时不重复调度，下一帧会自动读取最新内容高度
+function scheduleAutoScroll() {
+  if (!autoFollow.on || autoScroll.running) return
+  autoScroll.running = true
+  autoScroll.lastTime = performance.now()
+  autoScroll.expectedTop = conversation.scrollTop
+  autoScroll.raf = requestAnimationFrame(stepAutoScroll)
+}
+
 function maybeScroll(force = false) {
-  if (!force && !autoFollow.on) return
+  // 非强制调用走缓动跟随；强制调用用于打开会话、报错定位等需要立即落底的场景
+  if (!force) {
+    if (!autoFollow.on) return
+    scheduleAutoScroll()
+    return
+  }
+  stopAutoScroll()
   const target = Math.max(0, conversation.scrollHeight - conversation.clientHeight)
   if (Math.abs(conversation.scrollTop - target) <= 1) return
   conversation.scrollTop = target
 }
 
-// 滚动时同步跟随状态：回到底部附近恢复跟随，向上离开底部则暂停
+// 滚动时同步跟随状态：自动滚动自身触发的 scroll 不算用户接管；
+// 若当前位置偏离预期目标，说明用户滚动了视图，立即停止动画并按是否接近底部决定是否继续跟随
 conversation.addEventListener(
   'scroll',
   () => {
+    if (autoScroll.running && Math.abs(conversation.scrollTop - autoScroll.expectedTop) <= 2) {
+      scheduleActiveTurnMark()
+      return
+    }
+    if (autoScroll.running) stopAutoScroll()
     autoFollow.on = nearBottom()
     scheduleActiveTurnMark()
   },
@@ -1330,6 +1391,7 @@ function jumpToTurnMark(index) {
   const targetTop =
     conversation.scrollTop + mark.el.getBoundingClientRect().top - conversation.getBoundingClientRect().top - 16
   // 跳往历史轮次时先暂停自动跟随，避免流式输出把视图拉回底部；落点靠近底部时 scroll 事件会自动恢复跟随
+  stopAutoScroll()
   autoFollow.on = false
   const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   conversation.scrollTo({ top: Math.max(0, targetTop), behavior: reduceMotion ? 'auto' : 'smooth' })
@@ -4080,6 +4142,7 @@ function followWorkflowActiveOnChange(prevActiveId) {
 // 重新识别当前会话的 active 阶段并刷新步骤条与面板
 function refreshWorkflowFromConversation() {
   const prevActiveId = workflowActiveId
+  const prevActiveHit = workflowActiveHit
   // 只拿最新一轮对话来判定（最后一条用户消息之后的条目），更早的轮次不再干扰当前步骤
   let detected = detectWorkflowFromEntries(latestTurnEntries())
   if (!detected && !workflowActiveId) {
@@ -4097,14 +4160,15 @@ function refreshWorkflowFromConversation() {
     workflowActiveHit = ''
   }
   followWorkflowActiveOnChange(prevActiveId)
+  const activeChanged = workflowActiveId !== prevActiveId || workflowActiveHit !== prevActiveHit
   // 写回当前会话自己的状态：每个会话的对话流各记各的，切走再切回不会串
   if (state.threadId) {
     state.workflowByThread.set(state.threadId, { activeId: workflowActiveId, activeHit: workflowActiveHit })
   }
   renderWorkflowStepper()
   renderWorkflowPanel()
-  // 最近记录里展示当前步骤，工作流状态变化后同步刷新该列表
-  renderRecentList()
+  // 最近记录只在当前步骤变化时重绘；流式正文刷新期间步骤未变就不重复构建同一份列表 HTML
+  if (activeChanged) renderRecentList()
   // 关键词结果先上屏，安静 900ms 后再让 AI 判定复核（每轮对话一次）
   scheduleWorkflowAiJudge()
 }
@@ -4764,6 +4828,9 @@ function renderPlanItem(item) {
 // ---------- 增量更新 ----------
 // 流式更新统一合并到 rAF 刷新，避免每个 token 都触发解析、布局与滚动
 const MARKDOWN_MIN_INTERVAL = 100
+// 长消息每轮 Markdown 解析和 DOM 同步成本更高，降低刷新频率给滚动留出主线程时间
+const MARKDOWN_LONG_TEXT = 20_000
+const MARKDOWN_LONG_INTERVAL = 180
 const STREAM_PLAIN_TEXT_LIMIT = 60_000
 const MAX_MARKDOWN_CHARS = 200_000
 const MAX_RENDERED_OUTPUT = 200_000
@@ -4785,6 +4852,7 @@ function scheduleFlush() {
 
 // 切换会话时丢弃上一会话尚未刷新的流式任务，避免继续渲染已脱离文档的旧节点
 function resetPendingRender() {
+  stopAutoScroll()
   pendingDividerTurnId = null
   dirtyMarkdown.clear()
   dirtyOutput.clear()
@@ -4864,7 +4932,7 @@ function flushUi() {
     changed = true
   }
 
-  // 2. Markdown：流式期间限频到 100ms 一次，并限制单帧渲染数量
+  // 2. Markdown：普通消息流式期间限频到 100ms，长消息放宽到 180ms，并限制单帧渲染数量
   const now = performance.now()
   let renderedMarkdown = 0
   for (const entry of dirtyMarkdown) {
@@ -4874,7 +4942,8 @@ function flushUi() {
     }
     const streaming = entry.md.classList.contains('streaming')
     const force = entry.markdownImmediate
-    if (!force && now - entry.lastMarkdownAt < MARKDOWN_MIN_INTERVAL) continue
+    const minInterval = entry.text.length > MARKDOWN_LONG_TEXT ? MARKDOWN_LONG_INTERVAL : MARKDOWN_MIN_INTERVAL
+    if (!force && now - entry.lastMarkdownAt < minInterval) continue
     if (renderedMarkdown && performance.now() - frameStart > FRAME_BUDGET_MS) break
 
     entry.markdownImmediate = false

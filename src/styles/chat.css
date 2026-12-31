@@ -892,6 +892,8 @@
 .msg-final {
   margin-top: 14px;
   padding: 4px 2px;
+  /* 单条回答独立布局：流式更新只让当前消息子树失效，减少整段对话流的重排范围 */
+  contain: layout style;
 }
 
 .msg-final .final-label {
