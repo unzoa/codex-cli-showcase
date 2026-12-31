@@ -1670,6 +1670,63 @@ function workflowEvidenceEntries() {
   return entries
 }
 
+/**
+ * 从 skill 注册表的 description 里解析「触发词」：只取「触发词：」之后的引号词，
+ * 避免 description 前半段其它带引号的词（如「爬梯子」）误算成触发词。
+ * @param {string} description SKILL.md frontmatter 的 description 原文
+ * @returns {string[]} 触发词列表；没有触发词段落时返回空数组
+ */
+function parseSkillTriggerWords(description) {
+  const text = String(description || '')
+  const idx = text.search(/触发词[:：]/)
+  if (idx === -1) return []
+  const tail = text.slice(idx)
+  const words = []
+  // 兼容中英文引号（"“”「」『』），逐个取出被引号包裹的词
+  const re = /[""“”「」『』]([^""“”「」『』]{1,40})[""“”「」『』]/g
+  let match
+  while ((match = re.exec(tail))) {
+    const word = match[1].trim()
+    if (word) words.push(word)
+  }
+  return words
+}
+
+/**
+ * 计算某个阶段里哪些 skill 被本轮会话「命中」：用 skill id、name 和触发词去匹配对话证据，
+ * 只认用户消息/命令/工具调用/文件变更（不含助手正文，避免总结里复述 skill 名造成误判）。
+ * @param {object} stage workflow.json 中的阶段对象
+ * @returns {Set<string>} 命中的 skill id 集合；没命中时为空集合
+ */
+function workflowSkillHits(stage) {
+  const hits = new Set()
+  const skillIds = stage?.skills || []
+  if (!skillIds.length) return hits
+  // 每个 skill 的匹配词：id、name 和触发词，统一小写做包含匹配
+  const registry = skillRegistryById()
+  const matchers = skillIds.map((id) => {
+    const skill = registry.get(id)
+    const words = [id, skill?.name, ...parseSkillTriggerWords(skill?.description)]
+      .filter(Boolean)
+      .map((word) => String(word).toLowerCase())
+    return { id, words: [...new Set(words)] }
+  })
+  // 汇总对话证据文本：与阶段识别保持同一口径，跳过助手正文和 plan
+  let haystack = ''
+  for (const entry of workflowEvidenceEntries()) {
+    const item = entry?.item
+    if (!item || item.type === 'agentMessage' || item.type === 'plan') continue
+    const text = workflowItemText(entry)
+    if (text) haystack += `\n${text.toLowerCase()}`
+  }
+  if (!haystack) return hits
+  // 逐个 skill 判断是否有任一匹配词出现在证据文本里
+  for (const { id, words } of matchers) {
+    if (words.some((word) => haystack.includes(word))) hits.add(id)
+  }
+  return hits
+}
+
 // 最新一轮对话：最后一条用户消息及其之后的所有条目（含本轮的工具调用、文件变更、助手回复）
 function latestTurnEntries() {
   const entries = [...state.items.values()]
@@ -2015,6 +2072,9 @@ function freshPipeline() {
     intake: null,
     pmApprovalLegacy: false,
     awaitingUserAssign: false,
+    // 本轮任务汇报 md 全文与落盘绝对路径：所有角色汇报汇总成一份，指派角色时自动带进 prompt 读取
+    reportMd: '',
+    reportPath: '',
     roles: freshRoleStates(),
     cycles: [],
     updatedAt: Date.now(),
@@ -2066,6 +2126,8 @@ function normalizePipeline(raw) {
     intake: raw.intake && typeof raw.intake === 'object' ? raw.intake : null,
     pmApprovalLegacy,
     awaitingUserAssign: Boolean(raw.awaitingUserAssign && status === 'waiting_review'),
+    reportMd: typeof raw.reportMd === 'string' ? raw.reportMd : '',
+    reportPath: typeof raw.reportPath === 'string' ? raw.reportPath : '',
     roles,
     cycles: Array.isArray(raw.cycles) ? raw.cycles.slice(-20) : [],
     updatedAt: Number(raw.updatedAt) || Date.now(),
@@ -2094,7 +2156,100 @@ function persistPipeline(threadId = state.threadId) {
   const pipeline = state.pipelineByThread.get(threadId)
   if (!pipeline) return
   pipeline.updatedAt = Date.now()
+  // 流水线一有变化就顺手重算任务汇报 md：只有内容真的变了才会写盘，避免频繁发请求
+  syncTaskReport(threadId, pipeline)
   client.savePipeline(threadId, pipeline)
+}
+
+/**
+ * 把本轮需求里项目经理的指派记录与各角色汇报汇总成一份 markdown。
+ * 同一轮需求只有一份汇报 md：角色完成 / 项目经理指派后整份重写，指派角色时由系统自动带进 prompt 读取。
+ *
+ * @param {object} pipeline 当前会话流水线
+ * @param {string} [threadId] 会话 id
+ * @returns {string} markdown 全文；流水线还没开始或没有可汇报内容时返回空串
+ */
+function buildTaskReportMarkdown(pipeline, threadId = state.threadId) {
+  if (!pipeline || pipeline.cycle <= 0) return ''
+  // 格式化时间：固定本地时区 YYYY-MM-DD HH:mm:ss，便于跨角色对照交接时间
+  const pad = (value) => String(value).padStart(2, '0')
+  const fmt = (ms) => {
+    if (!ms) return ''
+    const date = new Date(ms)
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  }
+  const lines = [`# 任务汇报（第 ${pipeline.cycle} 轮需求）`, '']
+  lines.push(`- 会话：${threadId || ''}`)
+  if (pipeline.intake) {
+    const intake = pipeline.intake
+    const source = intake.resolvedPath || intake.source || ''
+    lines.push(`- 需求来源：${INTAKE_KIND_LABEL[intake.kind] || intake.kind || '手动文本'}${source ? `（${source}）` : ''}`)
+  }
+  // 更新时间取最近一次角色提交时间而不是当前时间：内容不变时 md 保持稳定，不会每次落盘都重写
+  const lastRunAt = Math.max(
+    0,
+    ...ROLE_ORDER.flatMap((id) => (pipeline.roles?.[id]?.runs || []).map((run) => Number(run?.at) || 0)),
+  )
+  lines.push(`- 更新时间：${fmt(lastRunAt) || '—'}`)
+  lines.push('')
+  // 项目经理指派记录：按时间顺序列出每次指派对象、理由与失败原因
+  const pmRuns = (pipeline.roles?.pm?.runs || []).filter((run) => run?.assignment)
+  if (pmRuns.length) {
+    lines.push('## 项目经理指派记录', '')
+    pmRuns.forEach((run, index) => {
+      const assignment = run.assignment
+      const target = assignment.finalRoleId || assignment.recommendedRoleId
+      lines.push(`### 第 ${index + 1} 次 · ${fmt(run.at) || '—'}`)
+      if (assignment.completed) lines.push('- 结论：本轮需求已完成（可以发布）')
+      else if (target) lines.push(`- 指派给：${roleById.get(target)?.name || target}`)
+      else lines.push(`- 指派失败：${assignment.failureCode || '未解析到有效指派'}`)
+      if (assignment.reason) lines.push(`- 理由：${assignment.reason}`)
+      lines.push('')
+    })
+  }
+  // 各角色汇报：每个角色按提交顺序列出交接单字段，作为项目经理与下游角色共享的进度底稿
+  for (const roleId of ROLE_ORDER) {
+    if (roleId === 'pm') continue
+    const runs = (pipeline.roles?.[roleId]?.runs || []).filter((run) => run && (run.handoff?.found || run.turnId))
+    if (!runs.length) continue
+    lines.push(`## ${roleById.get(roleId)?.name || roleId}`, '')
+    runs.forEach((run, index) => {
+      const handoff = run.handoff
+      lines.push(`### 第 ${index + 1} 次汇报 · ${fmt(run.at) || '—'}`)
+      if (handoff?.found) {
+        if (handoff.kind) lines.push(`- 类型：${handoff.kind === 'question' ? '纯提问' : '需求'}`)
+        if (handoff.artifacts?.length) lines.push(`- 本轮产物：${handoff.artifacts.join('、')}`)
+        if (handoff.unresolved) lines.push(`- 未解决 / 待确认：${handoff.unresolved}`)
+        if (handoff.hints) lines.push(`- 给下一角色的提示：${handoff.hints}`)
+      } else {
+        lines.push('- 交接单：未解析到「## 交接单」段落')
+      }
+      lines.push('')
+    })
+  }
+  return `${lines.join('\n').trimEnd()}\n`
+}
+
+/**
+ * 同步任务汇报 md：内容变化时整份交给本地服务落盘，并把服务端返回的绝对路径写回流水线。
+ * 只有 markdown 真的变了才发请求，persistPipeline 高频调用也不会刷盘。
+ *
+ * @param {string} threadId 会话 id
+ * @param {object} pipeline 当前会话流水线
+ */
+function syncTaskReport(threadId, pipeline) {
+  if (!threadId || !pipeline || pipeline.cycle <= 0) return
+  const markdown = buildTaskReportMarkdown(pipeline, threadId)
+  if (!markdown || markdown === pipeline.reportMd) return
+  pipeline.reportMd = markdown
+  client
+    .saveTaskReport(threadId, pipeline.cycle, markdown)
+    .then((result) => {
+      if (!result?.path || pipeline.reportPath === result.path) return
+      pipeline.reportPath = result.path
+      client.savePipeline(threadId, pipeline)
+    })
+    .catch(() => {})
 }
 
 // 记下「当前角色的在途回合 id」：turn/start 拿到 turnId 后调用。
@@ -2323,11 +2478,17 @@ function classifyIntake(text) {
 }
 
 // ---------- 角色契约隐藏块：拼在发给模型的消息最前，界面展示时剥掉 ----------
-function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode = false } = {}) {
+function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode = false, freshCycle = false } = {}) {
   const role = roleById.get(roleId)
   if (!role) return visibleText
+  const pipeline = currentPipeline()
   const lines = [`${ROLE_CONTRACT_START}:${role.id}:r${round}⟧`]
-  lines.push('【子 agent 角色契约｜请原样作为子 agent 的 prompt 主体】')
+  // 本回合由主线程直接以当前角色身份执行（不再派生 subagent）：先把身份说清楚，避免模型纠结「我是不是子 agent」
+  lines.push(`【本轮执行角色｜你直接以「${role.name}」的身份完成本轮工作】`)
+  lines.push('本轮由你亲自完成，不派生子 agent，也不要调用 spawn_agent / send_input / wait_agent / close_agent 等协作工具。')
+  lines.push('按下面的角色契约完成本轮任务：结束时在最后一条回复末尾输出约定格式（项目经理输出「## 指派结论」，其它角色输出「## 交接单」），不要自行进入下一角色。')
+  lines.push('')
+  lines.push('【角色契约】')
   // contract 里写死的「必须加载的技能：…」由人员页绑定关系动态生成，避免固定引用失效
   lines.push(...(role.contract || []).filter((line) => !/^\s*必须加载的技能/.test(line)))
   lines.push(...buildRoleSkillContractLines(role))
@@ -2338,15 +2499,18 @@ function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode
     lines.push('快速模式本轮交付物仅包含代码改动与 CHANGE_LOG/{project}/{需求目录}/todo-tree.md，需求文档、开发文档等过程文档不作为本轮交付物。')
     if (roleId === 'qa') {
       lines.push('写入 todo-tree.md 前先读取已有文件；文件已存在时必须保留仍有效的条目并原地更新，禁止整文件覆盖。')
+      lines.push('自动联动浏览器测试必须审批：启动浏览器 / cua / playwright 等自动化操作前，先调用 request_user_input 或触发工具级审批取得用户批准，未批准不得打开浏览器。')
     }
   }
-  lines.push('')
-  lines.push('【调度说明｜只给你（项目负责人）看，不要写进子 agent 的 prompt】')
-  lines.push('你是本会话的项目负责人（调度员），本轮不亲自完成工作，只做三件事：')
-  lines.push('1. 调用派生 subagent 的工具（spawn_agent / spawnAgent），把上面的【子 agent 角色契约】和本轮【任务】一起作为它的 prompt 交给它；')
-  lines.push('2. 调用 wait 等它完成；')
-  lines.push('3. 把子 agent 的最终回复全文原样作为你的最终回复输出（不要改写、不要省略，尤其保留末尾的「## 指派结论」或「## 交接单」段落）。')
-  lines.push('输出完立即结束本回合：不要自己动手完成任务，不要再派生其它角色的子 agent，不要自行进入下一角色。')
+  // 任务汇报 md：本轮所有角色的汇报汇总成一份，每次指派自动带进角色契约（当前角色直接阅读）
+  const reportMd = freshCycle ? '' : pipeline?.reportMd || (pipeline ? buildTaskReportMarkdown(pipeline) : '')
+  if (reportMd) {
+    lines.push('')
+    lines.push('【任务汇报 md｜本轮所有角色共享，指派时自动带入，直接阅读即可，不要改写本文件】')
+    if (pipeline?.reportPath) lines.push(`文件路径：${pipeline.reportPath}`)
+    // 超长时截断，避免汇报底稿撑爆本轮 prompt
+    lines.push(reportMd.length > 8000 ? `${reportMd.slice(0, 8000)}\n…（已截断，完整内容见任务汇报 md 文件）` : reportMd.trimEnd())
+  }
   lines.push(ROLE_CONTRACT_END)
   return `${lines.join('\n')}\n\n${visibleText}`.trimEnd() + '\n'
 }
@@ -2702,6 +2866,9 @@ function commitPipelineSendStart(ctx) {
     }
     pipeline.intake = ctx.intake
     pipeline.roles = freshRoleStates()
+    // 新轮次重置：上一轮的汇报 md 归零，由新一轮重新建立
+    pipeline.reportMd = ''
+    pipeline.reportPath = ''
     // 新轮次重新启用免审批自动流转，旧会话兼容标记只作用于它原来的待审批轮次
     pipeline.pmApprovalLegacy = false
     // 审批模式先展示用户指派卡片；快速模式仍由项目经理自动判断指派
@@ -3073,7 +3240,7 @@ function resumeFastPipelineIfNeeded() {
 
 function buildRejectPrompt(roleId, comment) {
   const role = roleById.get(roleId)
-  // 现在是子 agent 干活，每次打回都是全新的子 agent：把上一轮产物路径带上，它才知道去哪里改
+  // 打回时把上一轮产物路径带上，同一角色才知道去哪里改
   const runs = currentPipeline()?.roles?.[roleId]?.runs || []
   const lastRun = runs[runs.length - 1]
   const artifacts = lastRun?.handoff?.artifacts || []
@@ -4042,6 +4209,8 @@ function renderWorkflowPanel() {
   }))
   const results = workflowPanelResults(stage, evidence)
   const isActive = stage.id === workflowActiveId
+  // 第一栏 skill chips 的命中态：从整段会话证据计算，非 active 阶段展开时同样保留高亮
+  const skillHits = workflowSkillHits(stage)
   // 角色流水线状态行：展开阶段所属角色在流水线里的进度（没有流水线时为空）
   const pipeline = currentPipeline()
   const panelRoleId = stageRoleId(stage.id)
@@ -4058,6 +4227,7 @@ function renderWorkflowPanel() {
     stage.id,
     workflowActiveId,
     workflowActiveHit,
+    [...skillHits].join(','),
     pipelineLine,
     actions.map((action) => (action.done ? '1' : '0')).join(''),
     results.map((result) => `${result.found ? '1' : '0'}${result.path || result.label}`).join('|'),
@@ -4082,7 +4252,12 @@ function renderWorkflowPanel() {
       <p class="workflow-panel-summary">${escapeHtml(stage.summary || '')}</p>
       <p class="workflow-panel-reason${isActive ? ' active' : ''}">${escapeHtml(reason)}</p>
       ${pipelineLine ? `<p class="workflow-panel-pipeline">${escapeHtml(pipelineLine)}</p>` : ''}
-      <div class="workflow-chips">${(stage.skills || []).map((skill) => `<span class="workflow-chip">${escapeHtml(skill)}</span>`).join('')}</div>
+      <div class="workflow-chips">${(stage.skills || [])
+        .map((skill) => {
+          const hit = skillHits.has(skill)
+          return `<span class="workflow-chip${hit ? ' active' : ''}"${hit ? ' title="本轮对话已命中该 skill"' : ''}>${escapeHtml(skill)}</span>`
+        })
+        .join('')}</div>
       <div class="workflow-panel-buttons">
         <button class="workflow-mini-btn" type="button" data-workflow-copy-prompt>复制 prompt</button>
       </div>
@@ -4609,22 +4784,25 @@ function fillUserMessage(node, content) {
 
   // 图片项单独成组：优先展示缩略图，无法读取的本地路径退化为占位标签
   const images = content.filter((c) => c.type === 'image' || c.type === 'localImage')
-  if (!images.length) return
-  const imagesEl = el(`<div class="msg-images"></div>`)
-  for (const image of images) {
-    if (image.type === 'image' && image.url) {
-      const img = el(`<img class="msg-image" alt="用户图片" draggable="false" />`)
-      // 用属性赋值而非拼 HTML，避免 url 里的引号破坏结构
-      img.src = image.url
-      imagesEl.appendChild(img)
-    } else if (image.type === 'localImage' && image.path) {
-      const chip = el(`<span class="msg-image-path"></span>`)
-      chip.textContent = `🖼 ${image.path}`
-      chip.title = image.path
-      imagesEl.appendChild(chip)
+  if (images.length) {
+    const imagesEl = el(`<div class="msg-images"></div>`)
+    for (const image of images) {
+      if (image.type === 'image' && image.url) {
+        const img = el(`<img class="msg-image" alt="用户图片" draggable="false" />`)
+        // 用属性赋值而非拼 HTML，避免 url 里的引号破坏结构
+        img.src = image.url
+        imagesEl.appendChild(img)
+      } else if (image.type === 'localImage' && image.path) {
+        const chip = el(`<span class="msg-image-path"></span>`)
+        chip.textContent = `🖼 ${image.path}`
+        chip.title = image.path
+        imagesEl.appendChild(chip)
+      }
     }
+    if (imagesEl.children.length) node.appendChild(imagesEl)
   }
-  if (imagesEl.children.length) node.appendChild(imagesEl)
+  // 隐藏块整段剥掉后没有任何可见内容时隐藏整个气泡，避免露出空气泡
+  node.style.display = node.childElementCount ? '' : 'none'
 }
 
 // 生成用户消息内容指纹：图片只取 URL 长度与首尾片段，避免反复拼接超长 data URL
@@ -8495,6 +8673,8 @@ async function send(quickPrompt = null, sendOptions = null) {
         round: pipelineCtx.round,
         kind: pipelineCtx.intake?.kind ?? pipelineCtx.kind ?? '',
         fastMode: isPipelineCtxFastMode(pipelineCtx),
+        // 新一轮需求开始时上一轮的汇报 md 不能带进新任务
+        freshCycle: pipelineCtx.mode === 'new-cycle',
       })
     : text
 
@@ -9575,6 +9755,8 @@ client.onSkillRegistry((skills) => {
   state.skillRegistry = skills
   renderPeoplePage()
   renderSkillsPage()
+  // 注册表带触发词，加载完成后补刷一次面板，让第一栏 skill 命中高亮生效
+  renderWorkflowPanel()
 })
 client.loadRoleSkills()
 // 注册表内容未变化时跳过重绘，避免打断正在输入的选择器搜索框焦点
@@ -9597,6 +9779,8 @@ function refreshSkillRegistry() {
     state.skillRegistry = next
     renderPeoplePage()
     renderSkillsPage()
+    // 首次拉到 skill 注册表后刷新面板：命中判定依赖 description 里的触发词
+    renderWorkflowPanel()
   })
 }
 refreshSkillRegistry()

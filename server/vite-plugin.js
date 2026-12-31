@@ -24,7 +24,7 @@ import {
 import { openInVsCode } from './open-in-editor.js'
 import { listDocs, openDocInSystemBrowser, readDoc } from './doc-registry.js'
 import { readRoleSkills, writeRoleSkills } from './role-skills-store.js'
-import { readSessionPipelines, writeSessionPipeline } from './session-pipeline-store.js'
+import { readSessionPipelines, writeSessionPipeline, writeTaskReport } from './session-pipeline-store.js'
 import { listSkills, watchSkills } from './skill-registry.js'
 import {
   GitBranchTracker,
@@ -331,6 +331,16 @@ export function codexAppServer() {
             const threadId = typeof message.threadId === 'string' ? message.threadId : ''
             const pipeline = writeSessionPipeline(threadId, message.pipeline ?? null)
             if (threadId) broadcast({ t: 'pipeline', threadId, pipeline })
+          }
+
+          // 任务汇报 md：同一轮需求所有角色汇报合并成一份文件，前端内容有变化时整份覆盖写入
+          if (message.t === 'task-report-save') {
+            try {
+              const result = writeTaskReport(message.threadId, message.cycle, message.markdown)
+              send({ t: 'res', id: message.id, result })
+            } catch (error) {
+              send({ t: 'res', id: message.id, error: { message: error?.message || '任务汇报 md 写入失败' } })
+            }
           }
 
           // 底部 profile 下拉：列出 ~/.codex/auth 下的账号

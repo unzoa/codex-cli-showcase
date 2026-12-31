@@ -3819,11 +3819,19 @@
 .workflow-chip {
   padding: 2px 8px;
   border-radius: 10px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
+  /* 未命中的 skill 用暗色弱化，命中的才用下面的 .active 强调色 */
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-faint);
   font-family: var(--mono);
   font-size: 11px;
+}
+
+.workflow-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .workflow-panel-buttons { display: flex; gap: 6px; }

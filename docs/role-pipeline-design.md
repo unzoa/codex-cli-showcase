@@ -1,5 +1,7 @@
 # 角色流水线设计：四员工 + 审批门（会话级）
 
+> 2026-12-31 更新（主线程直接执行角色 / 任务汇报 md / 浏览器测试审批）：角色流水线严格串行、subagent 无并行收益，已取消 `spawn_agent` 调度——每个角色回合由主线程直接按隐藏契约执行，不再维护 `pipeline.subagents` 台账，也没有派生 / 复用 / 关闭 subagent 的指令。本轮所有角色汇报（项目经理指派记录 + 各角色交接单）汇总成一份 md，角色完成 / 指派后整份更新到 `~/.codex/task-reports/<threadId>-c<轮次>.md`，并在每次指派时自动带进角色契约供当前角色读取。测试工程师的自动联动浏览器测试（cua / playwright / 真实浏览器）必须先经用户审批。详见文末「角色执行方式」。
+
 > 2026-12-31 更新：角色流水线新增「项目经理」并排在四名员工之前；审批模式下由用户自行指派执行人员，执行者完成后由用户审批，并通过审批卡片中的「指派人员」radio-group 选择下一执行人员或点击【完成】结束本轮；快速模式仍由项目经理自动指派并连续流转，步骤条会随当前执行者切换 active「运行中」状态，其余角色不显示审批状态，项目经理不产生交接单；极速模式仍直接对话，步骤条不标记任何角色为进行中 / 已通过 / 失败，也不切换到其他员工。本页下方「四角色固定顺序」等旧结论已被 [项目经理首次指派无需审批需求文档](../CHANGE_LOG/codex-cli-showcase/项目经理首次指派无需审批/需求文档.md) 与 [开发文档-v2](../CHANGE_LOG/codex-cli-showcase/项目经理首次指派无需审批/项目经理首次指派无需审批开发文档-v2.md) 取代，当前审批模式口径以本节说明为准。
 
 > 状态：已确认；一期（MVP）已实现，见文末「一期实现落点」。
@@ -256,13 +258,15 @@ idle ──首条需求──▶ 角色工作中 ──本轮回合结束──�
 
 一期未做（留到二期）：自动验收清单与缺项强推、退回任意角色、`blocked` 阻塞、每角色独立会话。
 
-## 子 agent 执行（A 方案，已接入）
+## 角色执行方式（主线程直接执行，已取代子 agent 调度）
 
-每个角色由主线程通过 Codex multi-agent 派生子 agent 完成，主线程只做调度、不亲自干活：
+角色流水线严格串行（同一时刻只有一名角色干活），subagent 没有并行收益，只多一轮派生 / wait / 回传开销，还会出现主线程把自己当成子 agent 的提示词歧义。2026-12-31 起取消子 agent 调度，每个角色回合由主线程直接按角色契约执行：
 
-1. 发送角色回合时，隐藏契约块里分两段：`【子 agent 角色契约】`（原样交给子 agent 的 prompt）与 `【调度说明】`（只给主线程看：`spawnAgent` → `wait` → 原样带回子 agent 最终回复与「## 交接单」→ 立即停止，不进入下一角色）。
-2. 审批门仍由前端状态机控制：一轮 turn = 一个角色，turn/completed 后进入「待审批」，用户通过后才发下一轮 turn，主线程才会派生下一个角色。子 agent 不会连续跑完四个角色。
-3. 子 agent 的最终回复在 `collabAgentToolCall`（`tool=wait`，`status=completed`）的 `agentsStates[threadId].message` 里；`handlePipelineTurnCompleted` 先解析主线程最后一条回复，解析不到「交接单」时再从 `wait` 结果兜底。
-4. 界面：`collabAgentToolCall` 渲染成工具协作卡片（派生 subagent / 等待 subagent，展开可见 prompt 与子 agent 最终回复）；`thread/list` 过滤 `parentThreadId` 非空的子线程，侧边栏不被子 agent 会话刷屏。
-5. 打回时是新子 agent，交接上下文靠文件：`buildRejectPrompt` 会带上上一轮产物路径与审批意见。
-6. 本机验证（2026-12-30）：`codex exec --json` 实测主线程能自动完成 `spawn_agent` → `wait` 并把子 agent 回复带回；`codex features list` 显示 `multi_agent` 为 stable 且已启用。
+1. 发送角色回合时，隐藏契约块（`buildRoleWireText`）先声明「你直接以『X』的身份完成本轮工作，不派生子 agent」，再给角色契约、技能清单、快速模式约束与任务汇报 md；界面展示时整块剥掉。
+2. 审批门 / 快速模式仍由前端状态机控制：一轮 turn = 一个角色，`turn/completed` 后解析最后一条回复的「## 指派结论」或「## 交接单」并推进流水线；主线程不会连续跑完多个角色。
+3. 角色由 `pipelineCtx.roleId` 决定：`buildNextRolePrompt` 发「请开始『X』的工作……」开场指令，打回时 `buildRejectPrompt` 带上上一轮产物路径与审批意见。
+4. 若用户在普通对话（如极速模式）里自行调用 multi-agent：`collabAgentToolCall` 照常渲染成协作卡片，`registerCollabSubagentThreads` 仍把子线程并入父线程工作流证据，`thread/list` 过滤 `parentThreadId` 非空的子线程，侧边栏不被子 agent 会话刷屏；`collectPipelineReplyTexts` 仍会从 wait 结果兜底解析交接单。
+5. 任务汇报 md：`buildTaskReportMarkdown` 把本轮项目经理指派记录与各角色交接单汇总成一份 markdown，`syncTaskReport` 在内容变化时经 `task-report-save` 写到 `~/.codex/task-reports/<threadId>-c<轮次>.md`，并把全文放进每次角色契约块（超 8000 字截断）；`pipeline.reportMd` / `reportPath` 持久化。
+6. 测试工程师浏览器测试审批：`docs/roles.json` 的 qa 契约与快速模式约束要求在自动联动浏览器测试（cua / playwright / 真实浏览器）前先用 `request_user_input` 或工具级审批征求用户同意，未批准不得启动浏览器。
+
+> 历史：2026-12-30 ~ 2026-12-31 曾用 `spawnAgent` / `sendInput` / `wait` / `closeAgent` 的 subagent 调度与 `pipeline.subagents` 台账；因串行流程无并行收益、且模型曾把主线程误判为子 agent 直接干活，已整体移除。

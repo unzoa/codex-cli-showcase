@@ -265,6 +265,21 @@ export class CodexClient {
       .catch(() => {})
   }
 
+  // 任务汇报 md 落盘：本轮所有角色汇报合并成一份文件，内容变化时整份覆盖，返回绝对路径
+  async saveTaskReport(threadId, cycle, markdown) {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) return null
+    const id = this.nextId++
+    return new Promise((resolve) => {
+      // 写盘失败不阻塞角色流转，返回 null 由调用方稍后重试
+      this.pending.set(id, {
+        resolve: (result) => resolve(result || null),
+        reject: () => resolve(null),
+      })
+      this.ws.send(JSON.stringify({ t: 'task-report-save', id, threadId, cycle, markdown }))
+    })
+  }
+
   onPipelines(fn) {
     this.pipelineHandlers.add(fn)
   }
