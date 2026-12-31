@@ -8,6 +8,307 @@
   overflow: hidden;
 }
 
+/* ============ 最左侧应用菜单栏（类似 VS Code 活动栏） ============ */
+.app-menu {
+  flex: none;
+  width: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 10px 0;
+  background: var(--bg-code);
+  border-right: 1px solid var(--border-soft);
+}
+
+.app-menu-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 50px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.app-menu-item svg {
+  width: 20px;
+  height: 20px;
+}
+
+.app-menu-label {
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+.app-menu-item:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.app-menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 激活项：左侧竖条 + 高亮文字 + 与内容区同底色，呼应 VS Code 活动栏选中态 */
+.app-menu-item.active {
+  color: var(--text-strong);
+  background: var(--bg-elevated);
+}
+
+.app-menu-item.active::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+}
+
+/* ============ 页面容器：菜单栏右侧可切换的主页 / 人员 / Skill / 快捷键（Todo 是独立右侧栏） ============ */
+.app-pages {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.app-page {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* 作者样式里的 display:flex 会覆盖 UA 的 [hidden] 规则，这里显式兜底 */
+.app-page[hidden] { display: none; }
+
+/* 主页沿用原骨架：侧栏 + 对话区 + 文件变更抽屉 + 收藏栏，changes-sidebar 以本容器为定位基准 */
+.app-page-home {
+  height: 100%;
+}
+
+/* 人员 / Skill / 快捷键：纵向页面骨架（页头 + 可滚动内容区） */
+.app-page-sub {
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-window);
+}
+
+.app-page-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 20px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.app-page-title {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.app-page-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.app-page-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 32px;
+  scrollbar-gutter: stable;
+}
+
+.app-page-body::-webkit-scrollbar { width: 10px; }
+.app-page-body::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 5px;
+  border: 2px solid var(--bg-window);
+}
+
+.page-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.app-page-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+
+/* 人员 / Skill 卡片列表：自适应多列，窄屏回落单列 */
+.info-card-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.info-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+}
+
+.info-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.info-card-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+}
+
+.info-card-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.info-card-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.info-card-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.info-card-skill-id {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  word-break: break-all;
+}
+
+.info-card-sub {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.info-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
+
+.info-card-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.info-card-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+}
+
+.info-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.info-tag {
+  padding: 2px 7px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  background: var(--bg-window);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+}
+
+.info-tag.accent {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+/* 快捷键页：整页列表，单列展示按键与说明 */
+.shortcut-list {
+  gap: 0;
+  padding: 4px 16px;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border-soft);
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.shortcut-row:first-child { border-top: none; }
+
+.shortcut-row kbd {
+  flex: none;
+  padding: 2px 7px;
+  background: var(--bg-window);
+  border: 1px solid var(--border-soft);
+  border-bottom-color: var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
 /* ============ 会话流 ============ */
 /* 会话容器：包裹滚动区与悬浮的轮次书签轨道，让轨道不随消息一起滚动 */
 .conversation-wrap {
@@ -1178,7 +1479,7 @@
   border: 2px solid var(--bg-elevated);
 }
 
-/* 侧边栏底部栏：上方为项目统计与刷新操作，下方为本应用快捷键速查 */
+/* 侧边栏底部栏：项目统计与刷新 / 折叠操作（快捷键速查已迁到最左侧菜单栏的「快捷键」页面） */
 .sidebar-footer {
   flex: none;
   display: flex;
@@ -1208,60 +1509,6 @@
   gap: 2px;
 }
 
-/* 快捷键区独立分隔，保持与项目统计同级但视觉权重更低，不抢会话列表焦点 */
-.sidebar-shortcuts {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-top: 7px;
-  border-top: 1px solid var(--border-soft);
-}
-
-.sidebar-shortcuts-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.sidebar-shortcuts-title,
-.sidebar-shortcuts-note {
-  font-family: var(--mono);
-  line-height: 1.35;
-}
-
-.sidebar-shortcuts-title {
-  font-size: 10.5px;
-  color: var(--text-dim);
-}
-
-.sidebar-shortcuts-note {
-  font-size: 9px;
-  color: var(--text-faint);
-}
-
-.sidebar-shortcuts-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.sidebar-shortcut {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  padding: 1px 0;
-  font-size: 10px;
-  line-height: 1.4;
-  color: var(--text-dim);
-}
-
-.sidebar-shortcut kbd,
 .workflow-panel-shortcut kbd {
   flex: none;
   padding: 1px 5px;
@@ -1275,14 +1522,6 @@
   line-height: 1.45;
   white-space: nowrap;
   box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
-}
-
-.sidebar-shortcut span {
-  min-width: 0;
-  overflow: hidden;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .sidebar-icon-btn {
@@ -1648,11 +1887,10 @@
 
 .thread-state.working { color: var(--yellow); }
 
-/* ============ 右侧文件变更栏 + 收藏栏 ============ */
+/* ============ 右侧文件变更栏 + 收藏栏 + 全局 Todo 侧栏 ============ */
 /* 侧边栏收起后整体隐藏，由标题栏的对应 icon 恢复；文件变更栏改为抽屉，不走 display:none，保留滑出动画 */
 .app.left-collapsed .sidebar,
-.app.right-collapsed .favorites-sidebar,
-.app.todo-collapsed .todo-sidebar { display: none; }
+.app.right-collapsed .favorites-sidebar { display: none; }
 
 .changes-sidebar,
 .favorites-sidebar,
@@ -1675,6 +1913,9 @@
   gap: 6px;
 }
 
+/* Todo 是独立贴在 .app-pages 右侧的全局侧栏，不随页面切换；display:flex 会覆盖 UA 的 hidden 规则，这里显式兜底 */
+.todo-sidebar[hidden] { display: none; }
+
 /* 文件变更栏：从右向左滑出的抽屉，脱离 flex 布局浮在对话区上方，展开时不挤压对话窗口 */
 .changes-sidebar {
   position: absolute;
@@ -1689,10 +1930,8 @@
   transition: transform 0.22s ease, visibility 0.22s;
 }
 
-/* 文件变更抽屉贴住仍在显示的右侧栏左缘：收藏栏与 Todo 栏各占 240px */
-.app:not(.right-collapsed) .changes-sidebar,
-.app:not(.todo-collapsed) .changes-sidebar { right: 240px; }
-.app:not(.right-collapsed):not(.todo-collapsed) .changes-sidebar { right: 480px; }
+/* 文件变更抽屉贴住仍在显示的收藏栏左缘：收藏栏占 240px */
+.app:not(.right-collapsed) .changes-sidebar { right: 240px; }
 
 /* 收起态：向右平移自身宽度隐藏，同时禁用交互与焦点，等待下一次点击滑入 */
 .app.changes-collapsed .changes-sidebar {
@@ -1705,11 +1944,6 @@
 .favorites-sidebar {
   position: relative;
   z-index: 31;
-}
-
-.todo-sidebar {
-  position: relative;
-  z-index: 32;
 }
 
 .changes-count,
@@ -1854,7 +2088,7 @@
   text-align: center;
 }
 
-/* ============ 右侧 Todo 待办栏 ============ */
+/* ============ Todo 全局侧栏 ============ */
 .todo-add {
   display: flex;
   gap: 6px;
@@ -2870,6 +3104,19 @@
   border-left-color: rgba(255, 46, 166, 0.24);
 }
 
+/* 最左侧应用菜单栏在赛博朋克主题下沿用青色描边与激活光条 */
+:root[data-theme='cyberpunk'] .app-menu {
+  border-right-color: rgba(0, 234, 255, 0.24);
+}
+
+:root[data-theme='cyberpunk'] .app-menu-item.active::before {
+  box-shadow: 0 0 10px rgba(0, 234, 255, 0.7);
+}
+
+:root[data-theme='cyberpunk'] .app-page-head {
+  border-bottom-color: rgba(0, 234, 255, 0.18);
+}
+
 :root[data-theme='cyberpunk'] .brand {
   color: var(--accent);
   letter-spacing: 0.12em;
@@ -3452,7 +3699,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 
 .workflow-meta[hidden] { display: none; }
 
-/* 步骤条最右侧的「打开收藏栏 / 打开 Todo 栏」入口：仅在对应侧栏收起时出现 */
+/* 步骤条最右侧的「打开收藏栏」入口：仅在收藏栏收起时出现（Todo 已改为全局页面，不再放这里） */
 .workflow-actions {
   flex: none;
   display: flex;
@@ -3460,7 +3707,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   gap: 2px;
 }
 
-/* 两个入口都隐藏时不占位，避免步骤条右侧多出一段空隙 */
+/* 入口都隐藏时不占位，避免步骤条右侧多出一段空隙 */
 .workflow-actions:not(:has(> .sidebar-icon-btn:not([hidden]))) { display: none; }
 
 .workflow-meta-item {

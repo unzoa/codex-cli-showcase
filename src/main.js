@@ -177,7 +177,49 @@ function getPermissionPreset(mode) {
 // ---------- 骨架 ----------
 document.querySelector('#app').innerHTML = `
   <div class="app">
-    <aside class="sidebar">
+    <!-- 最左侧应用菜单栏：类似 VS Code 活动栏，点击切换主页 / Todo / 人员 / Skill / 快捷键 -->
+    <nav class="app-menu" id="app-menu" aria-label="应用导航">
+      <button class="app-menu-item" type="button" data-app-page="home" title="主页" aria-label="主页">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.5 8.3 8 3l5.5 5.3V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M6.4 14v-3.8h3.2V14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="app-menu-label">主页</span>
+      </button>
+      <button class="app-menu-item" type="button" data-app-page="todo" title="Todo" aria-label="Todo">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.5 4l1.2 1.2L6 2.8M2.5 8.5l1.2 1.2L6 7.3M2.5 13l1.2 1.2L6 11.8M8 4h5.5M8 8.5h5.5M8 13h5.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="app-menu-label">todo</span>
+      </button>
+      <button class="app-menu-item" type="button" data-app-page="people" title="人员" aria-label="人员">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="5.8" cy="5.4" r="2.1" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M1.8 13.2c0-2.1 1.8-3.6 4-3.6s4 1.5 4 3.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <circle cx="11.6" cy="6.4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M11 9.7c1.8.1 3.3 1.3 3.3 3.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <span class="app-menu-label">人员</span>
+      </button>
+      <button class="app-menu-item" type="button" data-app-page="skills" title="Skill" aria-label="Skill">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M9.3 1.8 3.8 8.9h3.6l-.8 5.3 5.6-7.1H8.7l.6-5.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+        </svg>
+        <span class="app-menu-label">skill</span>
+      </button>
+      <button class="app-menu-item" type="button" data-app-page="shortcuts" title="快捷键" aria-label="快捷键">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="1.5" y="4" width="13" height="8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M4.2 6.6h.01M6.4 6.6h.01M8.6 6.6h.01M10.8 6.6h.01M12.2 6.6h.01M4.6 9.4h6.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        <span class="app-menu-label">快捷键</span>
+      </button>
+    </nav>
+
+    <div class="app-pages">
+      <!-- 主页：左侧栏 + 顶部步骤 + 对话流 + 收藏；Todo 已拆为全局独立页面 -->
+      <div class="app-page app-page-home" id="page-home" data-app-page-panel="home">
+      <aside class="sidebar">
       <div class="sidebar-head">
         <span class="brand">codex</span>
         <div class="sidebar-head-actions">
@@ -217,26 +259,6 @@ document.querySelector('#app').innerHTML = `
             </button>
           </div>
         </div>
-        <!-- 项目统计栏下方的应用级快捷键速查，避免用户只能靠记忆或翻 README 查找按键 -->
-        <section class="sidebar-shortcuts" aria-label="本应用快捷键">
-          <div class="sidebar-shortcuts-head">
-            <span class="sidebar-shortcuts-title">本应用快捷键</span>
-            <span class="sidebar-shortcuts-note">⌘ = Ctrl</span>
-          </div>
-          <ul class="sidebar-shortcuts-list">
-            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + [</kbd><span>左侧栏折叠 / 展开</span></li>
-            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + ]</kbd><span>右侧栏折叠 / 展开</span></li>
-            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + T</kbd><span>Todo 栏折叠 / 展开</span></li>
-            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + S</kbd><span>折叠卡片展开 / 收起</span></li>
-            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + L</kbd><span>文件变更栏打开 / 收起</span></li>
-            <li class="sidebar-shortcut"><kbd>⌘/Ctrl + ↓</kbd><span>对话流滚动到底部</span></li>
-            <li class="sidebar-shortcut"><kbd>Shift + Enter</kbd><span>发送消息 / 追加指令</span></li>
-            <li class="sidebar-shortcut"><kbd>Enter</kbd><span>输入框换行 / 保存编辑</span></li>
-            <li class="sidebar-shortcut"><kbd>Esc</kbd><span>中断本轮 / 关闭浮层</span></li>
-            <li class="sidebar-shortcut"><kbd>↑ / ↓</kbd><span>切换右侧最近记录</span></li>
-            <li class="sidebar-shortcut"><kbd>← / →</kbd><span>调整文件变更栏宽度</span></li>
-          </ul>
-        </section>
       </div>
     </aside>
 
@@ -262,18 +284,13 @@ document.querySelector('#app').innerHTML = `
           </button>
           <div class="workflow-track" id="workflow-track" role="tablist" aria-label="四个角色"></div>
           <div class="workflow-meta" id="workflow-meta" hidden></div>
-          <!-- 收藏栏 / Todo 栏收起后的「打开」入口：固定在步骤条最右侧，避免为此显示顶部标题栏 -->
+          <!-- 收藏栏收起后的「打开」入口：固定在步骤条最右侧，避免为此显示顶部标题栏 -->
           <div class="workflow-actions">
             <button class="sidebar-icon-btn" id="btn-open-right" type="button" title="打开收藏栏 (⌘/Ctrl + ])" aria-label="打开收藏栏" aria-keyshortcuts="Meta+] Control+]" hidden>
               <svg viewBox="0 0 16 16" aria-hidden="true">
                 <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
                 <path d="M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.3"/>
                 <path d="M6.2 5.8L4 8l2.2 2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </button>
-            <button class="sidebar-icon-btn" id="btn-open-todo" type="button" title="打开 Todo 栏 (⌘/Ctrl + T)" aria-label="打开 Todo 栏" aria-keyshortcuts="Meta+T Control+T" hidden>
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.5 4l1.2 1.2L6 2.8M2.5 8.5l1.2 1.2L6 7.3M2.5 13l1.2 1.2L6 11.8M8 4h5.5M8 8.5h5.5M8 13h5.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </button>
           </div>
@@ -431,7 +448,63 @@ document.querySelector('#app').innerHTML = `
       <div class="favorite-list" id="favorite-list"></div>
       <div class="recent-list" id="recent-list" title="↑ / ↓ 切换最近记录中的会话"></div>
     </aside>
+      </div>
 
+      <!-- 人员页面：展示 docs/roles.json 的五名角色，内容由 renderPeoplePage 填充 -->
+      <section class="app-page app-page-sub" id="page-people" data-app-page-panel="people" aria-label="人员" hidden>
+        <header class="app-page-head">
+          <span class="app-page-title">人员</span>
+          <span class="app-page-meta" id="people-count"></span>
+        </header>
+        <div class="app-page-body">
+          <div class="page-content">
+            <p class="app-page-desc">会话级流水线的角色配置，来自 docs/roles.json。</p>
+            <div class="info-card-list" id="people-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Skill 页面：汇总 workflow.json 与 roles.json 引用到的全部 skill -->
+      <section class="app-page app-page-sub" id="page-skills" data-app-page-panel="skills" aria-label="Skill" hidden>
+        <header class="app-page-head">
+          <span class="app-page-title">Skill</span>
+          <span class="app-page-meta" id="skills-count"></span>
+        </header>
+        <div class="app-page-body">
+          <div class="page-content">
+            <p class="app-page-desc">按流程阶段汇总的全部 skill 及触发词，来自 docs/workflow.json 与 docs/roles.json。</p>
+            <div class="info-card-list" id="skills-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 快捷键页面：原左侧栏底部的快捷键速查迁到这里 -->
+      <section class="app-page app-page-sub" id="page-shortcuts" data-app-page-panel="shortcuts" aria-label="快捷键" hidden>
+        <header class="app-page-head">
+          <span class="app-page-title">快捷键</span>
+          <span class="app-page-meta">⌘ = Ctrl</span>
+        </header>
+        <div class="app-page-body">
+          <div class="page-content">
+            <div class="shortcut-list info-card">
+              <div class="shortcut-row"><span class="shortcut-desc">左侧栏折叠 / 展开</span><kbd>⌘/Ctrl + [</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">右侧收藏栏折叠 / 展开</span><kbd>⌘/Ctrl + ]</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">Todo 栏展开 / 收起（全局）</span><kbd>⌘/Ctrl + T</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">折叠卡片展开 / 收起</span><kbd>⌘/Ctrl + S</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">文件变更栏打开 / 收起</span><kbd>⌘/Ctrl + L</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">对话流滚动到底部</span><kbd>⌘/Ctrl + ↓</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">发送消息 / 追加指令</span><kbd>Shift + Enter</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">输入框换行 / 保存编辑</span><kbd>Enter</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">中断本轮 / 关闭浮层</span><kbd>Esc</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">切换右侧最近记录</span><kbd>↑ / ↓</kbd></div>
+              <div class="shortcut-row"><span class="shortcut-desc">调整文件变更栏宽度</span><kbd>← / →</kbd></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Todo 全局侧栏：不属于任何页面，独立贴在 app body 内容区右侧，由最左侧菜单栏的 todo 项显示 / 隐藏 -->
     <aside class="todo-sidebar" id="todo-sidebar" aria-label="Todo 待办">
       <div class="sidebar-head">
         <button class="sidebar-icon-btn" id="btn-collapse-todo" type="button" title="收起 Todo 栏 (⌘/Ctrl + T)" aria-label="收起 Todo 栏" aria-keyshortcuts="Meta+T Control+T">
@@ -488,12 +561,24 @@ const favoriteList = document.querySelector('#favorite-list')
 const recentList = document.querySelector('#recent-list')
 const favoritesCount = document.querySelector('#favorites-count')
 const favoritesSidebar = document.querySelector('#favorites-sidebar')
+// Todo 全局侧栏：独立贴在 app body 内容区右侧，不随页面切换
 const todoSidebar = document.querySelector('#todo-sidebar')
 const todoList = document.querySelector('#todo-list')
 const todoCount = document.querySelector('#todo-count')
 const todoInput = document.querySelector('#todo-input')
 const todoAddForm = document.querySelector('#todo-add-form')
 const todoSearch = document.querySelector('#todo-search')
+// 最左侧应用菜单栏与各页面容器：点击菜单项切换页面
+const appMenu = document.querySelector('#app-menu')
+const appMenuItems = [...appMenu.querySelectorAll('[data-app-page]')]
+const appPagePanels = new Map(
+  [...document.querySelectorAll('[data-app-page-panel]')].map((node) => [node.dataset.appPagePanel, node]),
+)
+// 人员页与 Skill 页的动态内容宿主
+const peopleCount = document.querySelector('#people-count')
+const peopleList = document.querySelector('#people-list')
+const skillsCount = document.querySelector('#skills-count')
+const skillsList = document.querySelector('#skills-list')
 const changesSidebar = document.querySelector('#changes-sidebar')
 const changesList = document.querySelector('#changes-list')
 const changesCount = document.querySelector('#changes-count')
@@ -504,7 +589,6 @@ const btnOpenLeft = document.querySelector('#btn-open-left')
 const btnCollapseRight = document.querySelector('#btn-collapse-right')
 const btnOpenRight = document.querySelector('#btn-open-right')
 const btnCollapseTodo = document.querySelector('#btn-collapse-todo')
-const btnOpenTodo = document.querySelector('#btn-open-todo')
 const btnToggleChanges = document.querySelector('#btn-toggle-changes')
 const btnCollapseChanges = document.querySelector('#btn-collapse-changes')
 const composerProjectEl = document.querySelector('#composer-project')
@@ -539,6 +623,11 @@ const TODOS_KEY = 'codex-todos'
 // 已完成待办分组是否折叠，跨刷新保留；默认折叠
 const TODO_DONE_COLLAPSED_KEY = 'codex-todo-done-collapsed'
 const SIDEBAR_STATE_KEY = 'codex-sidebar-collapsed'
+// 当前应用菜单页面（主页 / 人员 / skill / 快捷键），跨刷新保留；todo 是全局侧栏，不参与页面切换
+const APP_PAGE_KEY = 'codex-app-page'
+const APP_PAGES = ['home', 'people', 'skills', 'shortcuts']
+// 全局 Todo 侧栏是否展开，跨刷新保留；默认展开，与旧版右侧 Todo 栏一致
+const TODO_PANEL_KEY = 'codex-todo-panel-open'
 const CHANGES_WIDTH_KEY = 'codex-changes-sidebar-width'
 const THEME_KEY = 'codex-theme'
 const THEMES = ['dark', 'light', 'cyberpunk']
@@ -551,6 +640,41 @@ const THEME_ACTION_LABEL = {
 // 文件变更栏默认宽度，实际宽度完全由用户拖拽决定，不设上下限
 const CHANGES_WIDTH_DEFAULT = 240
 
+// 读取上次停留的页面；未知值回落到主页
+function loadAppPage() {
+  try {
+    const raw = localStorage.getItem(APP_PAGE_KEY)
+    return APP_PAGES.includes(raw) ? raw : 'home'
+  } catch {
+    return 'home'
+  }
+}
+
+function persistAppPage(page) {
+  try {
+    localStorage.setItem(APP_PAGE_KEY, page)
+  } catch {
+    // 存储不可用时仅保留内存中的当前页面
+  }
+}
+
+function loadTodoPanelOpen() {
+  try {
+    const raw = localStorage.getItem(TODO_PANEL_KEY)
+    return raw === null ? true : raw === '1'
+  } catch {
+    return true
+  }
+}
+
+function persistTodoPanelOpen() {
+  try {
+    localStorage.setItem(TODO_PANEL_KEY, state.todoPanelOpen ? '1' : '0')
+  } catch {
+    // 存储不可用时仅保留内存中的展开状态
+  }
+}
+
 // 左右侧边栏与文件变更栏的折叠状态，跨刷新保留
 function loadSidebarCollapsed() {
   try {
@@ -560,11 +684,9 @@ function loadSidebarCollapsed() {
       right: Boolean(raw.right),
       // 文件变更栏默认收起，仅在点击标题栏 icon 后展开，避免初次进入挤占对话区
       changes: raw.changes === undefined ? true : Boolean(raw.changes),
-      // Todo 栏默认展开，位于收藏栏右侧
-      todo: Boolean(raw.todo),
     }
   } catch {
-    return { left: false, right: false, changes: true, todo: false }
+    return { left: false, right: false, changes: true }
   }
 }
 
@@ -904,6 +1026,10 @@ const state = {
   profileHash,
   // 当前 profile 名称（对应 ~/.codex/auth/<name>.json），底部下拉框回显用
   profile: null,
+  // 当前应用菜单页面：home / people / skills / shortcuts
+  appPage: loadAppPage(),
+  // 全局 Todo 侧栏是否展开（独立贴在 app body 右侧，由最左侧菜单栏的 todo 项切换）
+  todoPanelOpen: loadTodoPanelOpen(),
   sidebarCollapsed: loadSidebarCollapsed(),
   threads: [],
   // 项目 cwd -> 当前 git 分支，由服务端监听 .git 推送
@@ -930,9 +1056,9 @@ const state = {
   projectNames: loadProjectNames(profileHash),
   // 用户收藏到右侧栏的会话快照，按收藏栏当前展示顺序保存，支持拖拽调整
   favoriteThreads: loadFavoriteThreads(profileHash),
-  // 右侧 Todo 栏的待办列表，不区分 profile，通过本地服务跨窗口共享
+  // Todo 全局页面的待办列表，不区分 profile，通过本地服务跨窗口共享
   todos: loadTodos(),
-  // 右侧 Todo 栏已完成分组是否折叠，默认折叠，展开状态跨刷新保留
+  // Todo 页面已完成分组是否折叠，默认折叠，展开状态跨刷新保留
   todoDoneCollapsed: loadTodoDoneCollapsed(),
   // 文件变更栏里已展开 diff 的文件路径，实时更新重绘时保留展开状态
   expandedChanges: new Set(),
@@ -7392,7 +7518,7 @@ function renderFavoriteList() {
   renderRecentList()
 }
 
-// ---------- 右侧 Todo 待办栏 ----------
+// ---------- Todo 全局页面 ----------
 let todoListHtml = null
 // 正在行内编辑的 Todo id：编辑期间暂停重绘，结束输入后再统一刷新
 let todoEditingId = null
@@ -8604,19 +8730,17 @@ btnRefreshThreads.addEventListener('click', async () => {
 // 底部栏折叠全部
 btnCollapseProjects.addEventListener('click', collapseAllProjects)
 
-// 左右侧边栏与文件变更栏折叠/打开：收藏栏 / Todo 栏收起后「打开」icon 出现在步骤条最右侧
+// 左右侧边栏与文件变更栏折叠/打开：收藏栏收起后「打开」icon 出现在步骤条最右侧
+// Todo 已改为全局页面（由最左侧菜单栏进入），不再参与侧栏折叠
 function applySidebarCollapsed() {
-  const { left, right, changes, todo } = state.sidebarCollapsed
+  const { left, right, changes } = state.sidebarCollapsed
   setClassFlag(appEl, 'left-collapsed', left)
   setClassFlag(appEl, 'right-collapsed', right)
   setClassFlag(appEl, 'changes-collapsed', changes)
-  setClassFlag(appEl, 'todo-collapsed', todo)
   const hideLeftOpen = !left
   if (btnOpenLeft.hidden !== hideLeftOpen) btnOpenLeft.hidden = hideLeftOpen
   const hideRightOpen = !right
   if (btnOpenRight.hidden !== hideRightOpen) btnOpenRight.hidden = hideRightOpen
-  const hideTodoOpen = !todo
-  if (btnOpenTodo.hidden !== hideTodoOpen) btnOpenTodo.hidden = hideTodoOpen
   // 标题栏的文件变更 icon 常驻，用激活态表示侧栏当前已展开
   const changesActive = !changes
   setClassFlag(btnToggleChanges, 'active', changesActive)
@@ -8638,8 +8762,7 @@ btnCollapseLeft.addEventListener('click', () => toggleSidebar('left'))
 btnOpenLeft.addEventListener('click', () => toggleSidebar('left'))
 btnCollapseRight.addEventListener('click', () => toggleSidebar('right'))
 btnOpenRight.addEventListener('click', () => toggleSidebar('right'))
-btnCollapseTodo.addEventListener('click', () => toggleSidebar('todo'))
-btnOpenTodo.addEventListener('click', () => toggleSidebar('todo'))
+btnCollapseTodo.addEventListener('click', () => toggleTodoPanel())
 btnToggleChanges.addEventListener('click', () => {
   toggleSidebar('changes')
   // 打开文件变更栏时主动刷新一次，避免展示提交前的旧列表
@@ -8756,7 +8879,7 @@ changesResizer.addEventListener('keydown', (e) => {
   persistChangesWidth()
 })
 
-// 全局快捷键：Cmd/Ctrl + [ 折叠/展开左侧边栏，Cmd/Ctrl + ] 折叠/展开右侧收藏栏
+// 全局快捷键：Cmd/Ctrl + [ 折叠/展开左侧边栏，Cmd/Ctrl + ] 折叠/展开右侧收藏栏（仅主页生效）
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
   const isLeft = e.key === '[' || e.code === 'BracketLeft'
@@ -8764,42 +8887,46 @@ document.addEventListener('keydown', (e) => {
   if (!isLeft && !isRight) return
   // 阻止浏览器默认的后退/前进（macOS 上 Cmd + [ / ] 会触发导航）
   e.preventDefault()
+  if (state.appPage !== 'home') return
   toggleSidebar(isLeft ? 'left' : 'right')
 })
 
-// 全局快捷键：Cmd/Ctrl + S 切换当前对话流 active 步骤折叠面板的展开/收起，阻止浏览器默认的保存页面
+// 全局快捷键：Cmd/Ctrl + S 切换当前对话流 active 步骤折叠面板的展开/收起，阻止浏览器默认的保存页面（仅主页生效）
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
   if (e.key.toLowerCase() !== 's' && e.code !== 'KeyS') return
   e.preventDefault()
   if (e.isComposing || e.repeat) return
+  if (state.appPage !== 'home') return
   toggleWorkflowPanelForActive()
 })
 
-// 全局快捷键：Cmd/Ctrl + L 切换右侧文件变更抽屉的打开/关闭，阻止浏览器默认的聚焦地址栏
+// 全局快捷键：Cmd/Ctrl + L 切换右侧文件变更抽屉的打开/关闭，阻止浏览器默认的聚焦地址栏（仅主页生效）
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
   if (e.key.toLowerCase() !== 'l' && e.code !== 'KeyL') return
   e.preventDefault()
   if (e.isComposing || e.repeat) return
+  if (state.appPage !== 'home') return
   toggleSidebar('changes')
 })
 
-// 全局快捷键：Cmd/Ctrl + T 折叠/展开右侧 Todo 栏，阻止浏览器默认的新建标签页
+// 全局快捷键：Cmd/Ctrl + T 展开 / 收起全局 Todo 侧栏（任何页面都可用），阻止浏览器默认的新建标签页
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
   if (e.key.toLowerCase() !== 't' && e.code !== 'KeyT') return
   e.preventDefault()
   if (e.isComposing || e.repeat) return
-  toggleSidebar('todo')
+  toggleTodoPanel({ focusInput: true })
 })
 
-// 全局快捷键：Cmd/Ctrl + ↓ 把当前对话流滚到最底部，并恢复自动跟随
+// 全局快捷键：Cmd/Ctrl + ↓ 把当前对话流滚到最底部，并恢复自动跟随（仅主页生效）
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
   if (e.key !== 'ArrowDown' && e.code !== 'ArrowDown') return
   e.preventDefault()
   if (e.isComposing || e.repeat) return
+  if (state.appPage !== 'home') return
   autoFollow.on = true
   maybeScroll(true)
 })
@@ -8812,14 +8939,199 @@ document.addEventListener('keydown', (e) => {
   const target = e.target
   if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]'))) return
   if (modalRoot.childElementCount || branchMenuOpen || !contextMenu.hidden || favoriteDrag?.started || titleEditing) return
+  if (state.appPage !== 'home') return
   if (state.sidebarCollapsed.right || state.recentCollapsed) return
   if (!getRecentThreads().length) return
   e.preventDefault()
   stepRecentThread(e.key === 'ArrowUp' ? 'prev' : 'next')
 })
 
+// ---------- 应用菜单页面切换（主页 / 人员 / Skill / 快捷键）+ 全局 Todo 侧栏 ----------
+// 页面隐藏（display:none）会让浏览器把内部滚动容器的 scrollTop 清零，
+// 这里按元素记住离开时的滚动位置，切回该页时恢复，避免对话流跳回顶部
+const pageScrollMemory = new Map()
+const PAGE_SCROLL_SELECTOR = '.conversation, .thread-list, .changes-list, .favorites-sidebar, .app-page-body'
+
+function rememberPageScroll(panel) {
+  if (!panel) return
+  for (const node of panel.querySelectorAll(PAGE_SCROLL_SELECTOR)) pageScrollMemory.set(node, node.scrollTop)
+}
+
+function restorePageScroll(panel) {
+  if (!panel) return
+  for (const node of panel.querySelectorAll(PAGE_SCROLL_SELECTOR)) {
+    const top = pageScrollMemory.get(node)
+    if (top) node.scrollTop = top
+  }
+}
+
+// 全局 Todo 侧栏（独立贴在 app body 右侧，不参与页面切换）：同步显隐与菜单项激活态
+function applyTodoPanel() {
+  const open = state.todoPanelOpen
+  if (todoSidebar.hidden === open) todoSidebar.hidden = !open
+  setClassFlag(appEl, 'todo-collapsed', !open)
+  const todoBtn = appMenuItems.find((btn) => btn.dataset.appPage === 'todo')
+  if (!todoBtn) return
+  setClassFlag(todoBtn, 'active', open)
+  const pressed = String(open)
+  if (todoBtn.getAttribute('aria-pressed') !== pressed) todoBtn.setAttribute('aria-pressed', pressed)
+  const tip = open ? '收起 Todo 栏 (⌘/Ctrl + T)' : '打开 Todo 栏 (⌘/Ctrl + T)'
+  if (todoBtn.title !== tip) todoBtn.title = tip
+}
+
+// 切换 Todo 侧栏：打开时恢复上次滚动位置并可聚焦输入框（快捷键入口用）
+function toggleTodoPanel({ focusInput = false } = {}) {
+  if (state.todoPanelOpen) {
+    pageScrollMemory.set(todoSidebar, todoSidebar.scrollTop)
+  }
+  state.todoPanelOpen = !state.todoPanelOpen
+  persistTodoPanelOpen()
+  applyTodoPanel()
+  if (!state.todoPanelOpen) return
+  const top = pageScrollMemory.get(todoSidebar)
+  if (top) todoSidebar.scrollTop = top
+  if (focusInput) todoInput.focus()
+}
+
+// 切换最左侧应用菜单对应的页面：同步菜单激活态与页面显隐，并在回到主页时补齐依赖可见尺寸的测量
+function setAppPage(page) {
+  const next = APP_PAGES.includes(page) ? page : 'home'
+  if (next !== state.appPage) {
+    // 关掉可能悬空的临时浮层，避免分支选单 / 右键菜单残留到其它页面
+    closeBranchMenu()
+    closeContextMenu()
+    hideTurnTip()
+    rememberPageScroll(appPagePanels.get(state.appPage))
+    state.appPage = next
+    persistAppPage(next)
+  }
+  for (const btn of appMenuItems) {
+    // todo 是全局侧栏开关，激活态由 applyTodoPanel 维护，不参与页面互斥
+    if (btn.dataset.appPage === 'todo') continue
+    const active = btn.dataset.appPage === next
+    setClassFlag(btn, 'active', active)
+    if (active) {
+      if (btn.getAttribute('aria-current') !== 'page') btn.setAttribute('aria-current', 'page')
+    } else if (btn.hasAttribute('aria-current')) {
+      btn.removeAttribute('aria-current')
+    }
+  }
+  for (const [name, panel] of appPagePanels) {
+    const hidden = name !== next
+    if (panel.hidden !== hidden) panel.hidden = hidden
+  }
+  restorePageScroll(appPagePanels.get(next))
+  if (next === 'home') {
+    // 页面重新可见后再测量，避免隐藏期间 offsetHeight 为 0
+    syncProjectHeaderHeights()
+    syncWorkflowPanelOffset()
+    // 自动跟随开启时回到对话流底部，与离开前的预期一致
+    if (autoFollow.on) maybeScroll(true)
+  }
+}
+
+appMenu.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-app-page]')
+  if (!btn) return
+  if (btn.dataset.appPage === 'todo') toggleTodoPanel()
+  else setAppPage(btn.dataset.appPage)
+})
+
+// ---------- 人员页与 Skill 页：复用 docs/roles.json 与 docs/workflow.json，不额外请求接口 ----------
+// 人员页：展示五名角色的名称、定位、负责阶段与绑定的 skill
+function renderPeoplePage() {
+  if (!peopleList) return
+  peopleCount.textContent = `${roleList.length} 人`
+  peopleList.innerHTML = roleList
+    .map((role) => {
+      const stageTags = (role.stages || [])
+        .map((stageId) => workflowStageById.get(stageId))
+        .filter(Boolean)
+        .map((stage) => `<span class="info-tag accent">${escapeHtml(stage.short || stage.id)}</span>`)
+        .join('')
+      const skillTags = (role.skills || [])
+        .map((skillId) => `<span class="info-tag">${escapeHtml(skillId)}</span>`)
+        .join('')
+      return `
+        <article class="info-card">
+          <div class="info-card-head">
+            <span class="info-card-icon" aria-hidden="true">${WORKFLOW_ICONS[ROLE_STAGE_ICON[role.id]] || ''}</span>
+            <div class="info-card-heading">
+              <h2 class="info-card-title">${escapeHtml(role.name)}</h2>
+              <span class="info-card-sub">${escapeHtml(role.short || role.id)}</span>
+            </div>
+          </div>
+          <p class="info-card-desc">${escapeHtml(role.summary || '')}</p>
+          ${stageTags ? `<div class="info-card-section"><span class="info-card-label">负责阶段</span><div class="info-tags">${stageTags}</div></div>` : ''}
+          ${skillTags ? `<div class="info-card-section"><span class="info-card-label">绑定 Skill</span><div class="info-tags">${skillTags}</div></div>` : ''}
+        </article>`
+    })
+    .join('')
+}
+
+// Skill 页：按流程阶段顺序汇总 workflow.json 与 roles.json 引用到的全部 skill，并归并所属阶段、角色与触发词
+function collectSkillEntries() {
+  const entries = new Map()
+  const ensure = (id) => {
+    if (!entries.has(id)) entries.set(id, { id, stages: [], roles: [], triggers: [] })
+    return entries.get(id)
+  }
+  for (const stage of workflowStages) {
+    const role = roleById.get(stage.role)
+    for (const id of stage.skills || []) {
+      const entry = ensure(id)
+      if (!entry.stages.includes(stage)) entry.stages.push(stage)
+      if (role && !entry.roles.includes(role)) entry.roles.push(role)
+      for (const trigger of stage.triggers || []) {
+        if (!entry.triggers.includes(trigger)) entry.triggers.push(trigger)
+      }
+    }
+  }
+  for (const role of roleList) {
+    for (const id of role.skills || []) {
+      const entry = ensure(id)
+      if (!entry.roles.includes(role)) entry.roles.push(role)
+    }
+  }
+  return [...entries.values()]
+}
+
+function renderSkillsPage() {
+  if (!skillsList) return
+  const entries = collectSkillEntries()
+  skillsCount.textContent = `${entries.length} 个`
+  skillsList.innerHTML = entries
+    .map((skill) => {
+      const stageTags = skill.stages
+        .map((stage) => `<span class="info-tag accent">${escapeHtml(stage.short || stage.id)}</span>`)
+        .join('')
+      // 同一阶段可由多个角色共用（如开发 / 测试），角色名去重后再展示
+      const roleNames = [...new Set(skill.roles.map((role) => role.name))].join(' / ')
+      const triggerTags = skill.triggers
+        .map((trigger) => `<span class="info-tag">${escapeHtml(trigger)}</span>`)
+        .join('')
+      return `
+        <article class="info-card">
+          <div class="info-card-head">
+            <span class="info-card-icon" aria-hidden="true">${WORKFLOW_ICONS.specialty}</span>
+            <div class="info-card-heading">
+              <h2 class="info-card-title info-card-skill-id">${escapeHtml(skill.id)}</h2>
+              ${roleNames ? `<span class="info-card-sub">${escapeHtml(roleNames)}</span>` : ''}
+            </div>
+          </div>
+          ${stageTags ? `<div class="info-card-section"><span class="info-card-label">所属阶段</span><div class="info-tags">${stageTags}</div></div>` : ''}
+          ${triggerTags ? `<div class="info-card-section"><span class="info-card-label">触发词</span><div class="info-tags">${triggerTags}</div></div>` : ''}
+        </article>`
+    })
+    .join('')
+}
+
 applyChangesWidth(state.changesWidth)
 applySidebarCollapsed()
+applyTodoPanel()
+renderPeoplePage()
+renderSkillsPage()
+setAppPage(state.appPage)
 
 // 会话项的公共点击处理：星标切换收藏，双击标题行内重命名，单击打开会话
 function handleSidebarThreadClick(e, { reveal = false } = {}) {
@@ -8915,7 +9227,7 @@ favoriteList.addEventListener('click', (e) => {
   }
 })
 
-// 右侧 Todo 栏：表单添加、搜索过滤、勾选完成、双击编辑、删除
+// Todo 页面：表单添加、搜索过滤、勾选完成、双击编辑、删除
 todoAddForm.addEventListener('submit', (e) => {
   e.preventDefault()
   if (addTodo(todoInput.value)) todoInput.value = ''
