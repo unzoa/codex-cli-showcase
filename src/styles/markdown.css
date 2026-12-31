@@ -1,6 +1,6 @@
 /* ============ GitHub 风 Markdown（final 回答区） ============ */
 .markdown {
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.75;
   color: var(--conversation-text);
   word-break: break-word;
@@ -65,7 +65,7 @@
   margin-right: 7px;
   vertical-align: -2px;
   border: 1.5px solid var(--text-faint);
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: pointer;
   position: relative;
 }
@@ -104,7 +104,7 @@
   font-size: 0.86em;
   background: var(--code-bg);
   border: 1px solid var(--border-soft);
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 0.15em 0.4em;
   color: var(--code-inline);
 }
@@ -138,7 +138,7 @@
   color: var(--text-dim);
   background: transparent;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
@@ -149,7 +149,7 @@
   padding: 14px 16px;
   overflow-x: auto;
   font-family: var(--mono);
-  font-size: 12.8px;
+  font-size: 13px;
   line-height: 1.7;
   color: var(--conversation-text);
   tab-size: 2;
@@ -193,7 +193,7 @@
 
 .markdown img {
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 /* highlight.js 配色：随主题切换（深色 GitHub Dark / 浅色 GitHub Light） */

@@ -14,7 +14,8 @@
   --conversation-text: #c9d1d9;
   --conversation-strong: #e6edf3;
   --text-dim: #8b949e;
-  --text-faint: #6e7681;
+  /* 辅助小字色：原 #6e7681 在 #1c2129 上仅 3.52:1，提亮到 #8a919c 后 ≥5.0:1，满足小字对比度 */
+  --text-faint: #8a919c;
   --accent: #58a6ff;
   --accent-soft: rgba(88, 166, 255, 0.12);
   --accent-border: rgba(88, 166, 255, 0.32);
@@ -67,7 +68,8 @@
   --conversation-text: #1f2328;
   --conversation-strong: #1f2328;
   --text-dim: #57606a;
-  --text-faint: #6e7781;
+  /* 浅色辅助小字色：原 #6e7781 在 #f6f8fa 上仅 4.27:1，压暗到 #5c6670 后 ≥5.5:1 */
+  --text-faint: #5c6670;
   --accent: #0969da;
   --accent-soft: rgba(9, 105, 218, 0.1);
   --accent-border: rgba(9, 105, 218, 0.28);
@@ -118,7 +120,8 @@
   --conversation-text: #a9c6d6;
   --conversation-strong: #c7e2f0;
   --text-dim: #8da5c9;
-  --text-faint: #60789e;
+  /* 赛博朋克辅助小字色：原 #60789e 在 #0d1224 上仅 4.14:1，提亮到 #7d95bb 后 ≥6.1:1 */
+  --text-faint: #7d95bb;
   --accent: #00eaff;
   --accent-soft: rgba(0, 234, 255, 0.12);
   --accent-border: rgba(0, 234, 255, 0.42);

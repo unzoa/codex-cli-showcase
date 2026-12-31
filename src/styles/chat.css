@@ -120,7 +120,7 @@
   margin: 0 4px;
   padding: 0;
   /* 选中 / 悬停底色统一用圆角块，呼应主页卡片的圆角风格 */
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
   border: none;
   color: var(--text-faint);
@@ -134,7 +134,7 @@
 }
 
 .app-menu-label {
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   letter-spacing: 0.02em;
 }
@@ -162,7 +162,7 @@
   bottom: 8px;
   left: 0;
   width: 2px;
-  border-radius: 0 2px 2px 0;
+  border-radius: 0 6px 6px 0;
   background: var(--accent);
 }
 
@@ -223,7 +223,7 @@
 
 .app-page-meta {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-faint);
 }
 
@@ -238,7 +238,7 @@
 .app-page-body::-webkit-scrollbar { width: 10px; }
 .app-page-body::-webkit-scrollbar-thumb {
   background: var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   border: 2px solid var(--bg-window);
 }
 
@@ -253,7 +253,7 @@
 
 .app-page-desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--text-dim);
 }
@@ -267,7 +267,7 @@
   color: var(--text);
   background: var(--bg-code);
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 6px;
   word-break: break-all;
 }
 
@@ -292,7 +292,7 @@
   color: var(--text);
   background: var(--bg-code);
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 6px;
 }
 
 .codex-cli-input:focus {
@@ -333,7 +333,7 @@
   margin-left: auto;
   padding: 2px 9px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.45;
   color: var(--text-dim);
   background: transparent;
@@ -371,7 +371,7 @@
   color: var(--accent);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .info-card-icon svg {
@@ -388,26 +388,26 @@
 
 .info-card-title {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text);
 }
 
 .info-card-skill-id {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
   word-break: break-all;
 }
 
 .info-card-sub {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-faint);
 }
 
 .info-card-desc {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--text-dim);
 }
@@ -420,7 +420,7 @@
 
 .info-card-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--text-faint);
 }
@@ -434,7 +434,7 @@
 .info-tag {
   padding: 2px 7px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.45;
   color: var(--text-dim);
   background: var(--bg-window);
@@ -486,7 +486,7 @@
 .role-skill-reset {
   padding: 2px 8px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.45;
   color: var(--accent);
   background: transparent;
@@ -509,7 +509,7 @@
   padding: 8px;
   background: var(--bg-window);
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .role-skill-search {
@@ -555,7 +555,7 @@
 
 .role-skill-option-id {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .role-skill-option-desc {
@@ -585,7 +585,7 @@
   gap: 16px;
   padding: 9px 0;
   border-top: 1px solid var(--border-soft);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-dim);
 }
 
@@ -597,10 +597,10 @@
   background: var(--bg-window);
   border: 1px solid var(--border-soft);
   border-bottom-color: var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--text);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.5;
   white-space: nowrap;
   box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
@@ -636,7 +636,7 @@
 .conversation::-webkit-scrollbar { width: 10px; }
 .conversation::-webkit-scrollbar-thumb {
   background: var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   border: 2px solid var(--bg-window);
 }
 
@@ -658,9 +658,9 @@
   padding: 12px 14px;
   background: var(--user-bubble-bg);
   border: 1px solid var(--accent-border);
-  border-radius: 14px;
+  border-radius: 12px;
   font-family: var(--mono);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -678,7 +678,7 @@
   max-width: 280px;
   max-height: 220px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   object-fit: contain;
   background: var(--bg-window);
 }
@@ -700,7 +700,7 @@
   align-items: center;
   gap: 8px;
   margin: 10px 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-dim);
 }
 
@@ -716,7 +716,7 @@
 .thinking {
   margin: 10px 0;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--bg-subtle);
   overflow: hidden;
 }
@@ -726,7 +726,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-dim);
   cursor: pointer;
   user-select: none;
@@ -742,7 +742,7 @@
 .thinking-body {
   padding: 4px 14px 12px 32px;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.7;
   color: var(--text-dim);
   white-space: pre-wrap;
@@ -752,7 +752,7 @@
 .tool-card {
   margin: 10px 0;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--bg-elevated);
   overflow: hidden;
 }
@@ -806,7 +806,7 @@
   height: 18px;
   display: grid;
   place-items: center;
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: 11px;
   flex: none;
 }
@@ -817,7 +817,7 @@
 
 .tool-name {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--conversation-text);
   flex: 1;
   overflow: hidden;
@@ -841,7 +841,7 @@
 .cmd-activity i {
   width: 3px;
   height: 11px;
-  border-radius: 2px;
+  border-radius: 6px;
   background: currentColor;
   animation: cmd-bar 0.9s ease-in-out infinite;
 }
@@ -852,7 +852,7 @@
 .cmd-activity-text {
   margin-left: 5px;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 @keyframes cmd-bar {
@@ -1034,12 +1034,13 @@
   align-items: center;
   padding: 0 10px;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1;
-  color: #0d1117;
-  background: var(--tag-border);
+  /* 文字改用主题正文色、底色改用窗口底色：原「深色底 + 写死 #0d1117 字」在深色/赛博主题下只有约 1.5:1 */
+  color: var(--text);
+  background: var(--bg-window);
   border: 1px solid var(--tag-border);
-  border-radius: 7px;
+  border-radius: 6px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
   white-space: nowrap;
   cursor: default;
@@ -1065,12 +1066,12 @@
   gap: 5px;
   padding: 0 10px;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1;
   color: var(--text-dim);
   background: var(--tag-bg);
   border: 1px solid var(--tag-border);
-  border-radius: 7px;
+  border-radius: 6px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
   cursor: pointer;
   transition: color 0.15s, border-color 0.15s, background 0.15s;
@@ -1090,7 +1091,7 @@
 .composer-top .composer-git-action:focus-visible,
 .composer-top .composer-continue:focus-visible,
 .composer-top .composer-new-thread:focus-visible {
-  outline: none;
+  /* 焦点环交给文末「统一键盘焦点态」的 :focus-visible 规则，这里只做边框/文字强调 */
   --tag-border: var(--accent);
   color: var(--accent);
 }
@@ -1129,14 +1130,14 @@
   height: 12px;
 }
 
-/* 纯文字快捷按钮：GitHub 紫色描边，底部留 2px 内边距使文字视觉上移 1px */
+/* 纯文字快捷按钮：主题紫色描边（原写死 #8250df 在深色底上仅 3.2:1，改用各主题 --purple token） */
 .composer-top .composer-git-action {
   padding-bottom: 2px;
-  border-color: #8250df;
+  border-color: var(--purple);
 }
 
 .composer-top .composer-git-action:hover {
-  border-color: #8250df;
+  border-color: var(--purple);
 }
 
 .composer-top .composer-git-action:disabled {
@@ -1181,7 +1182,7 @@
   flex: none;
   padding: 1px 5px;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.4;
   color: var(--red);
   background: var(--red-soft);
@@ -1206,7 +1207,7 @@
   padding: 4px;
   background: var(--bg-window);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
 }
 
@@ -1222,7 +1223,7 @@
   color: var(--text);
   background: var(--bg-code);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   outline: none;
   box-sizing: border-box;
 }
@@ -1257,12 +1258,12 @@
   flex: none;
   padding: 4px 6px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1;
   color: var(--text-faint);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
@@ -1287,7 +1288,7 @@
   color: var(--text-dim);
   background: transparent;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
@@ -1302,13 +1303,13 @@
 
 .branch-item-badge {
   flex: none;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-faint);
 }
 
 .branch-menu-note {
   padding: 6px 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-faint);
 }
 
@@ -1359,7 +1360,7 @@
   width: 64px;
   height: 64px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   background: var(--bg-subtle);
 }
@@ -1397,7 +1398,7 @@
   flex: none;
   color: var(--accent);
   font-family: var(--mono);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
   user-select: none;
 }
@@ -1415,7 +1416,7 @@
   resize: none;
   color: var(--text);
   font-family: var(--mono);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
@@ -1492,7 +1493,7 @@
   padding-left: 17px;
   /* 与输入框右侧 1px 边框 + 12px 内边距及两个按钮的半径差配合，使主题按钮与发送按钮中心同轴 */
   padding-right: 15px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-faint);
   display: flex;
   align-items: center;
@@ -1574,9 +1575,9 @@
   padding: 1px 5px;
   border: 1px solid var(--border);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: 6px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-dim);
 }
 
@@ -1605,7 +1606,7 @@
 .welcome {
   padding: 32px 8px;
   color: var(--text-dim);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.8;
 }
 
@@ -1632,7 +1633,7 @@
   font-size: 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-soft);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 1px 5px;
   color: var(--accent);
 }
@@ -1689,7 +1690,7 @@
   text-align: left;
   background: var(--bg-window);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 6px;
   cursor: pointer;
   overflow: hidden;
   transition: border-color 0.15s;
@@ -1699,7 +1700,7 @@
 
 .cwd-label {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-faint);
 }
 
@@ -1728,13 +1729,13 @@
   max-height: 300px;
   overflow-y: auto;
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 6px;
 }
 
 .dir-row {
   padding: 7px 10px;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-dim);
   cursor: pointer;
 }
@@ -1749,11 +1750,11 @@
 
 .btn-new-thread {
   padding: 7px 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text);
   background: var(--bg-window);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 6px;
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -1776,7 +1777,7 @@
 .thread-list::-webkit-scrollbar { width: 8px; }
 .thread-list::-webkit-scrollbar-thumb {
   background: var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   border: 2px solid var(--bg-elevated);
 }
 
@@ -1816,10 +1817,10 @@
   background: var(--bg-window);
   border: 1px solid var(--border-soft);
   border-bottom-color: var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   color: var(--text);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 11px;
   line-height: 1.45;
   white-space: nowrap;
   box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
@@ -1834,7 +1835,7 @@
   padding: 0;
   background: transparent;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--text-faint);
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
@@ -1883,7 +1884,7 @@
   padding: 2px 3px 2px 0;
   background: var(--bg-window);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   transition: border-color 0.15s;
 }
 
@@ -1907,10 +1908,10 @@
   padding: 6px 6px 6px 7px;
   background: transparent;
   border: none;
-  border-radius: 7px;
+  border-radius: 6px;
   color: var(--text);
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
@@ -1961,7 +1962,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--bg-hover);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.3;
   color: var(--text-dim);
 }
@@ -1971,7 +1972,7 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 400;
   color: var(--text-dim);
   transition: color 0.15s;
@@ -2057,7 +2058,7 @@
 
 .thread-item {
   padding: 7px 9px;
-  border-radius: 7px;
+  border-radius: 6px;
   cursor: pointer;
   border: 1px solid transparent;
 }
@@ -2087,7 +2088,7 @@
 }
 
 .thread-preview {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2103,11 +2104,11 @@
   height: 20px;
   padding: 0 4px;
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text);
   background: var(--bg-window);
   border: 1px solid var(--accent);
-  border-radius: 4px;
+  border-radius: 6px;
   outline: none;
 }
 
@@ -2129,7 +2130,7 @@
   padding: 0;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: 6px;
   color: var(--text-faint);
   cursor: pointer;
   opacity: 0.55;
@@ -2167,7 +2168,7 @@
   gap: 6px;
   margin-top: 2px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-faint);
 }
 
@@ -2182,7 +2183,7 @@
 /* 会话列表中的工作状态标记 */
 .thread-state {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--green);
 }
 
@@ -2259,7 +2260,7 @@
 .favorites-count,
 .todo-count {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-faint);
 }
 
@@ -2372,7 +2373,7 @@
   left: 4px;
   z-index: 1;
   height: 2px;
-  border-radius: 2px;
+  border-radius: 6px;
   background: var(--accent);
   box-shadow: 0 0 8px var(--accent);
   pointer-events: none;
@@ -2410,11 +2411,11 @@
   flex: 1;
   padding: 6px 8px;
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text);
   background: var(--bg-code);
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 6px;
 }
 
 .todo-input:focus,
@@ -2443,7 +2444,7 @@
   color: var(--text-dim);
   background: var(--bg-elevated);
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 6px;
   cursor: pointer;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
@@ -2467,7 +2468,7 @@
   gap: 7px;
   padding: 7px 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
 }
 
 .todo-item:hover { background: var(--bg-hover); }
@@ -2484,7 +2485,7 @@
   color: transparent;
   background: transparent;
   border: 1px solid var(--border-hover);
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
@@ -2505,7 +2506,7 @@
 .todo-text {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
   color: var(--text);
   word-break: break-word;
@@ -2531,7 +2532,7 @@
   color: var(--text-faint);
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s, color 0.15s, background 0.15s;
@@ -2549,7 +2550,7 @@
   flex: 1;
   width: 100%;
   padding: 1px 6px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 /* 已完成待办分组：与上方未完成条目用分隔线区分，折叠时隐藏内部条目 */
@@ -2573,7 +2574,7 @@
   color: var(--text-dim);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
@@ -2586,7 +2587,7 @@
 .todo-done-count {
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-faint);
 }
 
@@ -2607,7 +2608,7 @@
   padding: 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   box-shadow: var(--shadow-menu);
 }
 
@@ -2617,11 +2618,11 @@
   width: 100%;
   padding: 6px 10px;
   text-align: left;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text);
   background: transparent;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
@@ -2692,7 +2693,7 @@
   align-items: center;
   gap: 5px;
   padding: 0 9px 0 7px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1;
   color: var(--text-dim);
   background: var(--bg-window);
@@ -2715,7 +2716,6 @@
 }
 
 .titlebar-action:focus-visible {
-  outline: none;
   border-color: var(--accent);
 }
 
@@ -2735,7 +2735,7 @@
   padding: 2px 8px;
   background: var(--bg-window);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
@@ -2757,7 +2757,7 @@
   min-width: 0;
   padding: 0;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
   color: var(--text-dim);
   background: transparent;
@@ -2773,7 +2773,7 @@
   flex: none;
   gap: 5px;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
   color: var(--text-faint);
   white-space: nowrap;
@@ -2793,7 +2793,7 @@
   padding: 0;
   background: var(--bg-window);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--text-dim);
   cursor: pointer;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
@@ -2806,7 +2806,6 @@
 }
 
 .theme-toggle:focus-visible {
-  outline: none;
   border-color: var(--accent);
 }
 
@@ -2853,7 +2852,7 @@
   font-family: var(--mono);
   font-size: 12px;
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
@@ -2862,7 +2861,7 @@
 .file-chevron {
   margin-left: auto;
   color: var(--text-faint);
-  font-size: 10px;
+  font-size: 11px;
   transition: transform 0.15s ease;
 }
 
@@ -2884,7 +2883,7 @@
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-faint);
   cursor: pointer;
@@ -2914,7 +2913,7 @@
 /* diff 行的着色 */
 .file-diff .dl {
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: 6px;
   white-space: pre;
   color: var(--text-dim);
 }
@@ -2933,8 +2932,8 @@
   height: 16px;
   display: grid;
   place-items: center;
-  border-radius: 3px;
-  font-size: 10px;
+  border-radius: 6px;
+  font-size: 11px;
   font-weight: 700;
   flex: none;
 }
@@ -3022,7 +3021,6 @@
 }
 
 .turn-copy-btn:focus-visible {
-  outline: none;
   color: var(--accent);
   border-color: var(--accent);
 }
@@ -3085,7 +3083,7 @@
   display: block;
   width: 12px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: 6px;
   background: var(--text-faint);
   opacity: 0.6;
   transition: width 0.15s ease, opacity 0.15s ease, background 0.15s ease;
@@ -3120,7 +3118,7 @@
   padding: 8px 10px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   box-shadow: var(--shadow-menu);
   pointer-events: none;
 }
@@ -3129,7 +3127,7 @@
 
 .turn-rail-tip-index {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 0.04em;
   color: var(--text-faint);
 }
@@ -3137,7 +3135,7 @@
 .turn-rail-tip-text {
   display: -webkit-box;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--text);
   word-break: break-word;
@@ -3148,12 +3146,12 @@
 .msg-error {
   margin: 10px 0;
   padding: 9px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-family: var(--mono);
   color: var(--red);
   background: var(--red-soft);
   border: 1px solid var(--red-border);
-  border-radius: 7px;
+  border-radius: 6px;
   white-space: pre-wrap;
 }
 
@@ -3191,9 +3189,9 @@
   padding: 11px 13px;
   background: var(--bg-code);
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: 10px;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--code-inline);
   white-space: pre-wrap;
@@ -3218,7 +3216,7 @@
   margin-bottom: 10px;
   background: var(--bg-window);
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .modal-actions {
@@ -3230,11 +3228,11 @@
 
 .btn-modal {
   padding: 6px 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-dim);
   background: var(--bg-window);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
@@ -3258,7 +3256,7 @@
 
 .conflict-summary {
   margin-bottom: 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--text-dim);
 }
@@ -3280,7 +3278,7 @@
   padding: 8px 10px;
   background: var(--bg-window);
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .conflict-path {
@@ -3303,7 +3301,7 @@
 .btn-conflict {
   padding: 3px 8px;
   font-family: var(--sans);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-dim);
   background: var(--bg-window);
   border: 1px solid var(--border);
@@ -3322,11 +3320,11 @@
   gap: 8px;
   margin-bottom: 10px;
   padding: 10px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--green);
   background: var(--green-soft);
   border: 1px solid var(--green);
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .conflict-error {
@@ -3336,7 +3334,7 @@
   color: var(--red);
   background: var(--red-soft);
   border: 1px solid var(--red-border);
-  border-radius: 8px;
+  border-radius: 10px;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -3364,7 +3362,7 @@
 
 .ask-text {
   margin: 4px 0 8px;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
@@ -3377,7 +3375,7 @@
   color: var(--text);
   background: var(--bg-window);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 6px;
   outline: none;
 }
 
@@ -3583,10 +3581,10 @@
   padding: 0 7px;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   color: var(--text-dim);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 1;
   white-space: nowrap;
@@ -3610,7 +3608,7 @@
 /* 非 active 步骤 hover：紫边提示可点击展开 */
 .workflow-step:not(.active):not(.open):hover {
   background: var(--bg-window);
-  border-color: #8250df;
+  border-color: var(--purple);
   color: var(--text-dim);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
   cursor: pointer;
@@ -3663,9 +3661,9 @@
   flex: none;
   margin-left: 2px;
   padding: 1px 5px;
-  border-radius: 8px;
+  border-radius: 10px;
   font-family: var(--sans);
-  font-size: 9.5px;
+  font-size: 11px;
   line-height: 1.35;
   color: var(--on-accent);
   background: var(--yellow);
@@ -3681,10 +3679,10 @@
   background: var(--red);
 }
 
-/* 非 active 但已展开面板：样式与 active 一致，边框改用底部 commit 标签的紫色（#8250df） */
-.workflow-step.open:not(.active) { border-color: #8250df; }
+/* 非 active 但已展开面板：样式与 active 一致，边框改用主题紫色 --purple */
+.workflow-step.open:not(.active) { border-color: var(--purple); }
 .workflow-step.open:not(.active) .workflow-step-label,
-.workflow-step.open:not(.active) .workflow-step-icon { color: #8250df; }
+.workflow-step.open:not(.active) .workflow-step-icon { color: var(--purple); }
 
 .workflow-step-label {
   max-width: 100%;
@@ -3717,7 +3715,7 @@
 .workflow-panel-card {
   display: block;
   width: 100%;
-  border-radius: 20px;
+  border-radius: 22px;
   /* 半透明深色底再压一层顶部高光，透出后面的对话流并保证文字可读 */
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 42%),
@@ -3787,7 +3785,7 @@
 .workflow-panel-title {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
@@ -3803,7 +3801,7 @@
   gap: 3px;
   color: var(--text-faint);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 11px;
   line-height: 1;
   white-space: nowrap;
 }
@@ -3817,7 +3815,7 @@
   justify-content: center;
   background: none;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--text-dim);
   font-size: 15px;
   line-height: 1;
@@ -3835,7 +3833,7 @@
 
 .workflow-panel-reason {
   margin: 0 0 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-faint);
 }
 
@@ -3875,7 +3873,7 @@
   background: var(--bg-elevated);
   color: var(--text-dim);
   font-family: var(--sans);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -3924,11 +3922,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 3px;
+  border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   color: transparent;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
 }
 
@@ -3944,7 +3942,7 @@
   flex: none;
   margin-left: auto;
   padding: 1px 7px;
-  border-radius: 5px;
+  border-radius: 6px;
   border: 1px solid var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent);
@@ -3989,8 +3987,8 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 .workflow-result-badge {
   flex: none;
   padding: 1px 6px;
-  border-radius: 8px;
-  font-size: 10.5px;
+  border-radius: 10px;
+  font-size: 11px;
   background: var(--bg-window);
   border: 1px solid var(--border-soft);
   color: var(--text-faint);
@@ -4099,8 +4097,9 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 .workflow-mode-option.checked:hover { color: var(--accent); }
 
 .workflow-mode-option:focus-within {
-  outline: 1px solid var(--accent-border);
-  outline-offset: 1px;
+  /* 与全局焦点环统一：2px 强调色 + 2px 外偏移 */
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .workflow-mode-option.disabled {
@@ -4121,7 +4120,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   background: var(--bg-window);
   color: var(--text-faint);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1;
   cursor: help;
   transition: color 0.12s, border-color 0.12s, background 0.12s;
@@ -4135,8 +4134,9 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 }
 
 .workflow-mode-help:focus-visible {
-  outline: 1px solid var(--accent-border);
-  outline-offset: 1px;
+  /* 与全局焦点环统一：2px 强调色 + 2px 外偏移 */
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* 模式说明浮层：相对模式胶囊右对齐并盖在步骤面板之上，避免被步骤条裁切 */
@@ -4222,7 +4222,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 /* 面板里追加的角色流水线状态行 */
 .workflow-panel-pipeline {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--yellow);
 }
 
@@ -4256,9 +4256,9 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 
 .pipeline-card-badge {
   padding: 1px 7px;
-  border-radius: 9px;
+  border-radius: 10px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -4362,7 +4362,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   gap: 5px;
   padding: 3px 9px;
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--bg-elevated);
   color: var(--text);
   font-size: 12px;
@@ -4405,16 +4405,16 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 }
 
 .pipeline-trace-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
 }
 
 .pipeline-trace-badge {
   padding: 1px 7px;
-  border-radius: 9px;
+  border-radius: 10px;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -4460,6 +4460,63 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   border: 1px solid var(--red-border);
 }
 
+/* 失败留痕卡片的恢复区：原因回显、原始结论折叠与恢复操作 */
+.pipeline-trace-quote {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.pipeline-trace-quote code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.pipeline-trace-raw {
+  margin: 2px 0 0;
+}
+
+.pipeline-trace-raw summary {
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pipeline-trace-raw pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--bg-code);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.pipeline-trace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.pipeline-trace-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-soft);
+  font-size: 12px;
+}
+
 .pipeline-history {
   margin-top: 8px;
   padding-top: 8px;
@@ -4478,7 +4535,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .pipeline-history-index {
@@ -4491,7 +4548,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   flex: none;
   padding: 0 5px;
   border-radius: 6px;
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .pipeline-history-decision.rejected { color: var(--red); background: var(--red-soft); }
@@ -4514,12 +4571,12 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   flex: none;
   height: 30px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--text);
   font-family: var(--sans);
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, color 0.12s, opacity 0.12s;
 }
@@ -4566,7 +4623,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   resize: vertical;
   background: var(--bg-code);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 6px;
   color: var(--text);
   font-family: var(--sans);
   font-size: 12px;
@@ -4598,7 +4655,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
   margin-left: auto;
   padding: 3px 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--bg-window);
   color: var(--text-dim);
   font-size: 12px;
@@ -4763,5 +4820,63 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 
   .doc-frame {
     min-height: 60vh;
+  }
+}
+
+/* ============ 统一键盘焦点态 ============
+   规范：键盘 Tab 聚焦任意可聚焦元素时，统一显示 2px 强调色描边 + 2px 外偏移；
+   鼠标点击不会触发 :focus-visible，因此不会干扰日常点击操作。 */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 文本输入类控件：描边内收 2px，避免在菜单 / 卡片边缘被 overflow 裁掉；
+   这些控件本身已有强调色边框，内收描边与之叠成 2px 强调边框，视觉仍是同一套焦点态。 */
+.codex-cli-input:focus-visible,
+.role-skill-search:focus-visible,
+.branch-search:focus-visible,
+.todo-input:focus-visible,
+.todo-search:focus-visible,
+.todo-edit-input:focus-visible,
+.project-name-input:focus-visible,
+.thread-title-input:focus-visible,
+.chat-title-input:focus-visible,
+.ask-select:focus-visible,
+.ask-input:focus-visible,
+.pipeline-reject-comment:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 例外：这些控件已有各自的焦点提示，不再叠加通用焦点环
+   - .composer textarea：由父级 .composer-box:focus-within 的描边 + 光晕提示
+   - .sidebar-resizer：拖拽手柄，聚焦时高亮 ::after 竖线
+   - .turn-rail-tick：刻度按钮，聚焦时加宽并高亮刻度条
+   - .status-select：外层 .select-field:focus-within 已把边框变强调色 */
+.composer textarea:focus-visible,
+.sidebar-resizer:focus-visible,
+.turn-rail-tick:focus-visible,
+.status-select:focus-visible {
+  outline: none;
+}
+
+/* ============ 响应式：窄屏自动收起侧栏，给对话区留出可读宽度 ============ */
+/* ≤1180px：右侧收藏栏自动隐藏（不改 JS 的 right-collapsed 状态），
+   文件变更抽屉随之贴到视口右边缘，避免右侧留下 240px 空档 */
+@media (max-width: 1180px) {
+  .favorites-sidebar {
+    display: none;
+  }
+
+  .app:not(.right-collapsed) .changes-sidebar {
+    right: 0;
+  }
+}
+
+/* ≤900px：左侧会话栏也收起，对话区占满菜单栏以外的剩余宽度 */
+@media (max-width: 900px) {
+  .sidebar {
+    display: none;
   }
 }
