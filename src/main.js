@@ -479,7 +479,7 @@ document.querySelector('#app').innerHTML = `
     </aside>
       </div>
 
-      <!-- 人员页面：展示 docs/roles.json 的五名角色，内容由 renderPeoplePage 填充 -->
+      <!-- 人员页面：展示 docs/roles.json 的全部角色，内容由 renderPeoplePage 填充 -->
       <section class="app-page app-page-sub" id="page-people" data-app-page-panel="people" aria-label="人员" hidden>
         <header class="app-page-head">
           <span class="app-page-title">人员</span>
@@ -1903,17 +1903,18 @@ const WORKFLOW_ICONS = {
   verify: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><rect x="2.5" y="2.5" width="11" height="11" rx="1.6"/><path d="M5 8.2l2 2 4-4.2"/></svg>`,
   reply: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M2.5 3.5h11V11h-6L4.5 13.5V11h-2z"/><path d="M5 6.2h6M5 8.4h4"/></svg>`,
   commit: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><circle cx="8" cy="8" r="2.4"/><path d="M2 8h3.6M10.4 8H14"/></svg>`,
+  ui: `<svg viewBox="0 0 16 16" ${WORKFLOW_ICON_ATTRS}><path d="M8 2.5c3 0 5.5 2.2 5.5 5 0 1.9-1.6 3-3.2 3h-1c-.9 0-1.5.8-1.2 1.6.3.9-.3 1.9-1.4 1.9-2.6 0-4.7-2.6-4.7-5.7 0-3.3 2.7-5.8 6-5.8z"/><circle cx="5.6" cy="6.2" r=".8"/><circle cx="8.2" cy="5.2" r=".8"/><circle cx="10.6" cy="6.8" r=".8"/></svg>`,
 }
 
-// ---------- 角色流水线：会话级五角色 + 审批模式用户指派 ----------
-// 每个会话包含五名员工：项目经理 → 产品经理 → 文档对接员工 → 开发程序员 → 测试员工。
+// ---------- 角色流水线：会话级六角色 + 审批模式用户指派 ----------
+// 每个会话包含六名员工：项目经理 → 产品经理 → 文档对接员工 → UI设计师 → 开发程序员 → 测试员工。
 // 审批模式由用户在卡片里自行指派执行人员，执行者完成后由用户审批并可选择下一执行人员或完成；
 // 快速模式仍由项目经理判断指派并自动流转，旧会话历史待审批状态单独兼容；
 // 项目经理不输出交接单，只输出「## 指派结论」。
-const ROLE_ORDER = ['pm', 'req', 'doc', 'dev', 'qa']
+const ROLE_ORDER = ['pm', 'req', 'doc', 'uidesign', 'dev', 'qa']
 const roleById = new Map((rolesConfig.roles || []).map((role) => [role.id, role]))
 const roleList = ROLE_ORDER.map((id) => roleById.get(id)).filter(Boolean)
-// 审批模式面向用户指派四名执行员工；项目经理只在快速模式负责指派，不作为审批模式的执行选项
+// 审批模式面向用户指派五名执行员工；项目经理只在快速模式负责指派，不作为审批模式的执行选项
 const USER_ASSIGNABLE_ROLE_IDS = ROLE_ORDER.filter((id) => id !== 'pm')
 // 不归属任何角色的辅助快捷命令（commit / 回复测试等，role 为 aux 的阶段）：
 // 整句命中时跳过角色契约与流水线状态，避免 commit 被当成某个角色的工作提交
@@ -1932,7 +1933,7 @@ function isAuxQuickCommand(text) {
   return /^(git\s+)?commit\b/i.test(raw) || /^提交代码\b/.test(raw)
 }
 // 每个角色在步骤条上的图标：项目经理单独一套，其余角色复用其首个阶段的图标
-const ROLE_STAGE_ICON = { pm: 'pm', req: 'intake', doc: 'baseline', dev: 'implement', qa: 'verify' }
+const ROLE_STAGE_ICON = { pm: 'pm', req: 'intake', doc: 'baseline', uidesign: 'ui', dev: 'implement', qa: 'verify' }
 const ROLE_STATUS_LABEL = {
   pending: '未开始',
   working: '进行中',
@@ -2053,7 +2054,7 @@ let threadRendering = false
 // 本页启动过的「非角色回合」turnId（commit / 回复测试等辅助指令），turn/completed 时用来排除
 const auxTurnIds = new Set()
 
-// 五个角色的初始状态：都未开始、没有提交记录
+// 全部角色的初始状态：都未开始、没有提交记录
 function freshRoleStates() {
   const roles = {}
   for (const id of ROLE_ORDER) roles[id] = { status: 'pending', runs: [] }
@@ -2590,6 +2591,7 @@ const ROLE_ALIASES = {
   pm: ['项目经理'],
   req: ['产品经理', '需求整理员工', '需求整理'],
   doc: ['文档对接助理', '文档对接员工', '文档对接员', '文档对接'],
+  uidesign: ['UI设计师', 'UI 设计师', 'UI设计', 'UI 设计', '界面设计师', '视觉设计师'],
   dev: ['程序员', '开发程序员', '开发'],
   qa: ['测试工程师', '测试员工', '测试人员', '测试'],
 }
@@ -2849,7 +2851,7 @@ function isPipelineCtxFastMode(ctx) {
   return isFastModePipeline(pipeline)
 }
 
-// threadId 确定后真正落状态：新需求重置五角色并先进入项目经理；待审批时插话则回到进行中
+// threadId 确定后真正落状态：新需求重置全部角色并先进入项目经理；待审批时插话则回到进行中
 function commitPipelineSendStart(ctx) {
   const threadId = state.threadId
   if (!threadId || !ctx) return null
@@ -2858,7 +2860,7 @@ function commitPipelineSendStart(ctx) {
     const hadCycle = pipeline.cycle > 0
     // 失败或未归档轮次在新消息到来前先快照，保证旧轮次的指派留痕与失败提示刷新后仍可恢复
     if (hadCycle) archiveCurrentCycleSnapshot(pipeline)
-    // 上一轮需求完成时已归档进 cycles，这里只递增轮次并重置五角色
+    // 上一轮需求完成时已归档进 cycles，这里只递增轮次并重置全部角色
     pipeline.cycle = hadCycle ? pipeline.cycle + 1 : 1
     // 只有全新会话才取顶部流程模式草稿值；同一会话后续轮次沿用用户在本轮结束后的选择
     if (!hadCycle) {
@@ -3668,7 +3670,7 @@ function buildPmFinishCardHtml(pipeline) {
 }
 
 /**
- * 生成审批模式「指派人员」radio-group 选项；只列四名执行员工，不含负责分派的项目经理。
+ * 生成审批模式「指派人员」radio-group 选项；只列五名执行员工，不含负责分派的项目经理。
  *
  * @param {string} name radio 原生 name
  * @param {string} dataAttr 供事件监听识别的 data 属性名
@@ -3708,7 +3710,7 @@ function buildUserAssignCardHtml() {
 }
 
 /**
- * 渲染旧会话兼容的项目经理首次指派审批卡片：结论 + 五名员工 radio-group + 【流转】/【终止】。
+ * 渲染旧会话兼容的项目经理首次指派审批卡片：结论 + 全部员工 radio-group + 【流转】/【终止】。
  * 卡片不展示「交接单」区块；项目经理没给出可解析结论时不预选，必须由用户手动选择。
  *
  * @param {object} pipeline 当前会话流水线
@@ -3723,7 +3725,7 @@ function buildPmAssignmentCardHtml(pipeline) {
   const conclusion = recommendedRole
     ? `项目经理建议指派给「${escapeHtml(recommendedRole.name)}」${assignment.reason ? `：${escapeHtml(assignment.reason)}` : ''}`
     : '项目经理未给出可解析的指派结论，请手动选择要流转的员工。'
-  // 五名员工 radio-group：默认选中项目经理的推荐目标，用户可改选任意员工（含项目经理本人）
+  // 全部员工 radio-group：默认选中项目经理的推荐目标，用户可改选任意员工（含项目经理本人）
   const radioOptions = roleList
     .map(
       (role) => `<label class="pm-assign-option">
@@ -9512,14 +9514,25 @@ function renderSkillPickerOptions(role) {
   }
   const bound = new Set(roleSkillIds(role))
   const query = state.peoplePickerQuery.trim().toLowerCase()
-  const candidates = state.skillRegistry.filter((skill) => {
-    if (bound.has(skill.id)) return false
-    if (!query) return true
-    return [skill.id, skill.name, skill.description].some((text) =>
+  // 搜索词匹配 skill 的 id / 名称 / 描述：候选列表与「已绑定」提示共用同一套匹配规则
+  const matchesQuery = (skill) =>
+    !query ||
+    [skill.id, skill.name, skill.description].some((text) =>
       String(text || '').toLowerCase().includes(query),
     )
-  })
-  if (!candidates.length) return '<p class="role-skill-empty">没有匹配的 skill</p>'
+  const candidates = state.skillRegistry.filter((skill) => !bound.has(skill.id) && matchesQuery(skill))
+  if (!candidates.length) {
+    // 候选为空时区分两种原因：搜索词命中的 skill 已经绑定在当前角色上（被上面排除），
+    // 还是本机确实没有这个 skill，避免把「已绑定」误判成「搜不到新装的 skill」
+    const boundMatches = query
+      ? state.skillRegistry.filter((skill) => bound.has(skill.id) && matchesQuery(skill))
+      : []
+    if (boundMatches.length) {
+      const ids = boundMatches.map((skill) => escapeHtml(skill.id)).join('、')
+      return `<p class="role-skill-empty">已绑定到当前角色：${ids}</p>`
+    }
+    return '<p class="role-skill-empty">没有匹配的 skill</p>'
+  }
   return candidates
     .map(
       (skill) => `
@@ -9531,7 +9544,7 @@ function renderSkillPickerOptions(role) {
     .join('')
 }
 
-// 人员页：展示五名角色的名称、定位、负责阶段，并支持把任意本机 skill 插拔绑定到角色
+// 人员页：展示全部角色的名称、定位、负责阶段，并支持把任意本机 skill 插拔绑定到角色
 function renderPeoplePage() {
   if (!peopleList) return
   peopleCount.textContent = `${roleList.length} 人`
