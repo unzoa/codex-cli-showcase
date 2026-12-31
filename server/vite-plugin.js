@@ -21,7 +21,9 @@ import {
   writeTodos,
 } from './favorites-store.js'
 import { openInVsCode } from './open-in-editor.js'
+import { readRoleSkills, writeRoleSkills } from './role-skills-store.js'
 import { readSessionPipelines, writeSessionPipeline } from './session-pipeline-store.js'
+import { listSkills } from './skill-registry.js'
 import {
   GitBranchTracker,
   abortGitMerge,
@@ -162,6 +164,20 @@ export function codexAppServer() {
               }
             }
             send({ t: 'res', id: message.id, result: { content } })
+          }
+
+          // 【人员】页的可插拔 skill：列出本机全部 skill、读取/保存角色绑定覆盖，保存后广播给其它窗口
+          if (message.t === 'skill-list') {
+            send({ t: 'res', id: message.id, result: { skills: listSkills() } })
+          }
+
+          if (message.t === 'role-skills-get') {
+            send({ t: 'role-skills', overrides: readRoleSkills() })
+          }
+
+          if (message.t === 'role-skills-save') {
+            const overrides = writeRoleSkills(message.overrides)
+            broadcast({ t: 'role-skills', overrides })
           }
 
           // 输入框顶部的 git 操作：分支列表 / 切换分支 / merge / 冲突解决 / push，

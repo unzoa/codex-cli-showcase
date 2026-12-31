@@ -473,7 +473,7 @@ document.querySelector('#app').innerHTML = `
         </header>
         <div class="app-page-body">
           <div class="page-content">
-            <p class="app-page-desc">会话级流水线的角色配置，来自 docs/roles.json。</p>
+            <p class="app-page-desc">会话级流水线的角色配置。默认值来自 docs/roles.json，绑定 Skill 可在本页运行时插拔：把下载的 skill 放入 ~/.codex/skills/ 后，「+ 绑定 Skill」即可绑给任意角色，保存后模型派发会按新绑定注入。</p>
             <div class="info-card-list" id="people-list"></div>
           </div>
         </div>
@@ -487,7 +487,7 @@ document.querySelector('#app').innerHTML = `
         </header>
         <div class="app-page-body">
           <div class="page-content">
-            <p class="app-page-desc">按流程阶段汇总的全部 skill 及触发词，来自 docs/workflow.json 与 docs/roles.json。</p>
+            <p class="app-page-desc">按流程阶段汇总的全部 skill 及触发词，来自 docs/workflow.json 与人员页当前生效的角色绑定。</p>
             <div class="info-card-list" id="skills-list"></div>
           </div>
         </div>
@@ -1096,6 +1096,14 @@ const state = {
   favoriteThreads: loadFavoriteThreads(profileHash),
   // Todo 全局页面的待办列表，不区分 profile，通过本地服务跨窗口共享
   todos: loadTodos(),
+  // 【人员】页可插拔 skill：服务端 role-skills 覆盖表（roleId -> skillId[]）与本机 skill 注册表
+  roleSkillOverrides: {},
+  skillRegistry: [],
+  // skill 注册表是否成功读取过：false 时提示「重启 dev server」而不是「没有可用 skill」
+  skillRegistryLoaded: false,
+  // 人员页当前展开 skill 选择器的角色 id 与搜索词
+  peoplePickerRole: null,
+  peoplePickerQuery: '',
   // Todo 页面已完成分组是否折叠，默认折叠，展开状态跨刷新保留
   todoDoneCollapsed: loadTodoDoneCollapsed(),
   // 文件变更栏里已展开 diff 的文件路径，实时更新重绘时保留展开状态
@@ -2207,7 +2215,9 @@ function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode
   if (!role) return visibleText
   const lines = [`${ROLE_CONTRACT_START}:${role.id}:r${round}⟧`]
   lines.push('【子 agent 角色契约｜请原样作为子 agent 的 prompt 主体】')
-  lines.push(...(role.contract || []))
+  // contract 里写死的「必须加载的技能：…」由人员页绑定关系动态生成，避免固定引用失效
+  lines.push(...(role.contract || []).filter((line) => !/^\s*必须加载的技能/.test(line)))
+  lines.push(...buildRoleSkillContractLines(role))
   if (kind) lines.push(`本轮需求入口类型：${INTAKE_KIND_LABEL[kind] || kind}`)
   // 快速模式约束放在角色契约块内，既传给模型又不污染对话流中展示给用户的消息
   if (fastMode) {
@@ -9087,6 +9097,8 @@ function setAppPage(page) {
     if (panel.hidden !== hidden) panel.hidden = hidden
   }
   restorePageScroll(appPagePanels.get(next))
+  // 进入人员页时重新扫描 ~/.codex/skills，刚下载放入的第三方 skill 无需刷新页面即可绑定
+  if (next === 'people') refreshSkillRegistry()
   if (next === 'home') {
     // 页面重新可见后再测量，避免隐藏期间 offsetHeight 为 0
     syncProjectHeaderHeights()
@@ -9103,11 +9115,83 @@ appMenu.addEventListener('click', (e) => {
   else setAppPage(btn.dataset.appPage)
 })
 
-// ---------- 人员页与 Skill 页：复用 docs/roles.json 与 docs/workflow.json，不额外请求接口 ----------
-// 人员页：展示五名角色的名称、定位、负责阶段与绑定的 skill
+// ---------- 人员页与 Skill 页：角色默认值来自 docs/roles.json，skill 绑定可在人员页运行时覆盖 ----------
+// 角色当前生效的 skill：服务端有覆盖用覆盖，否则沿用 docs/roles.json 的默认值
+function roleSkillIds(role) {
+  if (!role) return []
+  const overrides = state.roleSkillOverrides
+  if (Object.prototype.hasOwnProperty.call(overrides, role.id)) return overrides[role.id] || []
+  return role.skills || []
+}
+
+function skillRegistryById() {
+  return new Map(state.skillRegistry.map((skill) => [skill.id, skill]))
+}
+
+// 保存单个角色的绑定：ids 为 null 表示删除覆盖、恢复默认；保存后服务端会广播最新覆盖表
+function saveRoleSkillIds(roleId, ids) {
+  const next = { ...state.roleSkillOverrides }
+  if (ids === null) delete next[roleId]
+  else next[roleId] = ids
+  state.roleSkillOverrides = next
+  client.saveRoleSkills(next)
+  renderPeoplePage()
+  renderSkillsPage()
+}
+
+// 角色绑定 skill 的模型注入段：替换 contract 里写死的「必须加载的技能：…」，
+// 让人员页的运行时绑定真正影响派发给子 agent 的提示词（只给 SKILL.md 路径，不拼正文）
+function buildRoleSkillContractLines(role) {
+  const ids = roleSkillIds(role)
+  if (!ids.length) return ['必须加载的技能：本轮未绑定 skill。']
+  const registry = skillRegistryById()
+  const lines = ['必须加载的技能（来自【人员】页绑定；使用前先按路径读取对应 SKILL.md）：']
+  for (const id of ids) {
+    const skill = registry.get(id)
+    if (!skill) {
+      lines.push(`- ${id}（本机 ~/.codex/skills 下未找到该 skill，跳过）`)
+      continue
+    }
+    const desc = (skill.description || '').replace(/\s+/g, ' ').slice(0, 120)
+    lines.push(`- ${id}：${skill.path}${desc ? `（${desc}）` : ''}`)
+  }
+  return lines
+}
+
+// 人员页 skill 选择器里的候选列表：排除已绑定项，按搜索词匹配 id / 名称 / 描述
+function renderSkillPickerOptions(role) {
+  if (!state.skillRegistryLoaded) {
+    return '<p class="role-skill-empty">未能读取本机 skill 列表（本地服务可能未重载），请重启 npm run dev 后重试</p>'
+  }
+  if (!state.skillRegistry.length) {
+    return '<p class="role-skill-empty">未在 ~/.codex/skills 下发现可用 skill</p>'
+  }
+  const bound = new Set(roleSkillIds(role))
+  const query = state.peoplePickerQuery.trim().toLowerCase()
+  const candidates = state.skillRegistry.filter((skill) => {
+    if (bound.has(skill.id)) return false
+    if (!query) return true
+    return [skill.id, skill.name, skill.description].some((text) =>
+      String(text || '').toLowerCase().includes(query),
+    )
+  })
+  if (!candidates.length) return '<p class="role-skill-empty">没有匹配的 skill</p>'
+  return candidates
+    .map(
+      (skill) => `
+        <button type="button" class="role-skill-option" data-role-skill-pick="${escapeHtml(skill.id)}" data-role-id="${escapeHtml(role.id)}">
+          <span class="role-skill-option-id">${escapeHtml(skill.id)}</span>
+          <span class="role-skill-option-desc">${escapeHtml((skill.description || '').slice(0, 90))}</span>
+        </button>`,
+    )
+    .join('')
+}
+
+// 人员页：展示五名角色的名称、定位、负责阶段，并支持把任意本机 skill 插拔绑定到角色
 function renderPeoplePage() {
   if (!peopleList) return
   peopleCount.textContent = `${roleList.length} 人`
+  const registry = skillRegistryById()
   peopleList.innerHTML = roleList
     .map((role) => {
       const stageTags = (role.stages || [])
@@ -9115,9 +9199,25 @@ function renderPeoplePage() {
         .filter(Boolean)
         .map((stage) => `<span class="info-tag accent">${escapeHtml(stage.short || stage.id)}</span>`)
         .join('')
-      const skillTags = (role.skills || [])
-        .map((skillId) => `<span class="info-tag">${escapeHtml(skillId)}</span>`)
+      const skillIds = roleSkillIds(role)
+      const overridden = Object.prototype.hasOwnProperty.call(state.roleSkillOverrides, role.id)
+      const skillTags = skillIds
+        .map((skillId) => {
+          const known = registry.get(skillId)
+          // 注册表尚未加载完成时不误报未安装，加载完成后再标红
+          const missing = !known && state.skillRegistry.length > 0
+          const tip = known ? known.path : missing ? '本机 ~/.codex/skills 下未找到该 skill' : skillId
+          return `<span class="info-tag role-skill-tag${missing ? ' missing' : ''}" title="${escapeHtml(tip)}">${escapeHtml(skillId)}<button type="button" class="role-skill-remove" data-role-skill-remove="${escapeHtml(skillId)}" data-role-id="${escapeHtml(role.id)}" aria-label="解绑 ${escapeHtml(skillId)}">×</button></span>`
+        })
         .join('')
+      const pickerOpen = state.peoplePickerRole === role.id
+      const picker = pickerOpen
+        ? `<div class="role-skill-picker">
+            <input class="role-skill-search" type="search" placeholder="搜索本机 skill 名称或描述…" value="${escapeHtml(state.peoplePickerQuery)}" data-role-skill-search aria-label="搜索 skill" />
+            <div class="role-skill-options" data-role-skill-options>${renderSkillPickerOptions(role)}</div>
+            <p class="role-skill-picker-hint">列出 ~/.codex/skills 下已安装的 skill；下载的新 skill 放入该目录后重新打开本面板即可。</p>
+          </div>`
+        : ''
       return `
         <article class="info-card">
           <div class="info-card-head">
@@ -9129,13 +9229,66 @@ function renderPeoplePage() {
           </div>
           <p class="info-card-desc">${escapeHtml(role.summary || '')}</p>
           ${stageTags ? `<div class="info-card-section"><span class="info-card-label">负责阶段</span><div class="info-tags">${stageTags}</div></div>` : ''}
-          ${skillTags ? `<div class="info-card-section"><span class="info-card-label">绑定 Skill</span><div class="info-tags">${skillTags}</div></div>` : ''}
+          <div class="info-card-section">
+            <span class="info-card-label">绑定 Skill${overridden ? '（已自定义）' : ''}</span>
+            <div class="info-tags">
+              ${skillTags}
+              <button type="button" class="role-skill-add" data-role-skill-add="${escapeHtml(role.id)}">+ 绑定 Skill</button>
+              ${overridden ? `<button type="button" class="role-skill-reset" data-role-skill-reset="${escapeHtml(role.id)}">恢复默认</button>` : ''}
+            </div>
+            ${picker}
+          </div>
         </article>`
     })
     .join('')
 }
 
-// Skill 页：按流程阶段顺序汇总 workflow.json 与 roles.json 引用到的全部 skill，并归并所属阶段、角色与触发词
+// 人员页交互：解绑 / 展开选择器 / 选择 skill / 恢复默认 / 搜索（搜索只重绘候选列表，不重绘输入框）
+peopleList?.addEventListener('click', (e) => {
+  const removeBtn = e.target.closest('[data-role-skill-remove]')
+  if (removeBtn) {
+    const role = roleById.get(removeBtn.dataset.roleId)
+    if (!role) return
+    saveRoleSkillIds(
+      role.id,
+      roleSkillIds(role).filter((id) => id !== removeBtn.dataset.roleSkillRemove),
+    )
+    return
+  }
+  const resetBtn = e.target.closest('[data-role-skill-reset]')
+  if (resetBtn) {
+    saveRoleSkillIds(resetBtn.dataset.roleSkillReset, null)
+    return
+  }
+  const addBtn = e.target.closest('[data-role-skill-add]')
+  if (addBtn) {
+    const roleId = addBtn.dataset.roleSkillAdd
+    state.peoplePickerRole = state.peoplePickerRole === roleId ? null : roleId
+    state.peoplePickerQuery = ''
+    renderPeoplePage()
+    peopleList.querySelector('[data-role-skill-search]')?.focus()
+    return
+  }
+  const pickBtn = e.target.closest('[data-role-skill-pick]')
+  if (pickBtn) {
+    const role = roleById.get(pickBtn.dataset.roleId)
+    if (!role) return
+    const ids = roleSkillIds(role)
+    const skillId = pickBtn.dataset.roleSkillPick
+    if (!ids.includes(skillId)) saveRoleSkillIds(role.id, [...ids, skillId])
+  }
+})
+
+peopleList?.addEventListener('input', (e) => {
+  const search = e.target.closest('[data-role-skill-search]')
+  if (!search) return
+  state.peoplePickerQuery = search.value
+  const role = roleById.get(state.peoplePickerRole)
+  const options = peopleList.querySelector('[data-role-skill-options]')
+  if (role && options) options.innerHTML = renderSkillPickerOptions(role)
+})
+
+// Skill 页：按流程阶段顺序汇总 workflow.json 与角色生效绑定，并归并所属阶段、角色与触发词
 function collectSkillEntries() {
   const entries = new Map()
   const ensure = (id) => {
@@ -9154,7 +9307,7 @@ function collectSkillEntries() {
     }
   }
   for (const role of roleList) {
-    for (const id of role.skills || []) {
+    for (const id of roleSkillIds(role)) {
       const entry = ensure(id)
       if (!entry.roles.includes(role)) entry.roles.push(role)
     }
@@ -9198,6 +9351,22 @@ applySidebarCollapsed()
 applyTodoPanel()
 renderPeoplePage()
 renderSkillsPage()
+// 人员页可插拔 skill：启动时拉取角色绑定覆盖与本机 skill 注册表；其它窗口保存后由服务端广播同步
+client.onRoleSkills((overrides) => {
+  state.roleSkillOverrides = overrides || {}
+  renderPeoplePage()
+  renderSkillsPage()
+})
+client.loadRoleSkills()
+function refreshSkillRegistry() {
+  client.skillList().then((skills) => {
+    state.skillRegistryLoaded = skills !== null
+    state.skillRegistry = skills || []
+    renderPeoplePage()
+    renderSkillsPage()
+  })
+}
+refreshSkillRegistry()
 setAppPage(state.appPage)
 
 // 会话项的公共点击处理：星标切换收藏，双击标题行内重命名，单击打开会话

@@ -13,6 +13,7 @@ export class CodexClient {
     this.favoriteHandlers = new Set()
     this.todoHandlers = new Set()
     this.pipelineHandlers = new Set()
+    this.roleSkillHandlers = new Set()
     this.nextId = 1
 
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
@@ -78,6 +79,10 @@ export class CodexClient {
 
       if (message.t === 'pipelines' || message.t === 'pipeline') {
         for (const fn of this.pipelineHandlers) fn(message)
+      }
+
+      if (message.t === 'role-skills') {
+        for (const fn of this.roleSkillHandlers) fn(message.overrides || {})
       }
     }
   }
@@ -257,6 +262,50 @@ export class CodexClient {
 
   onPipelines(fn) {
     this.pipelineHandlers.add(fn)
+  }
+
+  // 【人员】页可插拔 skill：列出本机 ~/.codex/skills 下的全部 skill（含用户下载的第三方 skill）
+  // 超时或连接失败返回 null，调用方据此区分「读取失败」与「确实没有 skill」
+  async skillList() {
+    await this.opened
+    if (this.ws.readyState !== WebSocket.OPEN) return null
+    const id = this.nextId++
+    return new Promise((resolve) => {
+      const finish = (value) => {
+        clearTimeout(timer)
+        if (this.pending.get(id)) this.pending.delete(id)
+        resolve(value)
+      }
+      const timer = setTimeout(() => finish(null), 2000)
+      this.pending.set(id, {
+        resolve: (result) => finish(Array.isArray(result?.skills) ? result.skills : null),
+        reject: () => finish(null),
+      })
+      this.ws.send(JSON.stringify({ t: 'skill-list', id }))
+    })
+  }
+
+  // 角色 → skill 绑定覆盖：页面启动时拉取，保存后由服务端广播给其它窗口
+  loadRoleSkills() {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'role-skills-get' }))
+      })
+      .catch(() => {})
+  }
+
+  saveRoleSkills(overrides) {
+    this.opened
+      .then(() => {
+        if (this.ws.readyState !== WebSocket.OPEN) return
+        this.ws.send(JSON.stringify({ t: 'role-skills-save', overrides }))
+      })
+      .catch(() => {})
+  }
+
+  onRoleSkills(fn) {
+    this.roleSkillHandlers.add(fn)
   }
 
   // 读取本机 profile 列表及当前选中项（对应终端 cx -s 的候选账号）
