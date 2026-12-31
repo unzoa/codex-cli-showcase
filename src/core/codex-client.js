@@ -14,6 +14,7 @@ export class CodexClient {
     this.todoHandlers = new Set()
     this.pipelineHandlers = new Set()
     this.roleSkillHandlers = new Set()
+    this.skillRegistryHandlers = new Set()
     this.nextId = 1
 
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
@@ -83,6 +84,10 @@ export class CodexClient {
 
       if (message.t === 'role-skills') {
         for (const fn of this.roleSkillHandlers) fn(message.overrides || {})
+      }
+
+      if (message.t === 'skills-registry') {
+        for (const fn of this.skillRegistryHandlers) fn(Array.isArray(message.skills) ? message.skills : [])
       }
     }
   }
@@ -306,6 +311,11 @@ export class CodexClient {
 
   onRoleSkills(fn) {
     this.roleSkillHandlers.add(fn)
+  }
+
+  // 服务端监听 ~/.codex/skills 推送的最新 skill 注册表
+  onSkillRegistry(fn) {
+    this.skillRegistryHandlers.add(fn)
   }
 
   // 读取本机 profile 列表及当前选中项（对应终端 cx -s 的候选账号）

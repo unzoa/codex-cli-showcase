@@ -23,7 +23,7 @@ import {
 import { openInVsCode } from './open-in-editor.js'
 import { readRoleSkills, writeRoleSkills } from './role-skills-store.js'
 import { readSessionPipelines, writeSessionPipeline } from './session-pipeline-store.js'
-import { listSkills } from './skill-registry.js'
+import { listSkills, watchSkills } from './skill-registry.js'
 import {
   GitBranchTracker,
   abortGitMerge,
@@ -72,6 +72,8 @@ export function codexAppServer() {
       // 项目目录的 git 状态跟踪：前端订阅 cwd 列表，分支或未提交文件变化后推送最新快照
       const gitTracker = new GitBranchTracker()
       const gitClients = new Map()
+      // 监听 ~/.codex/skills：新下载的 skill 落盘后立即广播最新注册表，无需重启或刷新页面
+      const stopSkillWatch = watchSkills((skills) => broadcast({ t: 'skills-registry', skills }))
 
       server.httpServer?.on('upgrade', (req, socket, head) => {
         const { pathname } = new URL(req.url, 'http://localhost')
@@ -323,6 +325,7 @@ export function codexAppServer() {
       server.httpServer?.on('close', () => {
         wss.close()
         gitTracker.stop()
+        stopSkillWatch()
         bridge?.stop()
       })
     },

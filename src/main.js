@@ -9267,6 +9267,8 @@ peopleList?.addEventListener('click', (e) => {
     state.peoplePickerQuery = ''
     renderPeoplePage()
     peopleList.querySelector('[data-role-skill-search]')?.focus()
+    // 每次打开选择器都向本地服务重新要一份注册表，刚下载的 skill 无需刷新页面即可出现
+    if (state.peoplePickerRole) refreshSkillRegistry()
     return
   }
   const pickBtn = e.target.closest('[data-role-skill-pick]')
@@ -9357,11 +9359,34 @@ client.onRoleSkills((overrides) => {
   renderPeoplePage()
   renderSkillsPage()
 })
+// 服务端监听 ~/.codex/skills 后主动推送：下载/删除 skill 时选择器实时更新，无需重启或刷新
+client.onSkillRegistry((skills) => {
+  const wasLoaded = state.skillRegistryLoaded
+  state.skillRegistryLoaded = true
+  if (wasLoaded && sameSkillRegistry(state.skillRegistry, skills)) return
+  state.skillRegistry = skills
+  renderPeoplePage()
+  renderSkillsPage()
+})
 client.loadRoleSkills()
+// 注册表内容未变化时跳过重绘，避免打断正在输入的选择器搜索框焦点
+function sameSkillRegistry(a, b) {
+  if (a.length !== b.length) return false
+  return a.every(
+    (skill, index) =>
+      skill.id === b[index].id &&
+      skill.name === b[index].name &&
+      skill.description === b[index].description &&
+      skill.path === b[index].path,
+  )
+}
 function refreshSkillRegistry() {
   client.skillList().then((skills) => {
+    const wasLoaded = state.skillRegistryLoaded
     state.skillRegistryLoaded = skills !== null
-    state.skillRegistry = skills || []
+    const next = skills || []
+    if (wasLoaded && sameSkillRegistry(state.skillRegistry, next)) return
+    state.skillRegistry = next
     renderPeoplePage()
     renderSkillsPage()
   })

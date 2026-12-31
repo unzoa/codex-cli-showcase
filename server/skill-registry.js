@@ -2,9 +2,9 @@
  * 本机 skill 注册表：扫描 ~/.codex/skills 下每个 skill 目录的 SKILL.md，供【人员】页把任意本机 skill
  * （含用户自行下载的第三方 skill）绑定给角色。只做只读发现，不负责安装。
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 // skill 目录名白名单：与 skill-get 校验保持一致，防止路径穿越
 const SKILL_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i
@@ -69,4 +69,94 @@ export function listSkills() {
     })
   }
   return skills.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+// 监听 ~/.codex/skills：新下载/删除 skill 目录或改写 SKILL.md 时回调最新列表，
+// 前端据此实时刷新人员页选择器，不需要重启 dev server 或刷新页面
+export function watchSkills(onChange) {
+  const root = skillsRoot()
+  const subWatchers = new Map()
+  let rootWatcher = null
+  let timer = null
+
+  // 合并短时间内的多次文件事件，避免解压 skill 时触发一整串重扫与广播
+  const schedule = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => onChange(listSkills()), 250)
+  }
+
+  // 给每个 skill 子目录挂监听：目录先建好、SKILL.md 后写入（解压 / git clone）时也能触发
+  const syncSubWatchers = () => {
+    let names = []
+    try {
+      names = readdirSync(root, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && SKILL_NAME_RE.test(entry.name))
+        .map((entry) => entry.name)
+    } catch {
+      return
+    }
+    for (const [name, watcher] of subWatchers) {
+      if (!names.includes(name)) {
+        watcher.close()
+        subWatchers.delete(name)
+      }
+    }
+    for (const name of names) {
+      if (subWatchers.has(name)) continue
+      try {
+        subWatchers.set(
+          name,
+          watch(join(root, name), { persistent: false }, () => {
+            syncSubWatchers()
+            schedule()
+          }),
+        )
+      } catch {
+        // 目录刚被删除等瞬时错误忽略，下次事件会再次同步
+      }
+    }
+  }
+
+  const armRootWatcher = () => {
+    if (rootWatcher) return true
+    try {
+      rootWatcher = watch(root, { persistent: false }, () => {
+        syncSubWatchers()
+        schedule()
+      })
+      rootWatcher.on('error', () => {
+        rootWatcher = null
+        armRootWatcher()
+      })
+      syncSubWatchers()
+      return true
+    } catch {
+      // skills 根目录还不存在：返回 false，由父目录监听兜底
+      return false
+    }
+  }
+
+  // skills 根目录不存在时监听 ~/.codex，等它被创建后补挂根监听
+  let parentWatcher = null
+  if (!armRootWatcher()) {
+    try {
+      parentWatcher = watch(dirname(root), { persistent: false }, () => {
+        if (armRootWatcher()) {
+          parentWatcher?.close()
+          parentWatcher = null
+          schedule()
+        }
+      })
+    } catch {
+      // 连 ~/.codex 都不存在时放弃实时监听，前端仍可在打开选择器时重新拉取
+    }
+  }
+
+  return () => {
+    clearTimeout(timer)
+    rootWatcher?.close()
+    parentWatcher?.close()
+    for (const watcher of subWatchers.values()) watcher.close()
+    subWatchers.clear()
+  }
 }
