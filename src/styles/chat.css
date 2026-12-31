@@ -2,7 +2,8 @@
 .app {
   height: 100vh;
   display: flex;
-  background: var(--bg-window);
+  /* 最外层用更深的画布色衬托卡片；不设内边距和间距，菜单栏直接顶格 app，卡片贴住视口 */
+  background: var(--bg-code);
   /* 作为文件变更抽屉的定位容器，并裁掉抽屉收起时滑出视口右侧的部分，避免出现横向滚动条 */
   position: relative;
   overflow: hidden;
@@ -16,8 +17,9 @@
   flex-direction: column;
   align-items: stretch;
   padding: 10px 0;
-  background: var(--bg-code);
-  border-right: 1px solid var(--border-soft);
+  /* 与 .app 画布同色，不再单独铺底和描边，避免卡片外侧多出一条分隔线 */
+  background: transparent;
+  border-right: none;
 }
 
 .app-menu-items {
@@ -63,8 +65,8 @@
 /* 独立圆形展开按钮：position:absolute 脱离 flex 布局，固定在内容区左上角悬浮 */
 .app-menu-open-btn {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  top: 16px;
+  left: 16px;
   z-index: 40;
   width: 30px;
   height: 30px;
@@ -115,7 +117,10 @@
   justify-content: center;
   gap: 4px;
   height: 50px;
+  margin: 0 4px;
   padding: 0;
+  /* 选中 / 悬停底色统一用圆角块，呼应主页卡片的圆角风格 */
+  border-radius: 8px;
   background: transparent;
   border: none;
   color: var(--text-faint);
@@ -168,6 +173,10 @@
   min-width: 0;
   display: flex;
   overflow: hidden;
+  /* 主页容器按卡片处理：圆角 + 边框 + 卡片底色，超出的子元素由 overflow 裁掉圆角 */
+  background: var(--bg-window);
+  border: 1px solid var(--border);
+  border-radius: 12px;
 }
 
 .app-page {
@@ -2163,6 +2172,13 @@
   scrollbar-gutter: stable;
 }
 
+/* Todo 栏在卡片外侧，与主页卡片保持同样的圆角与描边，作为右侧独立容器 */
+.todo-sidebar {
+  margin-left: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
 .favorites-sidebar .sidebar-head,
 .todo-sidebar .sidebar-head {
   justify-content: flex-start;
@@ -3334,6 +3350,11 @@
 /* ============ 赛博朋克主题：霓虹色、网格底纹与关键区域发光 ============ */
 /* 会话区使用静态网格与双色光晕，避免动画叠加影响 PWA 滚动性能 */
 :root[data-theme='cyberpunk'] .app {
+  background-color: var(--bg-code);
+}
+
+/* 网格底纹跟随主页卡片绘制，避免被卡片底色盖住 */
+:root[data-theme='cyberpunk'] .app-pages {
   background-color: var(--bg-window);
   background-image:
     linear-gradient(rgba(0, 234, 255, 0.035) 1px, transparent 1px),
@@ -3341,6 +3362,7 @@
     radial-gradient(circle at 78% 0%, rgba(255, 46, 166, 0.12), transparent 42%),
     radial-gradient(circle at 18% 100%, rgba(0, 234, 255, 0.1), transparent 46%);
   background-size: 32px 32px, 32px 32px, 100% 100%, 100% 100%;
+  border-color: rgba(0, 234, 255, 0.24);
 }
 
 /* 左右侧边栏压暗背景，让会话区的网格只在中间透出 */
@@ -3360,11 +3382,7 @@
   border-left-color: rgba(255, 46, 166, 0.24);
 }
 
-/* 最左侧应用菜单栏在赛博朋克主题下沿用青色描边与激活光条 */
-:root[data-theme='cyberpunk'] .app-menu {
-  border-right-color: rgba(0, 234, 255, 0.24);
-}
-
+/* 最左侧应用菜单栏在赛博朋克主题下沿用激活光条 */
 :root[data-theme='cyberpunk'] .app-menu-item.active::before {
   box-shadow: 0 0 10px rgba(0, 234, 255, 0.7);
 }
