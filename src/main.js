@@ -1550,8 +1550,8 @@ const WORKFLOW_ICONS = {
 
 // ---------- 角色流水线：会话级五角色 + 项目经理指派 ----------
 // 每个会话包含五名员工：项目经理 → 产品经理 → 文档对接员工 → 开发程序员 → 测试员工。
-// 状态机在代码层强制：用户发送需求后先由项目经理判断指派对象，首次指派需用户点「流转」确认；
-// 后续任一员工完成后都交由项目经理重新判断下一角色并自动流转，不再需要角色间审批；
+// 状态机在代码层强制：用户发送需求后先由项目经理判断指派对象，有效指派免审批自动流转；
+// 任一员工完成后都交由项目经理重新判断下一角色，旧会话历史待审批状态单独兼容；
 // 项目经理不输出交接单，只输出「## 指派结论」。
 const ROLE_ORDER = ['pm', 'req', 'doc', 'dev', 'qa']
 const roleById = new Map((rolesConfig.roles || []).map((role) => [role.id, role]))
@@ -1608,17 +1608,17 @@ const PIPELINE_MODE_LOCKED_STATUSES = new Set([
   'awaiting_finish',
   'blocked',
 ])
-// 流程模式三选一：审批模式与快速模式都先经过项目经理（首次指派需审批，后续自决），极速模式不经过角色直接与 AI 对话
+// 流程模式三选一：审批模式与快速模式都先经过项目经理自动指派，极速模式不经过角色直接与 AI 对话
 const PIPELINE_MODE_OPTIONS = [
   {
     value: 'approval',
     label: '审批模式',
-    description: '先由项目经理指派员工，首次指派需人工审批，后续由项目经理自行决定下一角色并自动流转',
+    description: '先由项目经理自动指派员工，后续由项目经理自动决定下一角色；工具级审批按原规则执行',
   },
   {
     value: 'fast',
     label: '快速模式',
-    description: '先由项目经理指派员工，首次指派需审批，后续由项目经理自行决定下一角色并连续流转，保留工具级审批',
+    description: '先由项目经理自动指派员工，后续由项目经理自动决定下一角色并连续流转；保留工具级审批',
   },
   {
     value: 'turbo',
@@ -1687,6 +1687,10 @@ const INTAKE_KIND_LABEL = { zentao: '禅道链接', text: '手动文本', file: 
 const ROLE_CONTRACT_START = '⟦ROLE-CONTRACT'
 const ROLE_CONTRACT_END = '⟦/ROLE-CONTRACT⟧'
 let pipelineCardHtmlCache = ''
+// 对话流只读指派留痕按 cycle + turnId 去重，切会话或重建对话流时清空后从持久化流水线恢复
+let renderedPipelineTraceKeys = new Set()
+// 打开会话重建对话流期间禁止增量插入留痕，避免历史消息尚未渲染完就落到错误位置
+let threadRendering = false
 // 本页启动过的「非角色回合」turnId（commit / 回复测试等辅助指令），turn/completed 时用来排除
 const auxTurnIds = new Set()
 
@@ -1707,6 +1711,7 @@ function freshPipeline() {
     // 当前角色在途回合的 turnId：turn/completed 的 items 可能只是摘要，靠它判断这一轮是不是角色提交
     activeTurnId: null,
     intake: null,
+    pmApprovalLegacy: false,
     roles: freshRoleStates(),
     cycles: [],
     updatedAt: Date.now(),
@@ -1730,13 +1735,29 @@ function normalizePipeline(raw) {
         : [],
     }
   }
+  const status = normalizePipelineStatus(raw.status)
+  const currentRole = roleById.has(raw.currentRole) ? raw.currentRole : null
+  const latestPmRun = roles.pm?.runs?.[roles.pm.runs.length - 1]
+  // 本规则上线前已落盘的首次指派待审批会话必须保留旧卡片；标记写入流水线后，补充重答期间刷新也不会误自动流转
+  const legacyWaitingReview = Boolean(
+    status === 'waiting_review' &&
+      currentRole === 'pm' &&
+      latestPmRun?.assignment &&
+      latestPmRun.decision !== 'auto' &&
+      !latestPmRun.assignment.confirmedAt,
+  )
+  const pmApprovalLegacy = Boolean(raw.pmApprovalLegacy || legacyWaitingReview)
+  if (pmApprovalLegacy && latestPmRun?.assignment) {
+    latestPmRun.assignment.legacyApprovalCompat = true
+  }
   return {
     cycle: Number.isFinite(Number(raw.cycle)) ? Number(raw.cycle) : 0,
     ...flags,
-    status: normalizePipelineStatus(raw.status),
-    currentRole: roleById.has(raw.currentRole) ? raw.currentRole : null,
+    status,
+    currentRole,
     activeTurnId: typeof raw.activeTurnId === 'string' && raw.activeTurnId ? raw.activeTurnId : null,
     intake: raw.intake && typeof raw.intake === 'object' ? raw.intake : null,
+    pmApprovalLegacy,
     roles,
     cycles: Array.isArray(raw.cycles) ? raw.cycles.slice(-20) : [],
     updatedAt: Number(raw.updatedAt) || Date.now(),
@@ -1783,7 +1804,11 @@ function applyPipelinesFromServer(pipelines) {
   if (!pipelines || typeof pipelines !== 'object' || Array.isArray(pipelines)) return
   for (const [threadId, raw] of Object.entries(pipelines)) {
     const pipeline = normalizePipeline(raw)
-    if (pipeline) state.pipelineByThread.set(threadId, pipeline)
+    if (pipeline) {
+      state.pipelineByThread.set(threadId, pipeline)
+      // 旧数据首次识别出兼容态时立即落盘，保证只浏览历史或刷新页面也不会丢失旧审批语义
+      if (pipeline.pmApprovalLegacy && !raw?.pmApprovalLegacy) persistPipeline(threadId)
+    }
   }
   if (state.threadId) {
     ensurePipeline(state.threadId)
@@ -1812,6 +1837,7 @@ function applyPipelineFromServer(threadId, raw) {
   }
   if (existing && JSON.stringify(existing) === JSON.stringify(pipeline)) return
   state.pipelineByThread.set(threadId, pipeline)
+  if (pipeline.pmApprovalLegacy && !raw.pmApprovalLegacy) persistPipeline(threadId)
   if (threadId === state.threadId) refreshPipelineUi()
   renderRecentList()
 }
@@ -1835,7 +1861,7 @@ function isFastModePipeline(pipeline) {
 function pipelineRoleDisplayStatus(pipeline, roleId) {
   const status = pipelineRoleStatus(pipeline, roleId)
   if (!isFastModePipeline(pipeline)) return status
-  // 快速模式首次指派仍要用户审批，保留项目经理的待审批状态，避免用户看不到正在等待确认
+  // 仅旧会话兼容的首次指派待审批保留项目经理待审批状态，新流程不再进入该状态
   if (roleId === 'pm' && status === 'waiting_review') return status
   return status === 'working' || status === 'failed' ? status : 'pending'
 }
@@ -1992,7 +2018,7 @@ function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode
   if (kind) lines.push(`本轮需求入口类型：${INTAKE_KIND_LABEL[kind] || kind}`)
   // 快速模式约束放在角色契约块内，既传给模型又不污染对话流中展示给用户的消息
   if (fastMode) {
-    lines.push('【快速模式约束】用户发送需求后先由项目经理指派员工，首次指派由用户审批确认；后续任一员工完成后由项目经理自行决定下一角色并自动流转，不再进入手动审批；命令执行、文件写入、权限申请等工具级审批仍按原规则执行。')
+    lines.push('【快速模式约束】用户发送需求后先由项目经理自动指派员工，首次指派自动流转、不再交用户审批；后续任一员工完成后由项目经理自行决定下一角色并自动流转，不再进入手动审批；命令执行、文件写入、权限申请等工具级审批仍按原规则执行。')
     lines.push('快速模式本轮交付物仅包含代码改动与 CHANGE_LOG/{project}/{需求目录}/todo-tree.md，需求文档、开发文档等过程文档不作为本轮交付物。')
     if (roleId === 'qa') {
       lines.push('写入 todo-tree.md 前先读取已有文件；文件已存在时必须保留仍有效的条目并原地更新，禁止整文件覆盖。')
@@ -2115,39 +2141,131 @@ function resolveRoleIdFromText(text) {
 }
 
 /**
- * 解析项目经理回复末尾的「## 指派结论」。
- * 只认「指派给：xxx」这种明确字段；解析失败返回 targetRoleId=null，调用方不得自行猜测目标。
+ * 从项目经理回复里截取「## 指派结论」段落；没有标题时返回空串，交给调用方按全文做宽松识别。
+ *
+ * @param {string} raw 项目经理回合回复全文
+ * @returns {string} 指派结论段落；截到下一个 Markdown 标题之前
+ */
+function extractAssignmentBlock(raw) {
+  const heading = /^\s*#{1,6}\s*指派结论(?:\s|$).*$/m.exec(raw)
+  if (!heading) return ''
+  const rest = raw.slice(heading.index + heading[0].length)
+  const nextHeading = /^\s*#{1,6}\s+\S.*$/m.exec(rest)
+  return `${heading[0]}\n${nextHeading ? rest.slice(0, nextHeading.index) : rest}`.trim()
+}
+
+/**
+ * 解析项目经理回复里的「## 指派结论」。
+ * 整个结论块都参与目标识别：重复同一员工不算冲突，多个不同员工或存在非法目标时明确返回失败码，不猜测首选。
  *
  * @param {string} agentText 项目经理回合的回复全文
- * @returns {{found: boolean, raw: string, targetRoleId: string|null, targetText: string, reason: string}}
+ * @returns {{found: boolean, completed: boolean, raw: string, targetRoleId: string|null, targetText: string, reason: string, failureCode: string|null}}
  */
 function parseAssignment(agentText) {
-  const empty = { found: false, completed: false, raw: '', targetRoleId: null, targetText: '', reason: '' }
-  const raw = String(agentText || '')
-  if (!raw) return empty
-  // 先找「指派给：xxx」行，允许 markdown 列表 / 加粗等常见写法
-  const targetMatch = /^\s*[-*]?\s*(?:\*\*)?(?:指派给|指派角色|目标角色)(?:\*\*)?[：:]\s*(.+)$/m.exec(raw)
-  if (!targetMatch) {
-    // 没有指派目标时，识别「本轮需求已完成」的结束结论，避免把正常收尾误当成解析失败
-    const completedMatch = /^\s*[-*]?\s*(?:\*\*)?(?:结论|状态)(?:\*\*)?[：:]\s*(.+)$/m.exec(raw)
-    const completed = Boolean(
-      (completedMatch && /已完成|全部完成|结束|可发布|可以发布/.test(completedMatch[1])) ||
-        /本轮需求已完成|本轮已完成|任务已全部完成|可以发布|可发布/.test(raw),
-    )
-    return completed ? { ...empty, completed: true, raw: completedMatch?.[0] || '' } : empty
-  }
-  const targetText = targetMatch[1].replace(/[`*]/g, '').trim()
-  const targetRoleId = resolveRoleIdFromText(targetText)
-  // 理由字段可缺省，有则一并带给下一角色开场指令
-  const reasonMatch = /^\s*[-*]?\s*(?:\*\*)?(?:指派理由|理由|原因)(?:\*\*)?[：:]\s*(.+)$/m.exec(raw)
-  const reason = reasonMatch ? reasonMatch[1].replace(/[`*]/g, '').trim() : ''
-  return {
-    found: Boolean(targetRoleId),
+  const empty = {
+    found: false,
     completed: false,
-    raw: [targetMatch[0], reasonMatch?.[0]].filter(Boolean).join('\n').trim(),
-    targetRoleId,
-    targetText,
+    raw: '',
+    targetRoleId: null,
+    targetText: '',
+    reason: '',
+    failureCode: null,
+  }
+  const raw = String(agentText || '')
+  if (!raw) return { ...empty, failureCode: 'unparsable' }
+
+  // 先锁定「## 指派结论」段落；历史消息没有标题时继续扫描全文里的目标字段，保持旧格式兼容
+  const block = extractAssignmentBlock(raw)
+  const scanText = block || raw
+  // 目标行只允许「同一行内空白」：冒号后的空白若用 \s* 会跨行吞掉下一行（如「- 理由：测试空目标」），导致空目标被误判成员工别名
+  const targetLines = [
+    ...scanText.matchAll(
+      /^[ \t]*[-*]?[ \t]*(?:\*\*)?(?:指派给|指派角色|目标角色)(?:\*\*)?[：:][ \t]*(.*)$/gm,
+    ),
+  ]
+
+  // 没有目标字段时只识别合法完成结论；有指派结论段落却没目标属于非法对象，而不是解析不到结论
+  if (!targetLines.length) {
+    const completedMatch = /^\s*[-*]?\s*(?:\*\*)?(?:结论|状态)(?:\*\*)?[：:]\s*(.+)$/m.exec(raw)
+    const conclusionText = completedMatch?.[1] || ''
+    // 明确出现「无法 / 暂不 / 未完成」等否定语义时不得误判为可发布，否则会跳过指派失败停止规则
+    const negatedConclusion =
+      /(?:无法|不能|暂不|不可|尚不能|还不能|暂未|尚未)(?:发布|完成)|未完成/.test(conclusionText) ||
+      /(?:无法|不能|暂不|不可|尚不能|还不能|暂未|尚未)(?:发布|完成)|未完成/.test(raw)
+    const completedByLine = Boolean(
+      completedMatch &&
+        /已完成|全部完成|结束|可发布|可以发布/.test(conclusionText) &&
+        !negatedConclusion,
+    )
+    const completedByText = Boolean(
+      /本轮需求已完成|本轮已完成|任务已全部完成|可以发布|可发布/.test(raw) && !negatedConclusion,
+    )
+    const completed = Boolean(
+      completedByLine || completedByText,
+    )
+    if (completed) return { ...empty, completed: true, raw: completedMatch?.[0] || '' }
+    return block ? { ...empty, raw: block, failureCode: 'invalid-target' } : { ...empty, failureCode: 'unparsable' }
+  }
+
+  // 逐行解析目标字段；同一员工的不同别名归一到同一 id，不把重复写两遍误判成冲突
+  const targets = targetLines.map((match) => {
+    const targetText = match[1].replace(/[`*]/g, '').trim()
+    return { raw: match[0], targetText, targetRoleId: resolveRoleIdFromText(targetText) }
+  })
+  const nonEmptyTargets = targets.filter((target) => target.targetText)
+  const targetIdentities = new Set(
+    nonEmptyTargets.map((target) =>
+      target.targetRoleId ? `role:${target.targetRoleId}` : `invalid:${target.targetText.toLowerCase()}`,
+    ),
+  )
+  const hasEmptyTarget = targets.some((target) => !target.targetText)
+
+  // 理由字段可缺省，有则一并带给下一角色开场指令
+  // 理由行同样只允许行内空白，避免冒号后为空时把下一行内容误当成理由
+  const reasonMatch =
+    /^[ \t]*[-*]?[ \t]*(?:\*\*)?(?:指派理由|理由|原因)(?:\*\*)?[：:][ \t]*(.+)$/m.exec(scanText)
+  const reason = reasonMatch ? reasonMatch[1].replace(/[`*]/g, '').trim() : ''
+  const rawSummary = [...targets.map((target) => target.raw), reasonMatch?.[0]].filter(Boolean).join('\n').trim()
+
+  // 空目标优先判非法对象：目标行明确为空时直接失败，不能再落到下一行理由或员工关键字上
+  if (hasEmptyTarget) {
+    return {
+      ...empty,
+      raw: rawSummary,
+      targetText: nonEmptyTargets.map((target) => target.targetText).join('、'),
+      reason,
+      failureCode: 'invalid-target',
+    }
+  }
+  // 多个不同目标判冲突，避免从歧义结论里任选第一个；目标文案无法归一时统一判非法对象
+  if (targetIdentities.size > 1) {
+    return {
+      ...empty,
+      raw: rawSummary,
+      targetText: nonEmptyTargets.map((target) => target.targetText).join('、'),
+      reason,
+      failureCode: 'multiple-targets',
+    }
+  }
+  if (!nonEmptyTargets.length || !nonEmptyTargets.every((target) => target.targetRoleId)) {
+    return {
+      ...empty,
+      raw: rawSummary,
+      targetText: nonEmptyTargets.map((target) => target.targetText).join('、'),
+      reason,
+      failureCode: 'invalid-target',
+    }
+  }
+
+  const resolvedTarget = nonEmptyTargets[0]
+  return {
+    found: true,
+    completed: false,
+    raw: rawSummary,
+    targetRoleId: resolvedTarget.targetRoleId,
+    targetText: resolvedTarget.targetText,
     reason,
+    failureCode: null,
   }
 }
 
@@ -2192,13 +2310,16 @@ function parseHandoffFromReplies(replyTexts) {
  */
 function parseAssignmentFromReplies(replyTexts) {
   let completedResult = null
+  let failureResult = null
   for (const text of replyTexts || []) {
     const parsed = parseAssignment(text)
     if (parsed.found) return parsed
     // 完成结论没有目标角色（found=false），先记下来，继续往后找是否还有更明确的指派
     if (parsed.completed && !completedResult) completedResult = parsed
+    // 没有可派发目标时保留第一份明确失败码，避免最终回落到 unparsable 而丢掉非法目标 / 冲突原因
+    if (parsed.failureCode && !failureResult) failureResult = parsed
   }
-  return completedResult || parseAssignment('')
+  return completedResult || failureResult || parseAssignment('')
 }
 
 // ---------- 发送前决定角色 & 发送后落状态 ----------
@@ -2251,6 +2372,8 @@ function commitPipelineSendStart(ctx) {
   const pipeline = ensurePipeline(threadId)
   if (ctx.mode === 'new-cycle') {
     const hadCycle = pipeline.cycle > 0
+    // 失败或未归档轮次在新消息到来前先快照，保证旧轮次的指派留痕与失败提示刷新后仍可恢复
+    if (hadCycle) archiveCurrentCycleSnapshot(pipeline)
     // 上一轮需求完成时已归档进 cycles，这里只递增轮次并重置五角色
     pipeline.cycle = hadCycle ? pipeline.cycle + 1 : 1
     // 只有全新会话才取顶部流程模式草稿值；同一会话后续轮次沿用用户在本轮结束后的选择
@@ -2259,6 +2382,8 @@ function commitPipelineSendStart(ctx) {
     }
     pipeline.intake = ctx.intake
     pipeline.roles = freshRoleStates()
+    // 新轮次重新启用免审批自动流转，旧会话兼容标记只作用于它原来的待审批轮次
+    pipeline.pmApprovalLegacy = false
     // 新轮次先进入项目经理，由项目经理判断本次任务指派给谁
     pipeline.currentRole = 'pm'
     pipeline.status = 'working'
@@ -2327,8 +2452,8 @@ function markFastPipelineFailed(threadId) {
 
 /**
  * 一轮角色回合结束后推进流水线。
- * 项目经理回合：解析「## 指派结论」，首次指派进入待审批（展示员工 radio-group），
- * 后续指派直接启动目标角色；其它角色回合：记录交接单后交给项目经理决定下一角色。
+ * 项目经理回合：解析「## 指派结论」，有效指派免审批自动流转，无效指派直接失败；
+ * 仅旧会话兼容待审批轮次继续展示员工 radio-group；其它角色回合记录交接单后交给项目经理。
  * 极速模式只同步顶部项目经理状态，不创建角色流转。
  *
  * @param {string} threadId 回合所属会话
@@ -2397,18 +2522,24 @@ function handlePipelineTurnCompleted(threadId, turn) {
   // 项目经理回合：不解析交接单，只解析指派结论
   if (roleId === 'pm') {
     const assignment = parseAssignmentFromReplies(replyTexts)
-    // 本轮还没有任何被用户确认过的指派 → 这次仍属于首次指派，必须用户审批
-    // （等待审批时用户补充指令让项目经理重答，也不能绕过首次审批）
-    const isFirstAssignment = !(roleState.runs || []).some((run) => run.assignment?.confirmedAt)
+    // 只有本规则上线前已停在首次指派待审批的旧轮次继续走人工确认；补充重答期间沿用该兼容语义
+    const previousPmRun = roleState.runs?.[roleState.runs.length - 1]
+    const legacyApproval = Boolean(
+      pipeline.pmApprovalLegacy || previousPmRun?.assignment?.legacyApprovalCompat,
+    )
     const assignmentRecord = {
+      cycle: pipeline.cycle,
       recommendedRoleId: assignment.targetRoleId || null,
       finalRoleId: null,
       reason: assignment.reason || '',
       raw: assignment.raw || '',
       completed: Boolean(assignment.completed),
-      // 完成结论直接走完成卡片，不需要审批；其余按是否首次指派 / 是否有目标角色判断
-      needsApproval: !assignment.completed && (isFirstAssignment || !assignment.targetRoleId),
+      // 新流程有效指派会自动回写 confirmedAt 并置为 false；这里先保留旧会话兼容待审批语义
+      needsApproval: legacyApproval && !assignment.completed,
       confirmedAt: null,
+      failureCode: null,
+      failedAt: null,
+      legacyApprovalCompat: legacyApproval,
     }
     roleState.runs = [
       ...(roleState.runs || []),
@@ -2421,21 +2552,37 @@ function handlePipelineTurnCompleted(threadId, turn) {
     if (assignment.completed) {
       roleState.status = 'approved'
       pipeline.status = 'awaiting_finish'
+      pipeline.pmApprovalLegacy = legacyApproval
       persistPipeline(threadId)
       if (threadId === state.threadId) refreshPipelineUi()
       else renderRecentList()
       return
     }
-    // 首次指派必须经过用户审批；后续指派解析失败时同样不猜测目标，退回审批卡片让用户手动选择
-    if (isFirstAssignment || !assignment.targetRoleId) {
+    // 旧会话兼容：即使项目经理补充重答，也继续展示原人工确认卡片，直到人工流转、终止或进入新轮次
+    if (legacyApproval) {
       roleState.status = 'waiting_review'
       pipeline.status = 'waiting_review'
+      pipeline.pmApprovalLegacy = true
       persistPipeline(threadId)
       if (threadId === state.threadId) refreshPipelineUi()
       else renderRecentList()
       return
     }
-    // 后续指派：项目经理自行决定下一角色，直接启动目标角色，不再需要用户审批
+    // 新流程无效指派：不重试、不猜测、不回退单选，直接停止本轮并持久化失败原因
+    if (!assignment.targetRoleId) {
+      assignmentRecord.needsApproval = false
+      assignmentRecord.failureCode = assignment.failureCode || 'unparsable'
+      assignmentRecord.failedAt = Date.now()
+      roleState.status = 'failed'
+      pipeline.status = 'failed'
+      pipeline.currentRole = 'pm'
+      pipeline.pmApprovalLegacy = false
+      persistPipeline(threadId)
+      if (threadId === state.threadId) refreshPipelineUi()
+      else renderRecentList()
+      return
+    }
+    // 有效指派（包含首次与后续、以及目标为项目经理本人）：直接启动目标角色，不再等待用户确认
     activateRoleAfterPmAssignment(threadId, assignment.targetRoleId, assignment.reason, { viaApproval: false })
     return
   }
@@ -2473,7 +2620,7 @@ function handlePipelineTurnCompleted(threadId, turn) {
  * @param {string} threadId 会话 id
  * @param {string} targetRoleId 最终指派的角色 id
  * @param {string} reason 项目经理给出的指派理由
- * @param {{viaApproval?: boolean}} options viaApproval=true 表示经过首次指派审批
+ * @param {{viaApproval?: boolean}} options viaApproval=true 仅用于旧会话兼容卡片的人工【流转】
  */
 function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { viaApproval = false } = {}) {
   const pipeline = state.pipelineByThread.get(threadId)
@@ -2485,8 +2632,13 @@ function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { vi
     lastRun.assignment.finalRoleId = targetRoleId
     lastRun.assignment.needsApproval = viaApproval
     lastRun.assignment.confirmedAt = Date.now()
+    lastRun.assignment.failureCode = null
+    lastRun.assignment.failedAt = null
+    // 人工流转旧兼容卡片后立即消费兼容语义，后续项目经理指派恢复自动流转
+    lastRun.assignment.legacyApprovalCompat = false
     lastRun.decision = viaApproval ? 'approved' : 'auto'
   }
+  pipeline.pmApprovalLegacy = false
   pmState.status = 'approved'
   // 目标角色开始执行；若目标就是项目经理本人，则重新回到 working，后续回合按「后续指派」处理
   const targetState = pipeline.roles[targetRoleId] || (pipeline.roles[targetRoleId] = { status: 'pending', runs: [] })
@@ -2497,7 +2649,12 @@ function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { vi
   persistPipeline(threadId)
   if (threadId === state.threadId) {
     refreshPipelineUi()
-    appendSystem(`项目经理指派「${roleById.get(targetRoleId)?.name || targetRoleId}」${reason ? `：${reason}` : ''}`)
+    // 免审批自动流转由只读「项目经理指派结论」留痕，不再额外追加内容重复的系统消息
+    if (viaApproval) {
+      appendSystem(
+        `项目经理指派「${roleById.get(targetRoleId)?.name || targetRoleId}」${reason ? `：${reason}` : ''}`,
+      )
+    }
     send(buildNextRolePrompt(targetRoleId), { pipeline: true })
   } else {
     renderRecentList()
@@ -2505,7 +2662,7 @@ function activateRoleAfterPmAssignment(threadId, targetRoleId, reason = '', { vi
 }
 
 /**
- * 首次指派审批卡片上点击【流转】：把用户最终选择的员工落盘并启动该角色。
+ * 旧会话兼容的首次指派审批卡片上点击【流转】：把用户最终选择的员工落盘并启动该角色。
  * 用户可以在项目经理推荐之外改选任意员工（含项目经理本人）。
  *
  * @param {string} selectedRoleId 用户最终选中的员工角色 id
@@ -2603,10 +2760,14 @@ function buildRejectPrompt(roleId, comment) {
   return lines.join('\n')
 }
 
-// 归档本轮角色记录并结束本轮需求（旧数据审批通过 / 纯提问答疑 / 用户终止共用）
-function archiveAndFinishPipeline(systemNote, threadId = state.threadId, finalStatus = 'done') {
-  const pipeline = threadId ? state.pipelineByThread.get(threadId) : currentPipeline()
-  if (!pipeline) return
+/**
+ * 把当前轮次快照到 cycles；同一 cycle 已归档时跳过，避免完成 / 终止后重复写入。
+ *
+ * @param {object} pipeline 当前会话流水线
+ */
+function archiveCurrentCycleSnapshot(pipeline) {
+  if (!pipeline || pipeline.cycle <= 0) return
+  if ((pipeline.cycles || []).some((item) => item.cycle === pipeline.cycle)) return
   pipeline.cycles = [
     ...(pipeline.cycles || []),
     {
@@ -2616,9 +2777,18 @@ function archiveAndFinishPipeline(systemNote, threadId = state.threadId, finalSt
       finishedAt: Date.now(),
     },
   ].slice(-20)
+}
+
+// 归档本轮角色记录并结束本轮需求（旧数据审批通过 / 纯提问答疑 / 用户终止共用）
+function archiveAndFinishPipeline(systemNote, threadId = state.threadId, finalStatus = 'done') {
+  const pipeline = threadId ? state.pipelineByThread.get(threadId) : currentPipeline()
+  if (!pipeline) return
+  archiveCurrentCycleSnapshot(pipeline)
   pipeline.status = finalStatus
   pipeline.currentRole = null
   pipeline.activeTurnId = null
+  // 旧会话兼容只属于当前待审批轮次，终止或完成当前轮次后，新消息必须按免审批规则重新开始
+  pipeline.pmApprovalLegacy = false
   persistPipeline(threadId)
   if (threadId === state.threadId) {
     refreshPipelineUi()
@@ -2761,6 +2931,8 @@ function refreshPipelineUi() {
   renderWorkflowStepper()
   renderWorkflowPanel()
   renderPipelineCard()
+  // 对话流留痕由持久化流水线重建；打开会话的历史渲染期间跳过，避免消息尚未挂载就追加到末尾
+  if (state.threadId && !threadRendering) renderPipelineConversationTraces({ scroll: true })
   renderRecentList()
 }
 
@@ -2900,7 +3072,7 @@ function renderWorkflowStepper() {
           badgeLabel = '失败'
           badgeClass = ' failed'
         } else if (role.id === 'pm' && status === 'waiting_review') {
-          // 快速模式首次指派仍需用户审批，项目经理段保留待审批徽标
+          // 仅旧会话兼容待审批轮次保留项目经理待审批徽标
           badgeLabel = '待审批'
         }
       } else if (status === 'waiting_review') {
@@ -2927,7 +3099,7 @@ function renderWorkflowStepper() {
   renderWorkflowMeta(pipeline)
 }
 
-/** 当前流水线是否停在项目经理「首次指派待审批」状态 */
+/** 当前流水线是否停在旧会话兼容的项目经理「首次指派待审批」状态 */
 function isPmAssignmentWaiting(pipeline) {
   return Boolean(
     pipeline &&
@@ -2974,7 +3146,7 @@ function buildPmFinishCardHtml(pipeline) {
 }
 
 /**
- * 渲染项目经理首次指派审批卡片：指派结论 + 五名员工 radio-group + 【流转】/【终止】。
+ * 渲染旧会话兼容的项目经理首次指派审批卡片：结论 + 五名员工 radio-group + 【流转】/【终止】。
  * 卡片不展示「交接单」区块；项目经理没给出可解析结论时不预选，必须由用户手动选择。
  *
  * @param {object} pipeline 当前会话流水线
@@ -3011,6 +3183,167 @@ function buildPmAssignmentCardHtml(pipeline) {
       <button class="pipeline-btn primary" type="button" data-pipeline-assign-confirm${recommendedId ? '' : ' disabled'}>流转</button>
       <button class="pipeline-btn danger" type="button" data-pipeline-terminate title="终止本轮需求，不再继续后续角色">终止</button>
     </div>`
+}
+
+// 项目经理指派失败码到用户文案的固定映射；界面与持久化都只认这三种失败语义
+const PM_ASSIGNMENT_FAILURE_LABEL = {
+  unparsable: '未找到可解析的指派结论',
+  'invalid-target': '未找到合法指派对象',
+  'multiple-targets': '识别到多个不同指派对象',
+}
+
+/**
+ * 从当前流水线和归档 cycles 收集需要在对话流恢复的项目经理只读留痕。
+ * 有效自动流转必须同时满足 auto / 免审批 / 合法目标 / 已确认；失败记录必须带有效失败码与失败时间。
+ *
+ * @param {object} pipeline 会话级流水线
+ * @returns {Array<{key: string, cycle: number, turnId: string, type: 'auto'|'failed', targetRoleId: string, reason: string, failureCode: string}>}
+ */
+function collectPipelineTraceRecords(pipeline) {
+  if (!pipeline) return []
+  const records = []
+  const seenKeys = new Set()
+
+  // 同一 cycle 可能同时存在于当前 roles 与 cycles 快照，用稳定 key 去重，避免刷新后重复节点
+  const addScopeRecords = (cycle, roles) => {
+    for (const run of roles?.pm?.runs || []) {
+      const assignment = run?.assignment
+      if (!assignment) continue
+      const key = `${cycle}:${run.turnId || run.at || 'unknown'}`
+      if (seenKeys.has(key)) continue
+      const isAutoRecord = Boolean(
+        run.decision === 'auto' &&
+          assignment.needsApproval === false &&
+          roleById.has(assignment.finalRoleId) &&
+          assignment.confirmedAt,
+      )
+      const isFailureRecord = Boolean(
+        PM_ASSIGNMENT_FAILURE_LABEL[assignment.failureCode] &&
+          assignment.finalRoleId == null &&
+          assignment.confirmedAt == null &&
+          assignment.failedAt,
+      )
+      if (!isAutoRecord && !isFailureRecord) continue
+      seenKeys.add(key)
+      records.push({
+        key,
+        cycle,
+        turnId: run.turnId || '',
+        type: isAutoRecord ? 'auto' : 'failed',
+        targetRoleId: isAutoRecord ? assignment.finalRoleId : '',
+        reason: assignment.reason || '',
+        failureCode: isAutoRecord ? '' : assignment.failureCode,
+      })
+    }
+  }
+
+  for (const archived of pipeline.cycles || []) {
+    addScopeRecords(archived?.cycle, archived?.roles)
+  }
+  addScopeRecords(pipeline.cycle, pipeline.roles)
+  return records
+}
+
+/**
+ * 生成项目经理只读留痕 HTML：自动流转结论与失败提示均不含任何按钮、单选或可操作控件。
+ *
+ * @param {object} record collectPipelineTraceRecords 返回的记录
+ * @returns {string} 对话流信息卡 HTML
+ */
+function buildPipelineTraceHtml(record) {
+  if (record.type === 'auto') {
+    const roleName = roleById.get(record.targetRoleId)?.name || record.targetRoleId
+    return `
+      <div class="pipeline-trace-head">
+        <span class="pipeline-trace-title">项目经理指派结论</span>
+        <span class="pipeline-trace-badge auto">已自动流转</span>
+      </div>
+      <div class="pipeline-trace-body">
+        <p class="pipeline-trace-line">已指派给「${escapeHtml(roleName)}」</p>
+        ${record.reason ? `<p class="pipeline-trace-line">理由：${escapeHtml(record.reason)}</p>` : ''}
+        <p class="pipeline-trace-method">免审批自动流转</p>
+      </div>`
+  }
+  const failureLabel = PM_ASSIGNMENT_FAILURE_LABEL[record.failureCode] || PM_ASSIGNMENT_FAILURE_LABEL.unparsable
+  return `
+    <div class="pipeline-trace-head">
+      <span class="pipeline-trace-title">项目经理指派失败</span>
+      <span class="pipeline-trace-badge failed">已停止</span>
+    </div>
+    <div class="pipeline-trace-body">
+      <p class="pipeline-trace-line">原因：${escapeHtml(failureLabel)}</p>
+      <p class="pipeline-trace-hint">本轮未自动流转。请修改需求后重新发送。</p>
+    </div>`
+}
+
+/**
+ * 把只读留痕插到对应项目经理回合最后一个条目之后；找不到回合时退回对话流末尾，避免刷新后消失。
+ *
+ * @param {HTMLElement} node 待插入的留痕节点
+ * @param {string} turnId 项目经理回复所属 turnId
+ */
+function insertPipelineTraceAfterTurn(node, turnId) {
+  if (turnId) {
+    let anchor = null
+    for (const entry of state.items.values()) {
+      if (entry.turnId !== turnId || !entry.el?.isConnected) continue
+      // 工具条目位于 tool-grid 内，向上找到 conversation 的直接子节点作为稳定锚点
+      let topNode = entry.el
+      while (topNode.parentElement && topNode.parentElement !== conversation) {
+        topNode = topNode.parentElement
+      }
+      if (topNode.parentElement !== conversation) continue
+      if (
+        !anchor ||
+        (anchor.compareDocumentPosition(topNode) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ) {
+        anchor = topNode
+      }
+    }
+    if (anchor) {
+      let next = anchor.nextSibling
+      // 同一回合若已有多条留痕，继续排在它们之后；再插入本轮结束分割线之前
+      while (
+        next?.nodeType === Node.ELEMENT_NODE &&
+        next.classList.contains('pipeline-trace') &&
+        next.dataset.pipelineTraceTurn === turnId
+      ) {
+        next = next.nextSibling
+      }
+      conversation.insertBefore(node, next)
+      return
+    }
+  }
+  conversation.appendChild(node)
+}
+
+/**
+ * 按持久化流水线重建当前会话的只读留痕。
+ * 使用 cycle + turnId 去重，并在重绘、跨窗口同步后只补缺失节点，不重复插入。
+ *
+ * @param {{scroll?: boolean}} [options] scroll=true 时新增后滚动到底部
+ */
+function renderPipelineConversationTraces({ scroll = false } = {}) {
+  const pipeline = currentPipeline()
+  if (!pipeline || pipeline.cycle <= 0) return
+  let inserted = false
+  for (const record of collectPipelineTraceRecords(pipeline)) {
+    if (renderedPipelineTraceKeys.has(record.key)) continue
+    const exists = [...conversation.querySelectorAll('[data-pipeline-trace-key]')].some(
+      (node) => node.dataset.pipelineTraceKey === record.key,
+    )
+    if (exists) {
+      renderedPipelineTraceKeys.add(record.key)
+      continue
+    }
+    const node = el(`<div class="pipeline-trace">${buildPipelineTraceHtml(record)}</div>`)
+    node.dataset.pipelineTraceKey = record.key
+    node.dataset.pipelineTraceTurn = record.turnId
+    insertPipelineTraceAfterTurn(node, record.turnId)
+    renderedPipelineTraceKeys.add(record.key)
+    inserted = true
+  }
+  if (inserted && scroll) maybeScroll()
 }
 
 // 审批卡片：项目经理首次指派展示「指派结论 + 员工 radio-group + 流转 / 终止」；
@@ -3086,8 +3419,16 @@ function renderPipelineCard() {
       }
       handoffHtml = `<ul class="handoff-list">${rows.join('')}</ul>`
     }
-    // 历史打回 / 审批记录：方便审批时回顾上一轮意见
-    const historyRuns = runs.slice(0, -1).filter((run) => run.decision || run.comment)
+    // 历史打回 / 审批记录只保留人工 approved / rejected 与既有「已补充」，显式排除免审批 auto
+    const historyRuns = runs
+      .slice(0, -1)
+      .filter(
+        (run) =>
+          run.decision !== 'auto' &&
+          (run.decision === 'approved' ||
+            run.decision === 'rejected' ||
+            (!run.decision && Boolean(run.comment))),
+      )
     const historyHtml = historyRuns.length
       ? `<div class="pipeline-history"><div class="pipeline-history-title">历史审批记录</div>${historyRuns
           .map((run, index) => {
@@ -6046,6 +6387,8 @@ async function fallbackToFreshThread() {
     state.items.clear()
     state.expandedChanges = new Set()
     state.finishedTurns = new Set()
+    renderedPipelineTraceKeys = new Set()
+    threadRendering = false
     state.tokenUsage = null
     setTurnActive(false)
     resetPendingRender()
@@ -7397,6 +7740,8 @@ async function openThread(threadId) {
   state.items.clear()
   state.expandedChanges = new Set(cached?.expandedChanges || [])
   state.finishedTurns = new Set()
+  renderedPipelineTraceKeys = new Set()
+  threadRendering = true
   conversation.innerHTML = ''
   resetPendingRender()
   // 重建期间先按空闲渲染，避免把历史里的所有 agent 消息都标成流式光标
@@ -7423,6 +7768,9 @@ async function openThread(threadId) {
       }
     }
   }
+  // 历史条目已全部落位，恢复流水线留痕的按回合插入能力并重建缺失节点
+  threadRendering = false
+  renderPipelineConversationTraces({ scroll: false })
   // 历史回放期间跳过了逐条刷新，整屏渲染完成后统一刷新一次右侧文件变更栏
   renderFileChanges()
   refreshTurnRail()
@@ -7476,6 +7824,8 @@ async function newThread() {
   state.items.clear()
   state.expandedChanges = new Set()
   state.finishedTurns = new Set()
+  renderedPipelineTraceKeys = new Set()
+  threadRendering = false
   setTurnActive(false)
   resetPendingRender()
   renderFileChanges()
