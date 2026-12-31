@@ -1863,7 +1863,7 @@ const PIPELINE_MODE_OPTIONS = [
   {
     value: 'turbo',
     label: '极速模式',
-    description: '不经过角色流程，消息直接交给 AI 对话；步骤条仅项目经理随请求显示进行中 / 已通过 / 失败状态，不切换到其他员工',
+    description: '不经过角色流程，消息直接交给 AI 对话；步骤条不标记任何角色为进行中 / 已通过 / 失败，也不切换到其他员工',
   },
 ]
 // 切换原则：整组模式在本轮运行中锁定，结束后改选只影响下一轮，避免中途切换改变当前轮流程
@@ -2582,7 +2582,7 @@ function buildPipelineSendContext(text) {
   // commit / 回复测试 这类辅助快捷命令不归任何角色：不包角色契约，也不改流水线状态
   if (isAuxQuickCommand(text)) return null
   const pipeline = currentPipeline()
-  // 极速模式：不经过角色流程，消息直接交给 AI 对话（不注入角色契约，仅同步项目经理顶部状态）
+  // 极速模式：不经过角色流程，消息直接交给 AI 对话（不注入角色契约，也不标任何角色状态）
   const selectedMode = pipeline ? pipeline.mode : state.pipelineModeDraft
   if (selectedMode === 'turbo') return null
   // 审批模式卡片等待用户指派时再次发送消息，按重新提交需求处理，避免绕过指派卡片把消息发给项目经理
