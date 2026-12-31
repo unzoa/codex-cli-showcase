@@ -2549,6 +2549,13 @@ function handlePipelineTurnCompleted(threadId, turn) {
     (!pipeline.activeTurnId && !auxTurnIds.has(turn.id))
   if (!isPipelineTurn) return
 
+  // 用户按 Esc / 停止按钮强终止本轮：当前角色标记已终止并归档结束本轮，
+  // 否则 pipeline.status 会停在 working，导致【模式选择】继续被锁定不可点击
+  if (turn.status === 'interrupted') {
+    roleState.status = 'terminated'
+    archiveAndFinishPipeline('已终止本轮需求，发送新消息可开始下一轮。', threadId, 'terminated')
+    return
+  }
   // 快速模式执行失败：只标记当前角色失败并停止流转，不自动重试、回退或弹出审批卡片
   if (turn.status && turn.status !== 'completed') {
     if (isFastModePipeline(pipeline) && turn.status === 'failed') {
