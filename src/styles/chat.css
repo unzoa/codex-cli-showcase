@@ -15,11 +15,97 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 2px;
   padding: 10px 0;
   background: var(--bg-code);
   border-right: 1px solid var(--border-soft);
 }
+
+.app-menu-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 菜单栏底部的折叠按钮（⌘/Ctrl + B） */
+.app-menu-toggle {
+  flex: none;
+  margin-top: auto;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.app-menu-toggle:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.app-menu-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.app-menu-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* 折叠态：菜单栏整体隐藏；改用独立于菜单栏的圆形悬浮按钮（#btn-open-app-menu）重新展开 */
+.app.app-menu-collapsed .app-menu { display: none; }
+
+/* 独立圆形展开按钮：position:absolute 脱离 flex 布局，固定在内容区左上角悬浮 */
+.app-menu-open-btn {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 40;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--text-dim);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  box-shadow: var(--shadow-menu);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+
+.app-menu-open-btn[hidden] { display: none; }
+
+.app-menu-open-btn:hover {
+  color: var(--accent);
+  background: var(--bg-hover);
+  border-color: var(--accent-border);
+}
+
+.app-menu-open-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.app-menu-open-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* 折叠态给左上角悬浮圆钮让出位置，避免压住侧栏品牌与子页面标题 */
+.app.app-menu-collapsed .sidebar-head { padding-left: 38px; }
+
+.app.app-menu-collapsed .app-page-head { padding-left: 50px; }
+
+/* 左侧栏也收起时主页没有侧栏标题可让位，改为让步骤条避开圆钮 */
+.app.app-menu-collapsed.left-collapsed .workflow-stepper { padding-left: 46px; }
 
 .app-menu-item {
   position: relative;

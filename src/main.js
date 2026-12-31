@@ -179,6 +179,7 @@ document.querySelector('#app').innerHTML = `
   <div class="app">
     <!-- 最左侧应用菜单栏：类似 VS Code 活动栏，点击切换主页 / Todo / 人员 / Skill / 快捷键 -->
     <nav class="app-menu" id="app-menu" aria-label="应用导航">
+      <div class="app-menu-items">
       <button class="app-menu-item" type="button" data-app-page="home" title="主页" aria-label="主页">
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <path d="M2.5 8.3 8 3l5.5 5.3V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -214,7 +215,21 @@ document.querySelector('#app').innerHTML = `
         </svg>
         <span class="app-menu-label">快捷键</span>
       </button>
+      </div>
+      <!-- 菜单栏底部的折叠按钮：点击或按 ⌘/Ctrl + B 收起菜单栏 -->
+      <button class="app-menu-toggle" id="btn-toggle-app-menu" type="button" title="收起菜单栏 (⌘/Ctrl + B)" aria-label="收起菜单栏" aria-keyshortcuts="Meta+B Control+B" aria-expanded="true">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M10 3.5 5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
     </nav>
+
+    <!-- 菜单栏折叠后的独立圆形展开按钮：脱离菜单栏，悬浮在内容区左上角 -->
+    <button class="app-menu-open-btn" id="btn-open-app-menu" type="button" title="展开菜单栏 (⌘/Ctrl + B)" aria-label="展开菜单栏" aria-keyshortcuts="Meta+B Control+B" hidden>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
 
     <div class="app-pages">
       <!-- 主页：左侧栏 + 顶部步骤 + 对话流 + 收藏；Todo 已拆为全局独立页面 -->
@@ -487,6 +502,7 @@ document.querySelector('#app').innerHTML = `
         <div class="app-page-body">
           <div class="page-content">
             <div class="shortcut-list info-card">
+              <div class="shortcut-row"><span class="shortcut-desc">菜单栏折叠 / 展开</span><kbd>⌘/Ctrl + B</kbd></div>
               <div class="shortcut-row"><span class="shortcut-desc">左侧栏折叠 / 展开</span><kbd>⌘/Ctrl + [</kbd></div>
               <div class="shortcut-row"><span class="shortcut-desc">右侧收藏栏折叠 / 展开</span><kbd>⌘/Ctrl + ]</kbd></div>
               <div class="shortcut-row"><span class="shortcut-desc">Todo 栏展开 / 收起（全局）</span><kbd>⌘/Ctrl + T</kbd></div>
@@ -570,6 +586,8 @@ const todoAddForm = document.querySelector('#todo-add-form')
 const todoSearch = document.querySelector('#todo-search')
 // 最左侧应用菜单栏与各页面容器：点击菜单项切换页面
 const appMenu = document.querySelector('#app-menu')
+const btnToggleAppMenu = document.querySelector('#btn-toggle-app-menu')
+const btnOpenAppMenu = document.querySelector('#btn-open-app-menu')
 const appMenuItems = [...appMenu.querySelectorAll('[data-app-page]')]
 const appPagePanels = new Map(
   [...document.querySelectorAll('[data-app-page-panel]')].map((node) => [node.dataset.appPagePanel, node]),
@@ -628,6 +646,8 @@ const APP_PAGE_KEY = 'codex-app-page'
 const APP_PAGES = ['home', 'people', 'skills', 'shortcuts']
 // 全局 Todo 侧栏是否展开，跨刷新保留；默认展开，与旧版右侧 Todo 栏一致
 const TODO_PANEL_KEY = 'codex-todo-panel-open'
+// 最左侧应用菜单栏是否折叠（⌘/Ctrl + B），跨刷新保留
+const APP_MENU_COLLAPSED_KEY = 'codex-app-menu-collapsed'
 const CHANGES_WIDTH_KEY = 'codex-changes-sidebar-width'
 const THEME_KEY = 'codex-theme'
 const THEMES = ['dark', 'light', 'cyberpunk']
@@ -672,6 +692,22 @@ function persistTodoPanelOpen() {
     localStorage.setItem(TODO_PANEL_KEY, state.todoPanelOpen ? '1' : '0')
   } catch {
     // 存储不可用时仅保留内存中的展开状态
+  }
+}
+
+function loadAppMenuCollapsed() {
+  try {
+    return localStorage.getItem(APP_MENU_COLLAPSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function persistAppMenuCollapsed() {
+  try {
+    localStorage.setItem(APP_MENU_COLLAPSED_KEY, state.appMenuCollapsed ? '1' : '0')
+  } catch {
+    // 存储不可用时仅保留内存中的折叠状态
   }
 }
 
@@ -1030,6 +1066,8 @@ const state = {
   appPage: loadAppPage(),
   // 全局 Todo 侧栏是否展开（独立贴在 app body 右侧，由最左侧菜单栏的 todo 项切换）
   todoPanelOpen: loadTodoPanelOpen(),
+  // 最左侧应用菜单栏是否折叠（⌘/Ctrl + B 切换）
+  appMenuCollapsed: loadAppMenuCollapsed(),
   sidebarCollapsed: loadSidebarCollapsed(),
   threads: [],
   // 项目 cwd -> 当前 git 分支，由服务端监听 .git 推送
@@ -8879,6 +8917,15 @@ changesResizer.addEventListener('keydown', (e) => {
   persistChangesWidth()
 })
 
+// 全局快捷键：Cmd/Ctrl + B 折叠 / 展开最左侧应用菜单栏（任何页面可用），阻止浏览器默认的书签栏切换
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+  if (e.key.toLowerCase() !== 'b' && e.code !== 'KeyB') return
+  e.preventDefault()
+  if (e.isComposing || e.repeat) return
+  toggleAppMenu()
+})
+
 // 全局快捷键：Cmd/Ctrl + [ 折叠/展开左侧边栏，Cmd/Ctrl + ] 折叠/展开右侧收藏栏（仅主页生效）
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
@@ -8964,6 +9011,25 @@ function restorePageScroll(panel) {
     if (top) node.scrollTop = top
   }
 }
+
+// 最左侧应用菜单栏折叠 / 展开（⌘/Ctrl + B）：折叠后菜单栏整体隐藏，改由内容区左上角的独立圆形按钮重新展开
+function applyAppMenuCollapsed() {
+  const collapsed = state.appMenuCollapsed
+  setClassFlag(appEl, 'app-menu-collapsed', collapsed)
+  // 折叠后显示独立圆钮，展开后隐藏（按钮在菜单栏外，不占菜单栏布局）
+  if (btnOpenAppMenu.hidden === collapsed) btnOpenAppMenu.hidden = !collapsed
+  const expanded = String(!collapsed)
+  if (btnToggleAppMenu.getAttribute('aria-expanded') !== expanded) btnToggleAppMenu.setAttribute('aria-expanded', expanded)
+}
+
+function toggleAppMenu() {
+  state.appMenuCollapsed = !state.appMenuCollapsed
+  persistAppMenuCollapsed()
+  applyAppMenuCollapsed()
+}
+
+btnToggleAppMenu.addEventListener('click', toggleAppMenu)
+btnOpenAppMenu.addEventListener('click', toggleAppMenu)
 
 // 全局 Todo 侧栏（独立贴在 app body 右侧，不参与页面切换）：同步显隐与菜单项激活态
 function applyTodoPanel() {
@@ -9127,6 +9193,7 @@ function renderSkillsPage() {
 }
 
 applyChangesWidth(state.changesWidth)
+applyAppMenuCollapsed()
 applySidebarCollapsed()
 applyTodoPanel()
 renderPeoplePage()
