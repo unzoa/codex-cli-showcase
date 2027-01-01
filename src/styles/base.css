@@ -1,3 +1,19 @@
+/* ============ 字体：沿用 biu 项目的自定义字体（Montserrat 拉丁 + 霞鹜文楷系中文） ============ */
+@font-face {
+  font-family: "MyCustomFont";
+  src: url("./fonts/Montserrat.woff2") format("woff2");
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "KaiGenGothicSC-Normal";
+  src: url("./fonts/KaiGenGothicSC-Normal.ttf") format("truetype");
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* ============ 主题变量：深色模式（默认） ============ */
 :root {
   color-scheme: dark;
@@ -49,7 +65,7 @@
   --hljs-attribute: #79c0ff;
   --hljs-deletion: #ffa198;
   --mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --sans: 'MyCustomFont', 'KaiGenGothicSC-Normal', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 }
 
 /* 浅色模式：GitHub Light 配色，保持与深色模式一致的层次关系 */
