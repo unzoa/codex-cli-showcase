@@ -196,6 +196,16 @@
   border-radius: 10px;
 }
 
+/* 内联 SVG 关系图：宽度跟随对话流容器，高度按 viewBox 等比缩放；文字继承页面字体 */
+.markdown svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.75em 0;
+}
+
+.markdown svg text { font-family: inherit; }
+
 /* highlight.js 配色：随主题切换（深色 GitHub Dark / 浅色 GitHub Light） */
 .hljs { color: var(--hljs-text); background: transparent; }
 .hljs-comment, .hljs-quote { color: var(--hljs-comment); font-style: italic; }
