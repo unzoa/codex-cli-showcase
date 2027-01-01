@@ -2557,13 +2557,18 @@ function buildRoleWireText(roleId, visibleText, { round = 1, kind = '', fastMode
       lines.push('自动联动浏览器测试必须审批：启动浏览器 / cua / playwright 等自动化操作前，先调用 request_user_input 或触发工具级审批取得用户批准，未批准不得打开浏览器。')
     }
   }
-  // 任务汇报 md：本轮所有角色的汇报汇总成一份，每次指派自动带进角色契约（当前角色直接阅读）
+  // 任务汇报 md：本轮所有角色的汇报汇总成一份，已落盘时只给文件路径与读取约定
+  // （同会话历史已在上下文里，再内联全文既重复 token，又可能和历史原话形成两个版本）
   const reportMd = freshCycle ? '' : pipeline?.reportMd || (pipeline ? buildTaskReportMarkdown(pipeline) : '')
-  if (reportMd) {
+  if (reportMd && pipeline?.reportPath) {
+    lines.push('')
+    lines.push('【任务汇报 md｜本轮所有角色共享，指派时自动带入，不要改写本文件】')
+    lines.push(`文件路径：${pipeline.reportPath}`)
+    lines.push('文件内容为本轮项目经理指派记录与各角色交接单汇总；需要核对底稿时读取该文件，各角色最新产物 / 交接提示 / 待确认项见本轮开场指令。')
+  } else if (reportMd) {
+    // 首次写盘是异步的，文件路径还没回来后先内联兜底，保证下一角色不丢底稿；超长截断避免撑爆本轮 prompt
     lines.push('')
     lines.push('【任务汇报 md｜本轮所有角色共享，指派时自动带入，直接阅读即可，不要改写本文件】')
-    if (pipeline?.reportPath) lines.push(`文件路径：${pipeline.reportPath}`)
-    // 超长时截断，避免汇报底稿撑爆本轮 prompt
     lines.push(reportMd.length > 8000 ? `${reportMd.slice(0, 8000)}\n…（已截断，完整内容见任务汇报 md 文件）` : reportMd.trimEnd())
   }
   lines.push(ROLE_CONTRACT_END)
@@ -2648,6 +2653,7 @@ const ROLE_ALIASES = {
   uidesign: ['UI设计师', 'UI 设计师', 'UI设计', 'UI 设计', '界面设计师', '视觉设计师'],
   dev: ['程序员', '开发程序员', '开发'],
   qa: ['测试工程师', '测试员工', '测试人员', '测试'],
+  growth: ['微信引流运营', '微信运营', '微信引流', '引流运营'],
 }
 
 /**

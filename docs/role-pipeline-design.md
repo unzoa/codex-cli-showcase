@@ -2,6 +2,8 @@
 
 > 2026-12-31 更新（主线程直接执行角色 / 任务汇报 md / 浏览器测试审批）：角色流水线严格串行、subagent 无并行收益，已取消 `spawn_agent` 调度——每个角色回合由主线程直接按隐藏契约执行，不再维护 `pipeline.subagents` 台账，也没有派生 / 复用 / 关闭 subagent 的指令。本轮所有角色汇报（项目经理指派记录 + 各角色交接单）汇总成一份 md，角色完成 / 指派后整份更新到 `~/.codex/task-reports/<threadId>-c<轮次>.md`，并在每次指派时自动带进角色契约供当前角色读取。测试工程师的自动联动浏览器测试（cua / playwright / 真实浏览器）必须先经用户审批。详见文末「角色执行方式」。
 
+> 2027-01-01 更新（任务汇报 md 改为路径引用）：角色契约块不再内联任务汇报 md 全文，只带文件绝对路径与读取约定，模型需要核对底稿时自行读取该文件；文件尚未落盘（首次写盘异步未返回）时才退回内联兜底。原因：同 thread 内历史对话本就在上下文里，内联全文既重复 token，又与历史原话形成两个版本；角色契约、交接单字段与开场指令里的产物 / 提示 / 待确认指针保持不变。
+
 > 2026-12-31 更新：角色流水线新增「项目经理」并排在四名员工之前；审批模式下由用户自行指派执行人员，执行者完成后由用户审批，并通过审批卡片中的「指派人员」radio-group 选择下一执行人员或点击【完成】结束本轮；快速模式仍由项目经理自动指派并连续流转，步骤条会随当前执行者切换 active「运行中」状态，其余角色不显示审批状态，项目经理不产生交接单；极速模式仍直接对话，步骤条不标记任何角色为进行中 / 已通过 / 失败，也不切换到其他员工。本页下方「四角色固定顺序」等旧结论已被 [项目经理首次指派无需审批需求文档](../CHANGE_LOG/codex-cli-showcase/项目经理首次指派无需审批/需求文档.md) 与 [开发文档-v2](../CHANGE_LOG/codex-cli-showcase/项目经理首次指派无需审批/项目经理首次指派无需审批开发文档-v2.md) 取代，当前审批模式口径以本节说明为准。
 
 > 2026-12-31 更新：角色流水线新增「UI设计师」（id `uidesign`），绑定 `oil-ui` skill，负责界面设计、改进与评审；步骤条顺序为 项目经理 → 产品经理 → 文档对接助理 → UI设计师 → 程序员 → 测试工程师。
@@ -270,7 +272,7 @@ idle ──首条需求──▶ 角色工作中 ──本轮回合结束──�
 2. 审批门 / 快速模式仍由前端状态机控制：一轮 turn = 一个角色，`turn/completed` 后解析最后一条回复的「## 指派结论」或「## 交接单」并推进流水线；主线程不会连续跑完多个角色。
 3. 角色由 `pipelineCtx.roleId` 决定：`buildNextRolePrompt` 发「请开始『X』的工作……」开场指令，打回时 `buildRejectPrompt` 带上上一轮产物路径与审批意见。
 4. 若用户在普通对话（如极速模式）里自行调用 multi-agent：`collabAgentToolCall` 照常渲染成协作卡片，`registerCollabSubagentThreads` 仍把子线程并入父线程工作流证据，`thread/list` 过滤 `parentThreadId` 非空的子线程，侧边栏不被子 agent 会话刷屏；`collectPipelineReplyTexts` 仍会从 wait 结果兜底解析交接单。
-5. 任务汇报 md：`buildTaskReportMarkdown` 把本轮项目经理指派记录与各角色交接单汇总成一份 markdown，`syncTaskReport` 在内容变化时经 `task-report-save` 写到 `~/.codex/task-reports/<threadId>-c<轮次>.md`，并把全文放进每次角色契约块（超 8000 字截断）；`pipeline.reportMd` / `reportPath` 持久化。
+5. 任务汇报 md：`buildTaskReportMarkdown` 把本轮项目经理指派记录与各角色交接单汇总成一份 markdown，`syncTaskReport` 在内容变化时经 `task-report-save` 写到 `~/.codex/task-reports/<threadId>-c<轮次>.md` 并把路径写回 `pipeline.reportPath`；角色契约块只带文件路径与读取约定，不再内联全文（`reportPath` 尚未返回时退回内联兜底，超 8000 字截断）；`pipeline.reportMd` / `reportPath` 持久化。
 6. 测试工程师浏览器测试审批：`docs/roles.json` 的 qa 契约与快速模式约束要求在自动联动浏览器测试（cua / playwright / 真实浏览器）前先用 `request_user_input` 或工具级审批征求用户同意，未批准不得启动浏览器。
 
 > 历史：2026-12-30 ~ 2026-12-31 曾用 `spawnAgent` / `sendInput` / `wait` / `closeAgent` 的 subagent 调度与 `pipeline.subagents` 台账；因串行流程无并行收益、且模型曾把主线程误判为子 agent 直接干活，已整体移除。
