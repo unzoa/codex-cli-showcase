@@ -504,9 +504,11 @@ document.querySelector('#app').innerHTML = `
           <span class="app-page-meta" id="skills-count"></span>
         </header>
         <div class="app-page-body">
-          <div class="page-content">
+          <div class="page-content skills-page-content">
             <p class="app-page-desc">按流程阶段汇总的全部 skill 及触发词，来自 docs/workflow.json 与人员页当前生效的角色绑定。</p>
-            <div class="info-card-list" id="skills-list"></div>
+            <input class="skill-search" id="skills-search" type="search" placeholder="搜索 skill 名称 / 角色 / 阶段 / 触发词…" aria-label="搜索 skill" autocomplete="off" />
+            <div class="info-card-list skill-card-list" id="skills-list"></div>
+            <p class="skill-empty" id="skills-empty" hidden>没有匹配的 skill</p>
           </div>
         </div>
       </section>
@@ -675,6 +677,8 @@ const peopleCount = document.querySelector('#people-count')
 const peopleList = document.querySelector('#people-list')
 const skillsCount = document.querySelector('#skills-count')
 const skillsList = document.querySelector('#skills-list')
+const skillsSearch = document.querySelector('#skills-search')
+const skillsEmpty = document.querySelector('#skills-empty')
 // Doc 页：doc/ 离线 HTML 文档索引 + 内嵌预览 + 系统浏览器打开
 const docCount = document.querySelector('#doc-count')
 const docIndex = document.querySelector('#doc-index')
@@ -1155,6 +1159,8 @@ const state = {
   // 人员页当前展开 skill 选择器的角色 id 与搜索词
   peoplePickerRole: null,
   peoplePickerQuery: '',
+  // Skill 页顶部搜索框的当前搜索词
+  skillQuery: '',
   // Todo 页面已完成分组是否折叠，默认折叠，展开状态跨刷新保留
   todoDoneCollapsed: loadTodoDoneCollapsed(),
   // 文件变更栏里已展开 diff 的文件路径，实时更新重绘时保留展开状态
@@ -10068,8 +10074,26 @@ function collectSkillEntries() {
 function renderSkillsPage() {
   if (!skillsList) return
   const entries = collectSkillEntries()
-  skillsCount.textContent = `${entries.length} 个`
-  skillsList.innerHTML = entries
+  const query = state.skillQuery.trim().toLowerCase()
+  const registry = skillRegistryById()
+  // 搜索词同时匹配 skill id、描述（来自本机注册表）、角色名、阶段名与触发词
+  const visible = query
+    ? entries.filter((skill) => {
+        const haystack = [
+          skill.id,
+          registry.get(skill.id)?.name,
+          registry.get(skill.id)?.description,
+          ...skill.roles.map((role) => role.name),
+          ...skill.roles.map((role) => role.short),
+          ...skill.stages.map((stage) => stage.short || stage.id),
+          ...skill.triggers,
+        ]
+        return haystack.some((text) => text && String(text).toLowerCase().includes(query))
+      })
+    : entries
+  skillsCount.textContent = query ? `${visible.length} / ${entries.length} 个` : `${entries.length} 个`
+  if (skillsEmpty) skillsEmpty.hidden = visible.length > 0
+  skillsList.innerHTML = visible
     .map((skill) => {
       const stageTags = skill.stages
         .map((stage) => `<span class="info-tag accent">${escapeHtml(stage.short || stage.id)}</span>`)
@@ -10094,6 +10118,12 @@ function renderSkillsPage() {
     })
     .join('')
 }
+
+// Skill 页搜索：只重绘卡片列表，不重绘输入框，避免输入过程中丢失焦点
+skillsSearch?.addEventListener('input', () => {
+  state.skillQuery = skillsSearch.value
+  renderSkillsPage()
+})
 
 // ---------- Doc 页：doc/ 目录下的离线 HTML 文档索引、本应用内预览、系统浏览器打开 ----------
 // 已读过的文档正文缓存：切换索引时不用重复请求；点「刷新」时清空

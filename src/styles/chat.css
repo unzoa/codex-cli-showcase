@@ -307,8 +307,77 @@
 /* 人员 / Skill 卡片列表：自适应多列，窄屏回落单列 */
 .info-card-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  /* min(320px, 100%)：视口比 320px 还窄时不让列宽撑出横向滚动条 */
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 12px;
+}
+
+/* Skill 页搜索框：沿用 Todo / 分支搜索的输入框样式，整行铺满便于输入 */
+.skill-search {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg-code);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  outline: none;
+}
+
+.skill-search::placeholder {
+  color: var(--text-faint);
+}
+
+.skill-search:focus {
+  border-color: var(--accent-border);
+}
+
+/* Skill 页搜索无结果提示，与卡片列表同宽居中 */
+.skill-empty {
+  margin: 0;
+  padding: 24px 12px;
+  font-size: 13px;
+  color: var(--text-faint);
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+
+.skill-empty[hidden] {
+  display: none;
+}
+
+/* Skill 页列数响应式：按内容区实际宽度（容器查询）决定列数，
+   不按视口宽度猜，左右侧栏展开 / 收起时列数也跟着变。
+   基准是 auto-fill 兜底，容器查询命中后精确落到 1 / 2 / 3 / 4 列 */
+.skills-page-content {
+  /* 放开 .page-content 的 960px 上限，宽屏才能排到 3~4 列 */
+  max-width: 1400px;
+  container-type: inline-size;
+}
+
+.skill-card-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+}
+
+@container (min-width: 560px) {
+  .skill-card-list {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@container (min-width: 860px) {
+  .skill-card-list {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@container (min-width: 1180px) {
+  .skill-card-list {
+    grid-template-columns: repeat(4, 1fr);
+  }
 }
 
 .info-card {
@@ -5027,6 +5096,7 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
    这些控件本身已有强调色边框，内收描边与之叠成 2px 强调边框，视觉仍是同一套焦点态。 */
 .codex-cli-input:focus-visible,
 .role-skill-search:focus-visible,
+.skill-search:focus-visible,
 .branch-search:focus-visible,
 .todo-input:focus-visible,
 .todo-search:focus-visible,
@@ -5070,5 +5140,17 @@ button.workflow-result.found:hover { border-color: var(--accent-border); backgro
 @media (max-width: 900px) {
   .sidebar {
     display: none;
+  }
+}
+
+/* ≤760px：人员 / Skill 等子页面收窄内边距；卡片列数交给各自的网格规则自适应
+   （人员页 auto-fill，Skill 页容器查询），这里不再写死列数，避免覆盖容器查询 */
+@media (max-width: 760px) {
+  .app-page-head {
+    padding: 0 12px;
+  }
+
+  .app-page-body {
+    padding: 14px 12px 24px;
   }
 }
