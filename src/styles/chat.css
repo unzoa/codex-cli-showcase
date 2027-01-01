@@ -2256,6 +2256,18 @@
   z-index: 31;
 }
 
+/* 收藏栏自身就是滚动容器（overflow-y 在这层 aside 上，不像左侧栏那样落在内层 .thread-list），
+   不定义滚动条样式会落到系统默认宽度（Windows Chrome 约 17px），叠加 10px 右 padding 后
+   右侧视觉留白约 27px、明显大于左侧 10px；这里复用左侧 .thread-list 的 8px 细滚动条写法，
+   把滚动条槽压到 8px，右侧留白（10px padding + 8px 槽）与左侧栏保持一致 */
+.favorites-sidebar::-webkit-scrollbar { width: 8px; }
+.favorites-sidebar::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 6px;
+  /* 2px 边框用侧栏同款底色，让滑块在视觉上是 4px 细条，与 .thread-list 统一 */
+  border: 2px solid var(--bg-elevated);
+}
+
 .changes-count,
 .favorites-count,
 .todo-count {
